@@ -453,6 +453,11 @@ void SubsEditBox::OnKeyDown(wxKeyEvent &event) {
 		}
 	}
 	if (edit_ctrl->HasFocus() && edit_ctrl->HandleCompletionKey(event)) return;
+	if (edit_ctrl->HasFocus() && event.GetKeyCode() == WXK_SPACE && event.GetModifiers() == wxMOD_NONE) {
+		// Consume the shortcut hook while allowing the editor's normal character event.
+		event.DoAllowNextEvent();
+		return;
+	}
 	hotkey::check("Subtitle Edit Box", c, event);
 }
 
