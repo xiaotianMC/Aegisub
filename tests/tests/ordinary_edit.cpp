@@ -287,6 +287,32 @@ TEST_F(ordinary_edit, real_editor_text_event_is_gated_and_preserves_undo_granula
     c->subsController->Undo(); EXPECT_EQ("", LiveRead(*c).Events.front().Text.get());
     c->subsController->Redo(); EXPECT_EQ(before, LiveRead(*c).Events.front().Text.get());
 }
+TEST_F(ordinary_edit, space_types_in_subtitle_editor_and_plays_outside_it) {
+    c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
+    ASSERT_NE(nullptr, c->project->VideoProvider());
+    auto frame_keys = [&](wxKeyEvent &event) { hotkey::check("Main Frame", c.get(), event); };
+    window->Bind(wxEVT_CHAR_HOOK, frame_keys);
+    BOOST_SCOPE_EXIT_ALL(&) { window->Unbind(wxEVT_CHAR_HOOK, frame_keys); };
+    window->Show();
+    editor->SetFocus();
+    wxYield();
+    ASSERT_TRUE(editor->HasFocus());
+
+    auto press_space = [](wxWindow *target) {
+        wxKeyEvent event(wxEVT_CHAR_HOOK);
+        event.m_keyCode = WXK_SPACE;
+        event.SetEventObject(target);
+        target->GetEventHandler()->ProcessEvent(event);
+        return event.IsNextEventAllowed();
+    };
+    EXPECT_TRUE(press_space(editor)) << "allow the native text input event";
+    EXPECT_FALSE(c->videoController->IsPlaying());
+    c->videoController->Stop();
+
+    EXPECT_FALSE(press_space(window));
+    EXPECT_TRUE(c->videoController->IsPlaying());
+    c->videoController->Stop();
+}
 TEST_F(ordinary_edit, real_metadata_and_millisecond_time_events_share_multiline_write_lifetime) {
     {
         auto write=c->subtitleAccess->TryWrite();
