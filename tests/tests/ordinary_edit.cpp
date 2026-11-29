@@ -9948,7 +9948,7 @@ TEST(scene_detect, measures_are_kept_and_read_back) {
     EXPECT_EQ(m.far_difference,back.far_difference);EXPECT_EQ(m.blend,back.blend);EXPECT_EQ(m.moved,back.moved);EXPECT_EQ(m.unmatched,back.unmatched);
     EXPECT_EQ(m.area,back.area);
     EXPECT_EQ((std::vector<int>{0}),scene_detect::Cuts(back,scene_detect::Params{})) << "frames too near the start";
-    {agi::io::Save junk(file);junk.Get()<<"not measures";}
+    {agi::io::Save junk(file);junk.Get()<<"not measures";junk.Commit();}
     EXPECT_TRUE(scene_detect::LoadMeasures(file).empty());
     EXPECT_TRUE(scene_detect::LoadMeasures(agi::fs::path("no-such.measures")).empty());
 

@@ -393,6 +393,7 @@ static void save_subtitles(agi::Context *c, agi::fs::path filename) {
 	try {
 		c->subsController->Save(filename);
 	}
+	catch (agi::UserCancelException const&) { }
 	catch (const agi::Exception& err) {
 		wxMessageBox(to_wx(err.GetMessage()), _("Error"), wxOK | wxICON_ERROR | wxCENTER, c->parent);
 	}
