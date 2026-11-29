@@ -29,6 +29,10 @@
 #include <wx/filedlg.h>
 #include <wx/image.h>
 #include <wx/listbox.h>
+#include <wx/listctrl.h>
+#include <wx/dnd.h>
+#include <wx/richmsgdlg.h>
+#include <wx/srchctrl.h>
 #include <wx/log.h>
 #include <wx/modalhook.h>
 #include <wx/msgdlg.h>
@@ -1218,6 +1222,153 @@ TEST_F(workbench_storage, recovering_an_interrupted_removal_keeps_a_new_membersh
 	EXPECT_EQ(episode.id, Open(offline).id);
 }
 
+std::string AssetPath(Manifest const& project, size_t row = 0) {
+	auto json = Decode(Open(project.root).bytes);
+	auto const& assets = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("assets"));
+	return static_cast<json::String const&>(static_cast<json::Object const&>(assets.at(row)).at("path"));
+}
+
+TEST_F(workbench_storage, folder_listing_shows_ordinary_entries_and_new_folders_never_replace_one) {
+	auto project = Create(root, "list", Kind::Project, folders);
+	Put(project.root / "video/a.mkv", "12345");
+	Put(project.root / "video/.aegisub-import-x.tmp", "partial");
+	fs::create_directories(project.root / "video/inner/.aeg");
+	fs::create_directory(project.root / "video/plain");
+	fs::create_directory_symlink(root, project.root / "video/outside");
+	auto rows = ListDirectory(project, "video");
+	ASSERT_EQ(2u, rows.size());
+	std::sort(rows.begin(), rows.end(), [](auto const& a, auto const& b) { return a.name < b.name; });
+	EXPECT_EQ(Path("a.mkv"), rows[0].name); EXPECT_FALSE(rows[0].directory); EXPECT_EQ(5, rows[0].bytes);
+	EXPECT_GT(rows[0].modified, 0);
+	EXPECT_EQ(Path("plain"), rows[1].name); EXPECT_TRUE(rows[1].directory);
+	auto top = ListDirectory(project, "");
+	EXPECT_TRUE(std::none_of(top.begin(), top.end(), [](auto const& row) { return row.name == ".aeg"; }));
+	EXPECT_EQ(5u, top.size());
+	for (Path bad : {"video/outside", "video/inner", ".aeg", "../list", "video/missing"}) EXPECT_ANY_THROW(ListDirectory(project, bad)) << bad;
+
+	EXPECT_EQ(Path("video/新しい"), CreateFolder(project, "video", "新しい"));
+	EXPECT_TRUE(fs::is_directory(project.root / "video/新しい"));
+	for (auto bad : {"plain", "a.mkv", ".aeg", "a/b", "CON", "x:y", "", "trailing."}) EXPECT_ANY_THROW(CreateFolder(project, "video", bad)) << bad;
+	EXPECT_ANY_THROW(CreateFolder(project, "video/outside", "new"));
+	EXPECT_FALSE(fs::exists(root / "new"));
+	EXPECT_EQ("12345", Bytes(project.root / "video/a.mkv"));
+}
+
+TEST_F(workbench_storage, renaming_carries_registered_assets_template_folders_and_index_rows_along) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "rename", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "sub");
+	Put(project.root / "subtitles/notes.txt", "other");
+	Put(project.root / "subtitles-old.txt", "sibling");
+	Index index(file); index.Remember(project);
+	auto task = index.QueueRegistration(project, {"subtitles/a.srt"});
+	index.RunRegistration(task);
+	index.RebuildFiles(project);
+	project = Open(project.root);
+	ASSERT_TRUE(index.RecordFile(project, "subtitles/a.srt", FileEvent::Opened));
+
+	project = index.RenameEntry(project, "subtitles/a.srt", "第1話.srt");
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/a.srt"));
+	EXPECT_EQ("sub", Bytes(project.root / "subtitles/第1話.srt"));
+	EXPECT_EQ("subtitles/第1話.srt", AssetPath(project));
+	EXPECT_EQ(Path("subtitles/第1話.srt"), index.Files(project.id, 0, 1, FileView::Recent).at(0).relative);
+	EXPECT_EQ(Path("subtitles/第1話.srt"), index.Outputs(task).at(0).relative);
+
+	project = index.RenameEntry(project, "subtitles", "subs");
+	EXPECT_EQ("subs/第1話.srt", AssetPath(project));
+	EXPECT_EQ("subs", project.folders.at("subtitles"));
+	EXPECT_EQ("video", project.folders.at("video"));
+	auto listed = index.Files(project.id, 0, 10);
+	std::vector<std::string> paths;
+	for (auto const& row : listed) paths.push_back(row.relative.generic_string());
+	EXPECT_EQ((std::vector<std::string>{"subs/notes.txt", "subs/第1話.srt", "subtitles-old.txt"}), paths);
+	EXPECT_EQ(3, index.Scan(project.id).files);
+	auto json = Decode(project.bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	auto const& last = static_cast<json::Object const&>(history.back());
+	EXPECT_EQ("rename_entry", static_cast<json::String const&>(last.at("operation")));
+	EXPECT_EQ("subtitles", static_cast<json::String const&>(last.at("from")));
+	EXPECT_EQ("subs", static_cast<json::String const&>(last.at("to")));
+	EXPECT_EQ(project.bytes, Index(file).RenameEntry(project, "subs", "subs").bytes);
+	EXPECT_EQ(project.bytes, Open(project.root).bytes);
+	EXPECT_NO_THROW(index.RunRegistration(task));
+
+	auto before = Open(project.root).bytes;
+	EXPECT_ANY_THROW(index.RenameEntry(project, "subs/notes.txt", "第1話.srt"));
+	EXPECT_ANY_THROW(index.RenameEntry(project, "subs", "video"));
+	for (auto bad : {".aeg", "a/b", "../x", "NUL.txt", "", " "}) EXPECT_ANY_THROW(index.RenameEntry(project, "subs/notes.txt", bad)) << bad;
+	for (Path bad : {".aeg", ".aeg/project.json", "missing.txt", "", "../rename"}) EXPECT_ANY_THROW(index.RenameEntry(project, bad, "x")) << bad;
+	EXPECT_ANY_THROW(index.RenameEntry(project, "subs/第1話.srt", "open.srt", [&](Path const& path) {
+		return path == project.root / "subs/第1話.srt";
+	}));
+	EXPECT_ANY_THROW(index.RenameEntry(project, "subs", "open", [&](Path const& path) { return path == project.root / "subs"; }));
+	EXPECT_EQ(before, Open(project.root).bytes);
+	EXPECT_EQ("sub", Bytes(project.root / "subs/第1話.srt"));
+	EXPECT_EQ("other", Bytes(project.root / "subs/notes.txt"));
+
+	auto pending = index.QueueRegistration(project, {"subs/notes.txt"});
+	EXPECT_ANY_THROW(index.RenameEntry(project, "subs/notes.txt", "moved.txt"));
+	EXPECT_ANY_THROW(index.RenameEntry(project, "subs", "elsewhere"));
+	EXPECT_TRUE(fs::exists(project.root / "subs/notes.txt"));
+	index.CancelRegistration(pending);
+	project = index.RenameEntry(project, "subs/notes.txt", "moved.txt");
+	EXPECT_EQ("other", Bytes(project.root / "subs/moved.txt"));
+
+	fs::create_directories(project.root / "video/nested/.aeg");
+	EXPECT_ANY_THROW(index.RenameEntry(project, "video/nested", "other"));
+	fs::create_symlink(project.root / "subs/moved.txt", project.root / "video/link");
+	EXPECT_ANY_THROW(index.RenameEntry(project, "video/link", "other"));
+	EXPECT_TRUE(fs::is_directory(project.root / "video/nested"));
+}
+
+TEST_F(workbench_storage, imports_copy_into_a_folder_and_skip_or_number_conflicts_without_replacing) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "import", Kind::Project, folders);
+	auto outside = root / "outside";
+	fs::create_directories(outside / "batch/deeper");
+	Put(outside / "clip.mkv", "new clip");
+	Put(outside / "batch/a.srt", "a");
+	Put(outside / "batch/deeper/b.srt", "b");
+	fs::create_symlink(outside / "clip.mkv", outside / "batch/link.mkv");
+	fs::create_directories(outside / "batch/other-project/.aeg");
+	Put(project.root / "video/clip.mkv", "existing");
+	Index index(file); index.Remember(project); index.RebuildFiles(project);
+
+	auto skipped = ImportEntry(project, outside / "clip.mkv", "video", ImportConflict::Skip);
+	EXPECT_EQ(ImportResult::Skipped, skipped.outcome);
+	EXPECT_EQ("existing", Bytes(project.root / "video/clip.mkv"));
+	auto kept = ImportEntry(project, outside / "clip.mkv", "video", ImportConflict::KeepBoth);
+	ASSERT_EQ(ImportResult::Imported, kept.outcome) << kept.error;
+	EXPECT_EQ(Path("video/clip (2).mkv"), kept.relative);
+	EXPECT_EQ("new clip", Bytes(project.root / "video/clip (2).mkv"));
+	EXPECT_EQ("existing", Bytes(project.root / "video/clip.mkv"));
+	EXPECT_EQ(Path("video/clip (3).mkv"), ImportEntry(project, outside / "clip.mkv", "video", ImportConflict::KeepBoth).relative);
+	index.RecordImported(project, kept.files);
+	EXPECT_EQ(2, index.Scan(project.id).files);
+
+	auto folder = ImportEntry(project, outside / "batch", "", ImportConflict::Skip);
+	ASSERT_EQ(ImportResult::Imported, folder.outcome) << folder.error;
+	EXPECT_EQ(Path("batch"), folder.relative);
+	EXPECT_EQ("b", Bytes(project.root / "batch/deeper/b.srt"));
+	EXPECT_FALSE(fs::exists(fs::symlink_status(project.root / "batch/link.mkv")));
+	EXPECT_FALSE(fs::exists(project.root / "batch/other-project"));
+	EXPECT_NE(std::string::npos, folder.error.find("link.mkv"));
+	EXPECT_EQ(2u, folder.files.size());
+	EXPECT_EQ(Path("batch (2)"), ImportEntry(project, outside / "batch", "", ImportConflict::KeepBoth).relative);
+
+	std::stop_source halt; halt.request_stop();
+	auto stopped = ImportEntry(project, outside / "batch", "video", ImportConflict::Skip, halt.get_token());
+	EXPECT_EQ(ImportResult::Failed, stopped.outcome);
+	EXPECT_FALSE(fs::exists(project.root / "video/batch"));
+	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, project.root / "batch", "batch/deeper", ImportConflict::KeepBoth).outcome);
+	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, outside / "batch/link.mkv", "video", ImportConflict::KeepBoth).outcome);
+	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, outside / "batch/other-project", "video", ImportConflict::KeepBoth).outcome);
+	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, outside / "clip.mkv", ".aeg", ImportConflict::KeepBoth).outcome);
+	for (auto const& entry : fs::directory_iterator(project.root / "video"))
+		EXPECT_FALSE(entry.path().filename().string().starts_with(".aegisub-")) << entry.path();
+	EXPECT_EQ("new clip", Bytes(outside / "clip.mkv"));
+}
+
 class workbench_home : public workbench_storage {
 protected:
 	agi::Path paths;
@@ -1271,6 +1422,30 @@ protected:
 		event.SetInt(row);
 		ASSERT_TRUE(list->ProcessWindowEvent(event));
 	}
+	void SelectRows(wxListView* list, std::vector<long> const& rows) {
+		for (long i = list->GetFirstSelected(); i != -1; i = list->GetNextSelected(i)) list->Select(i, false);
+		for (auto row : rows) {
+			list->Select(row); list->Focus(row);
+			wxListEvent event(wxEVT_LIST_ITEM_SELECTED, list->GetId());
+			event.SetEventObject(list);
+			event.m_itemIndex = row;
+			list->ProcessWindowEvent(event);
+		}
+	}
+	void SelectItem(wxListView* list, long row) { SelectRows(list, {row}); }
+	void ChooseView(wxWindow* page, int view) {
+		auto choice = dynamic_cast<wxChoice*>(page->FindWindow("workbench-file-view"));
+		ASSERT_NE(nullptr, choice);
+		choice->SetSelection(view);
+		wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
+		event.SetEventObject(choice); event.SetInt(view);
+		ASSERT_TRUE(choice->ProcessWindowEvent(event));
+	}
+	std::vector<wxString> Names(wxListView* list) {
+		std::vector<wxString> names;
+		for (long i = 0; i < list->GetItemCount(); ++i) names.push_back(list->GetItemText(i, 0));
+		return names;
+	}
 	template<class Check> bool WaitFor(Check ready) {
 		auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
 		while (!ready() && std::chrono::steady_clock::now() < end) {
@@ -1286,10 +1461,19 @@ struct InputDialogs : wxModalDialogHook {
 	wxString name;
 	int answer = wxID_OK;
 	int directory_count = 0, name_count = 0;
-	std::vector<wxString> removal_dialogs;
+	int conflict_answer = wxID_NO;
+	std::vector<wxString> removal_dialogs, conflicts, reports;
 	wxString removal_details;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
+		if (auto ask = dynamic_cast<wxRichMessageDialog*>(dialog); ask && ask->GetCaption() == "Import Conflict") {
+			conflicts.push_back(ask->GetMessage());
+			return conflict_answer;
+		}
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Import Results") {
+			reports.push_back(message->GetMessage() + "\n" + message->GetExtendedMessage());
+			return wxID_OK;
+		}
 		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message &&
 		    (message->GetCaption() == "Remove from Series" || message->GetCaption() == "Remove from Workbench"
 		     || message->GetCaption() == "Move to Trash" || message->GetCaption() == "Permanently Delete"
@@ -1556,16 +1740,17 @@ TEST_F(workbench_home, index_and_queue_from_the_project_page_then_complete_from_
 	auto file_page = Activity(first);
 	ASSERT_NE(nullptr, file_page);
 	EXPECT_FALSE(file_page->IsModal());
-	auto list = dynamic_cast<wxListBox*>(file_page->FindWindow("workbench-index-files"));
+	auto list = dynamic_cast<wxListView*>(file_page->FindWindow("workbench-index-files"));
 	ASSERT_NE(nullptr, list);
+	ChooseView(file_page, 1);
 	Click(file_page, "workbench-rebuild-files");
 	first->ShowEditor();
 	EXPECT_FALSE(first->IsHome());
 	first->ShowHome();
-	ASSERT_TRUE(WaitFor([&] { return list->GetCount() == 50; }));
+	ASSERT_TRUE(WaitFor([&] { return list->GetItemCount() == 50; }));
 	Click(file_page, "workbench-files-next");
-	ASSERT_EQ(1u, list->GetCount());
-	EXPECT_EQ(to_wx("subtitles/字幕.srt"), list->GetString(0));
+	ASSERT_EQ(1, list->GetItemCount());
+	EXPECT_EQ(to_wx("subtitles/字幕.srt"), list->GetItemText(0, 0));
 	SelectItem(list, 0);
 	Click(file_page, "workbench-queue-files");
 	auto home_tasks = dynamic_cast<wxButton*>(first->FindWindow("workbench-tasks"));
@@ -1598,6 +1783,93 @@ TEST_F(workbench_home, index_and_queue_from_the_project_page_then_complete_from_
 	EXPECT_EQ("local subtitle", Bytes(project.root / "subtitles/字幕.srt"));
 }
 
+TEST_F(workbench_home, folder_view_browses_sorts_filters_creates_renames_and_imports_dropped_files) {
+	auto project = Create(root, "browse", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "1\n00:00:01,000 --> 00:00:02,000\nTest\n\n");
+	Put(project.root / "subtitles/b.txt", "x");
+	auto outside = root / "outside";
+	fs::create_directories(outside);
+	Put(outside / "clip.mkv", "clip");
+	auto frame = Launch();
+	{
+		InputDialogs dialogs;
+		dialogs.directory = project.root;
+		Click(frame, "workbench-open-project");
+	}
+	Click(frame, "workbench-files");
+	auto page = Activity(frame);
+	ASSERT_NE(nullptr, page);
+	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	ASSERT_NE(nullptr, list);
+	EXPECT_EQ((std::vector<wxString>{"audio/", "exports/", "subtitles/", "translations/", "video/"}), Names(list));
+	EXPECT_FALSE(page->FindWindow("workbench-file-up")->IsEnabled());
+	auto send = [&](wxEventType type, long row, int column = -1) {
+		wxListEvent event(type, list->GetId());
+		event.SetEventObject(list);
+		event.m_itemIndex = row; event.m_col = column;
+		list->ProcessWindowEvent(event);
+	};
+	send(wxEVT_LIST_ITEM_ACTIVATED, 2);
+	EXPECT_EQ((std::vector<wxString>{"a.srt", "b.txt"}), Names(list));
+	EXPECT_TRUE(dynamic_cast<wxStaticText*>(page->FindWindow("workbench-file-location"))->GetLabelText().EndsWith("subtitles"));
+	send(wxEVT_LIST_COL_CLICK, -1, 1);
+	EXPECT_EQ((std::vector<wxString>{"b.txt", "a.srt"}), Names(list));
+	send(wxEVT_LIST_COL_CLICK, -1, 1);
+	EXPECT_EQ((std::vector<wxString>{"a.srt", "b.txt"}), Names(list));
+	send(wxEVT_LIST_COL_CLICK, -1, 0);
+	auto filter = dynamic_cast<wxSearchCtrl*>(page->FindWindow("workbench-file-filter"));
+	ASSERT_NE(nullptr, filter);
+	filter->SetValue("B.");
+	EXPECT_EQ((std::vector<wxString>{"b.txt"}), Names(list));
+	filter->SetValue({});
+
+	InputDialogs dialogs;
+	dialogs.name = to_wx("草稿");
+	Click(page, "workbench-new-folder");
+	EXPECT_TRUE(fs::is_directory(project.root / "subtitles/草稿"));
+	EXPECT_EQ((std::vector<wxString>{to_wx("草稿/"), "a.srt", "b.txt"}), Names(list));
+	EXPECT_EQ(0, list->GetFirstSelected());
+	SelectItem(list, 1);
+	dialogs.name = to_wx("第1話.srt");
+	Click(page, "workbench-rename-file");
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/a.srt"));
+	EXPECT_TRUE(fs::exists(project.root / "subtitles/第1話.srt"));
+	ASSERT_EQ(to_wx("第1話.srt"), list->GetItemText(list->GetFirstSelected(), 0));
+	Click(page, "workbench-open-file");
+	ASSERT_EQ(project.root / "subtitles/第1話.srt", wxGetApp().NewWorkbenchContext().subsController->Filename());
+	dialogs.name = "renamed.srt";
+	Click(page, "workbench-rename-file");
+	EXPECT_TRUE(fs::exists(project.root / "subtitles/第1話.srt"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/renamed.srt"));
+	EXPECT_FALSE(dynamic_cast<wxStaticText*>(page->FindWindow("workbench-activity-status"))->GetLabelText().empty());
+
+	auto drop = dynamic_cast<wxFileDropTarget*>(list->GetDropTarget());
+	ASSERT_NE(nullptr, drop);
+	Put(outside / "第1話.srt", "dropped");
+	wxArrayString names;
+	names.push_back(to_wx(outside / "clip.mkv")); names.push_back(to_wx(outside / "第1話.srt"));
+	dialogs.conflict_answer = wxID_YES;
+	ChooseView(page, 1);
+	ASSERT_TRUE(drop->OnDropFiles(0, 0, names));
+	auto status = dynamic_cast<wxStaticText*>(page->FindWindow("workbench-activity-status"));
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Imported"); }));
+	EXPECT_EQ(1u, dialogs.conflicts.size());
+	ASSERT_EQ(1u, dialogs.reports.size());
+	EXPECT_TRUE(dialogs.reports[0].Contains(to_wx("第1話 (2).srt")));
+	EXPECT_EQ("clip", Bytes(project.root / "subtitles/clip.mkv"));
+	EXPECT_EQ("dropped", Bytes(project.root / "subtitles/第1話 (2).srt"));
+	EXPECT_NE("dropped", Bytes(project.root / "subtitles/第1話.srt"));
+	EXPECT_EQ(0, dynamic_cast<wxChoice*>(page->FindWindow("workbench-file-view"))->GetSelection());
+	EXPECT_EQ(2, list->GetSelectedItemCount());
+
+	dialogs.conflict_answer = wxID_CANCEL;
+	ASSERT_TRUE(drop->OnDropFiles(0, 0, names));
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().Contains("cancelled"); }));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/clip (2).mkv"));
+	Click(page, "workbench-file-up");
+	EXPECT_EQ(5, list->GetItemCount());
+}
+
 TEST_F(workbench_home, resume_dashboard_routes_subtitles_to_the_selected_window_and_records_saves) {
 	auto project = Create(root, "editing", Kind::Project, folders);
 	auto series = Create(root, "season", Kind::Series, DefaultFolders(Kind::Series));
@@ -1622,8 +1894,9 @@ TEST_F(workbench_home, resume_dashboard_routes_subtitles_to_the_selected_window_
 	Click(dashboard, "dashboard-downloads");
 	EXPECT_EQ(1, dynamic_cast<wxChoice*>(dashboard->FindWindow("workbench-task-view"))->GetSelection());
 	Click(frame, "workbench-files");
-	auto files = dynamic_cast<wxListBox*>(dashboard->FindWindow("workbench-index-files"));
-	ASSERT_EQ(2u, files->GetCount()); SelectItem(files, 0);
+	auto files = dynamic_cast<wxListView*>(dashboard->FindWindow("workbench-index-files"));
+	ChooseView(dashboard, 1);
+	ASSERT_EQ(2, files->GetItemCount()); SelectItem(files, 0);
 	Click(dashboard, "workbench-open-file");
 	auto& primary = wxGetApp().NewWorkbenchContext();
 	ASSERT_EQ(first, primary.subsController->Filename());

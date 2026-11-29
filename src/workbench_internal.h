@@ -46,6 +46,11 @@ bool PathOccupied(Path const& path);
 Path ProjectWriteLock(Path const& root);
 void CreateRemovalStage(Path const& directory);
 void MoveRemovalFolder(Path const& source, Path const& destination);
+// Renames without replacing an existing entry; false when the destination exists.
+bool MoveNoReplace(Path const& source, Path const& destination);
+void CheckPortableName(std::string const& name);
+// An existing directory inside the project, empty for its root, outside any nested project.
+Path ProjectDirectory(Manifest const& project, Path const& relative);
 std::optional<Manifest> ParentSeries(Manifest const& project);
 std::string EpisodeMembership(Manifest const& series, std::string const& project_id, Path const& relative);
 std::unique_ptr<agi::io::Save> PrepareEpisodeRemoval(Manifest const& series, std::string const& project_id,

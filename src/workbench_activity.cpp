@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_activity.h"
 #include "compat.h"
+#include "workbench_internal.h"
 #include "workbench_metadata.h"
 #include "include/aegisub/context.h"
 #include "frame_main.h"
@@ -12,7 +13,14 @@
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/dialog.h>
+#include <wx/dnd.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/listbox.h>
+#include <wx/listctrl.h>
+#include <wx/richmsgdlg.h>
+#include <wx/srchctrl.h>
+#include <wx/textdlg.h>
 #include <wx/notebook.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
@@ -23,10 +31,13 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <memory>
+#include <set>
 #include <thread>
 
 namespace {
 using namespace workbench;
+using namespace workbench::detail;
 constexpr int page_size = 50;
 
 wxString StateLabel(std::string const& value) {
@@ -43,6 +54,37 @@ wxString StateLabel(std::string const& value) {
 	return to_wx(value);
 }
 
+// Rows come from the dialog, so a folder of many thousands of entries lists without copying them into the control.
+class FileList final : public wxListView {
+public:
+	std::function<wxString(long, long)> text;
+	explicit FileList(wxWindow* parent)
+	: wxListView(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_VIRTUAL) {}
+	wxString OnGetItemText(long item, long column) const override { return text ? text(item, column) : wxString(); }
+};
+
+class FileDrop final : public wxFileDropTarget {
+	std::function<void(wxArrayString const&)> handle;
+public:
+	explicit FileDrop(std::function<void(wxArrayString const&)> h) : handle(std::move(h)) {}
+	bool OnDropFiles(wxCoord, wxCoord, wxArrayString const& names) override { handle(names); return true; }
+};
+
+struct FileRow {
+	Path relative;
+	bool directory = false;
+	int64_t bytes = 0, modified = 0;
+};
+
+int64_t ModifiedSeconds(Path const& path) {
+	using namespace std::chrono;
+	std::error_code error;
+	auto time = std::filesystem::last_write_time(path, error);
+	if (error) return 0;
+	auto system = system_clock::now() + duration_cast<system_clock::duration>(time - std::filesystem::file_time_type::clock::now());
+	return duration_cast<seconds>(system.time_since_epoch()).count();
+}
+
 class Activity final : public wxDialog {
 	Path database;
 	agi::Context* context;
@@ -55,14 +97,21 @@ class Activity final : public wxDialog {
 	wxStaticText *overview = nullptr, *suggestion = nullptr;
 	wxButton *accept = nullptr, *ignore = nullptr, *open_file, *new_window, *reveal;
 	std::optional<StatusHint> hint;
-	wxListBox *files, *tasks, *outputs;
-	wxStaticText *scan_status, *task_status, *message;
+	FileList* files;
+	wxSearchCtrl* file_filter;
+	wxListBox *tasks, *outputs;
+	wxStaticText *location, *scan_status, *task_status, *message;
 	wxButton *file_prev, *file_next, *rebuild, *queue, *task_prev, *task_next, *run, *cancel, *out_prev, *out_next, *stop;
+	wxButton *up, *new_folder, *rename, *import;
 	int file_offset = 0, task_offset = 0, output_offset = 0;
-	std::vector<FileEntry> file_rows;
+	std::vector<FileRow> file_rows;
+	Path folder; // the folder shown by the folder view, relative to the project
+	int sort_column = 0;
+	bool descending = false;
+	std::function<void()> on_done;
 	std::vector<RegistrationTask> task_rows;
 	std::string selected;
-	bool closing = false;
+	bool closing = false, destroying = false;
 	wxTimer timer;
 	std::future<std::string> result;
 	std::jthread worker;
@@ -82,22 +131,219 @@ class Activity final : public wxDialog {
 		row->Add(b, wxSizerFlags().Border(wxRIGHT, FromDIP(5)));
 		return b;
 	}
-	void RefreshFiles() {
-		files->Clear();
+	bool Browsing() const { return file_view->GetSelection() == 0; }
+	std::vector<size_t> Selection() const {
+		std::vector<size_t> rows;
+		for (long i = files->GetFirstSelected(); i != -1; i = files->GetNextSelected(i))
+			if (static_cast<size_t>(i) < file_rows.size()) rows.push_back(static_cast<size_t>(i));
+		return rows;
+	}
+	FileRow const* Single() const {
+		auto rows = Selection();
+		return rows.size() == 1 ? &file_rows[rows[0]] : nullptr;
+	}
+	void UpdateActions() {
+		auto rows = Selection();
+		bool idle = project && !Busy();
+		bool folders = std::any_of(rows.begin(), rows.end(), [&](size_t i) { return file_rows[i].directory; });
+		auto row = Single();
+		auto kind = row && !row->directory ? MediaKind(row->relative.string()) : FileView::All;
+		queue->Enable(idle && !rows.empty() && !folders);
+		open_file->Enable(kind == FileView::Subtitles || kind == FileView::Video);
+		new_window->Enable(kind == FileView::Subtitles);
+		reveal->Enable(project && (row || (Browsing() && rows.empty())));
+		rename->Enable(idle && row);
+		new_folder->Enable(idle && Browsing());
+		import->Enable(idle);
+		up->Enable(project && Browsing() && !folder.empty());
+	}
+	void Sort() {
+		auto less = [&](FileRow const& a, FileRow const& b) {
+			if (a.directory != b.directory) return a.directory;
+			int order = 0;
+			if (sort_column == 1) order = a.bytes < b.bytes ? -1 : a.bytes > b.bytes;
+			else if (sort_column == 2) order = a.modified < b.modified ? -1 : a.modified > b.modified;
+			if (!order) order = to_wx(a.relative.filename()).CmpNoCase(to_wx(b.relative.filename()));
+			if (!order) order = a.relative.filename().compare(b.relative.filename());
+			return descending ? order > 0 : order < 0;
+		};
+		std::stable_sort(file_rows.begin(), file_rows.end(), less);
+	}
+	void RefreshFiles(std::set<Path> keep = {}) {
+		if (keep.empty()) for (auto i : Selection()) keep.insert(file_rows[i].relative);
+		for (long i = files->GetFirstSelected(); i != -1; i = files->GetNextSelected(i)) files->Select(i, false);
 		file_rows.clear();
+		files->SetItemCount(0);
+		bool browsing = Browsing();
 		rebuild->Enable(project.has_value() && !Busy());
-		queue->Disable();
-		open_file->Disable(); new_window->Disable(); reveal->Disable();
+		file_prev->Show(!browsing); file_next->Show(!browsing);
 		file_prev->Enable(project.has_value() && file_offset > 0);
 		file_next->Disable();
-		if (!project) { scan_status->SetLabelText(_("Choose a project on the home page to view its files.")); return; }
-		auto state = reader.Scan(project->id);
-		scan_status->SetLabelText(!state.generation ? _("This project has not been scanned yet.")
-		        : wxString::Format(_("%lld indexed files"), static_cast<long long>(state.files)));
-		file_rows = reader.Files(project->id, file_offset, page_size + 1, static_cast<FileView>(file_view->GetSelection()));
-		file_next->Enable(file_rows.size() > page_size);
-		if (file_rows.size() > page_size) file_rows.resize(page_size);
-		for (auto const& row : file_rows) files->Append(to_wx(row.relative.generic_string()));
+		files->ShowSortIndicator(sort_column, !descending);
+		UpdateActions();
+		if (!project) {
+			location->SetLabelText({});
+			scan_status->SetLabelText(_("Choose a project on the home page to view its files."));
+			file_page->Layout();
+			return;
+		}
+		auto filter = file_filter->GetValue();
+		if (browsing) {
+			std::vector<DirectoryEntry> entries;
+			while (true) {
+				try { entries = ListDirectory(*project, folder); break; }
+				catch (...) {
+					// A folder removed or renamed outside shows its nearest remaining parent.
+					if (folder.empty()) throw;
+					folder = folder.parent_path();
+				}
+			}
+			auto lower = filter.Lower();
+			size_t directories = 0;
+			for (auto const& entry : entries) {
+				if (!lower.empty() && !to_wx(entry.name).Lower().Contains(lower)) continue;
+				file_rows.push_back({folder / entry.name, entry.directory, entry.bytes, entry.modified});
+				directories += entry.directory;
+			}
+			Sort();
+			location->SetLabelText(to_wx(project->name) + (folder.empty() ? wxString() : " / " + to_wx(folder.generic_string())));
+			scan_status->SetLabelText(wxString::Format(_("%zu folders, %zu files"), directories, file_rows.size() - directories)
+			                          + (entries.size() > file_rows.size() ? wxString::Format(_(" (filtered from %zu)"), entries.size()) : wxString()));
+		}
+		else {
+			location->SetLabelText(to_wx(project->name));
+			auto state = reader.Scan(project->id);
+			scan_status->SetLabelText(!state.generation ? _("This project has not been scanned yet.")
+			        : wxString::Format(_("%lld indexed files"), static_cast<long long>(state.files)));
+			auto order = sort_column == 0 ? FileOrder::Name : sort_column == 1 ? FileOrder::Size : FileOrder::Default;
+			auto page = reader.Files(project->id, file_offset, page_size + 1, static_cast<FileView>(file_view->GetSelection() - 1),
+			                         order, descending, from_wx(filter));
+			file_next->Enable(page.size() > page_size);
+			if (page.size() > page_size) page.resize(page_size);
+			for (auto const& entry : page)
+				file_rows.push_back({entry.relative, false, entry.bytes, ModifiedSeconds(project->root / entry.relative)});
+		}
+		files->SetItemCount(static_cast<long>(file_rows.size()));
+		files->Refresh();
+		for (size_t i = 0; i < file_rows.size(); ++i)
+			if (keep.contains(file_rows[i].relative)) { files->Select(static_cast<long>(i)); files->Focus(static_cast<long>(i)); }
+		UpdateActions();
+		file_page->Layout();
+	}
+	wxString CellText(long item, long column) const {
+		if (item < 0 || static_cast<size_t>(item) >= file_rows.size()) return {};
+		auto const& row = file_rows[static_cast<size_t>(item)];
+		if (column == 0) {
+			auto name = to_wx((Browsing() ? row.relative.filename() : row.relative).generic_string());
+			return row.directory ? name + "/" : name;
+		}
+		if (column == 1) return row.directory ? wxString() : wxFileName::GetHumanReadableSize(wxULongLong(static_cast<unsigned long long>(row.bytes)));
+		if (column == 2 && row.modified) return wxDateTime(static_cast<time_t>(row.modified)).Format("%Y-%m-%d %H:%M");
+		return {};
+	}
+	void Enter(Path const& relative) {
+		folder = relative; file_offset = 0;
+		file_filter->ChangeValue({});
+		RefreshFiles();
+	}
+	void Activate(size_t row) {
+		auto const& entry = file_rows.at(row);
+		if (entry.directory) Enter(entry.relative);
+		else if (auto kind = MediaKind(entry.relative.string()); kind == FileView::Subtitles || kind == FileView::Video) OpenSelected(false);
+	}
+	static bool InEditor(Path const& path) { return wxGetApp().HasOpenFilesIn(path); }
+	void RenameSelected() {
+		auto row = Single();
+		if (!project || !row || Busy()) return;
+		auto relative = row->relative;
+		auto current = to_wx(relative.filename());
+		auto name = wxGetTextFromUser(_("New name:"), _("Rename"), current, this);
+		if (name.empty() || name == current) return;
+		project = reader.RenameEntry(*project, relative, from_wx(name), InEditor);
+		auto renamed = relative.parent_path() / from_wx(name);
+		if (Browsing() && ContainsPath(relative, folder)) folder = renamed / Path(folder.lexically_relative(relative));
+		RefreshFiles({renamed});
+		message->SetLabelText(wxString::Format(_("Renamed to %s."), name));
+		notify_home();
+	}
+	void NewFolder() {
+		if (!project || !Browsing() || Busy()) return;
+		auto name = wxGetTextFromUser(_("Folder name:"), _("New Folder"), _("New Folder"), this);
+		if (name.empty()) return;
+		auto created = CreateFolder(*project, folder, from_wx(name));
+		file_filter->ChangeValue({});
+		RefreshFiles({created});
+		message->SetLabelText(wxString::Format(_("Created %s."), name));
+	}
+	void Import(wxArrayString const& names) {
+		if (!project || Busy() || names.empty()) return;
+		if (!Browsing()) { file_view->SetSelection(0); file_offset = 0; }
+		file_filter->ChangeValue({});
+		RefreshFiles();
+		auto destination = ProjectDirectory(*project, folder);
+		std::vector<std::pair<Path, ImportConflict>> plan;
+		std::optional<ImportConflict> remaining;
+		for (auto const& name : names) {
+			Path source(from_wx(name));
+			auto choice = ImportConflict::Skip;
+			if (PathOccupied(destination / source.filename())) {
+				if (remaining) choice = *remaining;
+				else {
+					wxRichMessageDialog ask(this, wxString::Format(_("\"%s\" already exists in this folder."), to_wx(source.filename())),
+					                        _("Import Conflict"), wxYES_NO | wxCANCEL | wxICON_QUESTION);
+					ask.SetExtendedMessage(_("Keep both copies the new one under a numbered name. Nothing in the folder is replaced."));
+					ask.SetYesNoCancelLabels(_("Keep Both"), _("Skip"), _("Cancel Import"));
+					ask.ShowCheckBox(_("Do this for the remaining conflicts"));
+					auto answer = ask.ShowModal();
+					if (answer != wxID_YES && answer != wxID_NO) { message->SetLabelText(_("Import cancelled. Nothing was copied.")); return; }
+					choice = answer == wxID_YES ? ImportConflict::KeepBoth : ImportConflict::Skip;
+					if (ask.IsCheckBoxChecked()) remaining = choice;
+				}
+			}
+			plan.emplace_back(std::move(source), choice);
+		}
+		auto results = std::make_shared<std::vector<ImportResult>>();
+		Start(_("Importing files…"), [p=*project, at=folder, plan=std::move(plan), results](Index& index, std::stop_token token) {
+			for (auto const& [source, choice] : plan) {
+				auto result = ImportEntry(p, source, at, choice, token);
+				try { index.RecordImported(p, result.files); }
+				catch (std::exception const& e) { result.error += std::string(result.error.empty() ? "" : " ") + "Rebuild the file index to list it: " + e.what(); }
+				results->push_back(std::move(result));
+			}
+			return std::string{};
+		}, [this, results] { ShowImport(*results); });
+	}
+	void ShowImport(std::vector<ImportResult> const& results) {
+		size_t imported = 0, skipped = 0, failed = 0;
+		wxString details;
+		std::set<Path> added;
+		for (auto const& r : results) {
+			auto name = to_wx(r.source.filename());
+			if (r.outcome == ImportResult::Imported) {
+				++imported; added.insert(r.relative);
+				if (r.relative.filename() != r.source.filename()) details += wxString::Format(_("%s: imported as %s"), name, to_wx(r.relative.filename())) + "\n";
+			}
+			else if (r.outcome == ImportResult::Skipped) { ++skipped; details += wxString::Format(_("%s: skipped, the folder already has one"), name) + "\n"; }
+			else { ++failed; details += wxString::Format(_("%s: not imported"), name) + "\n"; }
+			if (!r.error.empty()) details += "    " + to_wx(r.error) + "\n";
+		}
+		auto summary = wxString::Format(_("Imported %zu, skipped %zu, failed %zu."), imported, skipped, failed);
+		message->SetLabelText(summary);
+		if (!added.empty()) RefreshFiles(added);
+		if (skipped || failed || !details.empty()) {
+			wxMessageDialog report(this, summary, _("Import Results"), wxOK | (failed ? wxICON_WARNING : wxICON_INFORMATION));
+			report.SetExtendedMessage(details);
+			report.ShowModal();
+		}
+	}
+	void Reveal() {
+		if (!project) return;
+		Path target;
+		if (auto row = Single()) target = row->directory ? ProjectDirectory(*project, row->relative)
+		                                                 : Path(ResolveProjectFile(*project, row->relative).parent_path());
+		else if (Browsing()) target = ProjectDirectory(*project, folder);
+		else return;
+		if (!wxLaunchDefaultApplication(to_wx(target))) throw std::runtime_error("Could not open folder: " + target.string());
 	}
 	void RefreshOutputs() {
 		outputs->Clear(); task_status->SetLabelText({});
@@ -130,8 +376,9 @@ class Activity final : public wxDialog {
 		RefreshOutputs();
 		if (task_rows.empty() && task_view->GetSelection() == 1) task_status->SetLabelText(_("No download tasks."));
 	}
-	void Start(wxString label, std::function<std::string(Index&, std::stop_token)> action) {
+	void Start(wxString label, std::function<std::string(Index&, std::stop_token)> action, std::function<void()> done = {}) {
 		if (Busy()) return;
+		on_done = std::move(done);
 		std::packaged_task<std::string(std::stop_token)> work([path=database, action=std::move(action)](std::stop_token token) {
 			Index writer(path);
 			return action(writer, token);
@@ -140,6 +387,7 @@ class Activity final : public wxDialog {
 		worker = std::jthread(std::move(work));
 		message->SetLabelText(label);
 		rebuild->Disable(); queue->Disable(); run->Disable(); stop->Enable();
+		rename->Disable(); new_folder->Disable(); import->Disable();
 		timer.Start(75);
 	}
 	void Poll() {
@@ -156,24 +404,72 @@ class Activity final : public wxDialog {
 			}
 		});
 		if (!closing) Report([&] { RefreshFiles(); RefreshTasks(); RefreshOverview(); });
+		if (auto done = std::exchange(on_done, {}); done && !closing) Report(done);
 		notify_home();
 		if (closing) Destroy();
 	}
 	void BuildFiles() {
 		auto layout = new wxBoxSizer(wxVERTICAL);
+		auto bar = new wxBoxSizer(wxHORIZONTAL);
 		file_view = new wxChoice(file_page, wxID_ANY);
-		for (auto label : {_("All files"), _("Recent files"), _("Video files"), _("Subtitle files")}) file_view->Append(label);
+		for (auto label : {_("Folders"), _("All files"), _("Recent files"), _("Video files"), _("Subtitle files")}) file_view->Append(label);
 		file_view->SetName("workbench-file-view"); file_view->SetSelection(0);
-		layout->Add(file_view, wxSizerFlags().Border(wxALL, FromDIP(4)));
-		file_view->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { Report([&] { file_offset = 0; RefreshFiles(); }); });
+		bar->Add(file_view, wxSizerFlags().Center().Border(wxRIGHT, FromDIP(4)));
+		file_view->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { Report([&] {
+			file_offset = 0;
+			if (!Browsing() && sort_column == 2) sort_column = 0;
+			RefreshFiles();
+		}); });
+		up = Button(file_page, bar, _("Up"), "workbench-file-up", [this] { if (!folder.empty()) Enter(folder.parent_path()); });
+		location = new wxStaticText(file_page, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_START);
+		location->SetName("workbench-file-location");
+		bar->Add(location, wxSizerFlags(1).Center().Border(wxRIGHT, FromDIP(4)));
+		file_filter = new wxSearchCtrl(file_page, wxID_ANY);
+		file_filter->SetDescriptiveText(_("Filter by name"));
+		file_filter->SetName("workbench-file-filter");
+		file_filter->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { Report([&] { file_offset = 0; RefreshFiles(); }); });
+		bar->Add(file_filter, wxSizerFlags().Center());
+		layout->Add(bar, wxSizerFlags().Expand().Border(wxALL, FromDIP(4)));
 		scan_status = new wxStaticText(file_page, wxID_ANY, {});
-		files = new wxListBox(file_page, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxLB_EXTENDED | wxLB_HSCROLL);
+		files = new FileList(file_page);
+		files->text = [this](long item, long column) { return CellText(item, column); };
 		files->SetName("workbench-index-files");
+		files->AppendColumn(_("Name"), wxLIST_FORMAT_LEFT, FromDIP(380));
+		files->AppendColumn(_("Size"), wxLIST_FORMAT_RIGHT, FromDIP(90));
+		files->AppendColumn(_("Modified"), wxLIST_FORMAT_LEFT, FromDIP(140));
+		files->SetDropTarget(new FileDrop([this](wxArrayString const& names) {
+			// Dialogs wait until the drag source has been released.
+			CallAfter([this, names] { Report([&] { Import(names); }); });
+		}));
+		files->Bind(wxEVT_LIST_COL_CLICK, [this](wxListEvent& e) { Report([&] {
+			int column = e.GetColumn();
+			if (column < 0 || (column == 2 && !Browsing())) return;
+			descending = column == sort_column ? !descending : false;
+			sort_column = column; file_offset = 0;
+			RefreshFiles();
+		}); });
+		files->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& e) { Report([&] { Activate(static_cast<size_t>(e.GetIndex())); }); });
+		for (auto type : {wxEVT_LIST_ITEM_SELECTED, wxEVT_LIST_ITEM_DESELECTED, wxEVT_LIST_ITEM_FOCUSED})
+			files->Bind(type, [this](wxListEvent& e) { if (!destroying) UpdateActions(); e.Skip(); });
+		files->Bind(wxEVT_LIST_KEY_DOWN, [this](wxListEvent& e) {
+			if (e.GetKeyCode() == WXK_F2) Report([&] { RenameSelected(); });
+			else if (e.GetKeyCode() == WXK_BACK && Browsing() && !folder.empty()) Report([&] { Enter(folder.parent_path()); });
+			else e.Skip();
+		});
 		layout->Add(scan_status, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
 		layout->Add(files, wxSizerFlags(1).Expand());
 		auto actions = new wxWrapSizer(wxHORIZONTAL);
 		file_prev = Button(file_page, actions, _("Previous"), "workbench-files-prev", [this] { file_offset -= page_size; RefreshFiles(); });
 		file_next = Button(file_page, actions, _("Next"), "workbench-files-next", [this] { file_offset += page_size; RefreshFiles(); });
+		new_folder = Button(file_page, actions, _("New Folder"), "workbench-new-folder", [this] { NewFolder(); });
+		rename = Button(file_page, actions, _("Rename"), "workbench-rename-file", [this] { RenameSelected(); });
+		import = Button(file_page, actions, _("Import Files…"), "workbench-import-files", [this] {
+			wxFileDialog picker(this, _("Import Files"), {}, {}, "*", wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
+			if (picker.ShowModal() != wxID_OK) return;
+			wxArrayString names;
+			picker.GetPaths(names);
+			Import(names);
+		});
 		rebuild = Button(file_page, actions, _("Rebuild File Index"), "workbench-rebuild-files", [this] {
 			if (!project) return;
 			file_offset = 0;
@@ -182,10 +478,10 @@ class Activity final : public wxDialog {
 			});
 		});
 		queue = Button(file_page, actions, _("Queue Selected Files for Registration"), "workbench-queue-files", [this] {
-			wxArrayInt selection;
-			if (!project || !files->GetSelections(selection)) return;
+			auto rows = Selection();
+			if (!project || rows.empty()) return;
 			std::vector<Path> paths;
-			for (int row : selection) paths.push_back(file_rows.at(row).relative);
+			for (auto row : rows) paths.push_back(file_rows.at(row).relative);
 			Start(_("Verifying selected files…"), [p=*project, paths=std::move(paths)](Index& index, std::stop_token token) {
 				return index.QueueRegistration(p, paths, token);
 			});
@@ -193,20 +489,7 @@ class Activity final : public wxDialog {
 		auto open_actions = new wxWrapSizer;
 		open_file = Button(file_page, open_actions, _("Open in Editor"), "workbench-open-file", [this] { OpenSelected(false); });
 		new_window = Button(file_page, open_actions, _("Open in Independent Editor"), "workbench-open-separate", [this] { OpenSelected(true); });
-		reveal = Button(file_page, open_actions, _("Open Containing Folder"), "workbench-reveal-file", [this] {
-			wxArrayInt rows;
-			if (!project || files->GetSelections(rows) != 1) return;
-			auto path = ResolveProjectFile(*project, file_rows.at(rows[0]).relative);
-			if (!wxLaunchDefaultApplication(to_wx(path.parent_path()))) throw std::runtime_error("Could not open folder: " + path.parent_path().string());
-		});
-		files->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) {
-			wxArrayInt selection;
-			auto count = files->GetSelections(selection);
-			auto kind = count == 1 ? MediaKind(file_rows.at(selection[0]).relative.string()) : FileView::All;
-			queue->Enable(!Busy() && count > 0);
-			open_file->Enable(kind == FileView::Subtitles || kind == FileView::Video);
-			new_window->Enable(kind == FileView::Subtitles); reveal->Enable(count == 1);
-		});
+		reveal = Button(file_page, open_actions, _("Open Containing Folder"), "workbench-reveal-file", [this] { Reveal(); });
 		layout->Add(actions, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, FromDIP(6)));
 		layout->Add(open_actions, wxSizerFlags().Expand());
 		file_page->SetSizer(layout);
@@ -248,9 +531,9 @@ class Activity final : public wxDialog {
 		task_page->SetSizer(layout);
 	}
 	void OpenSelected(bool separate) {
-		wxArrayInt selection;
-		if (!project || files->GetSelections(selection) != 1) return;
-		auto path = ResolveProjectFile(*project, file_rows.at(selection[0]).relative);
+		auto row = Single();
+		if (!project || !row || row->directory) return;
+		auto path = ResolveProjectFile(*project, row->relative);
 		auto kind = MediaKind(path.string());
 		if (kind == FileView::Subtitles) {
 			auto destination = wxGetApp().ActivateOpenSubtitle(path);
@@ -325,7 +608,7 @@ class Activity final : public wxDialog {
 		layout->Add(actions, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
 		auto links = new wxWrapSizer;
 		for (auto [label, view] : {std::pair{_("Recent files"), FileView::Recent}, {_("Video files"), FileView::Video}, {_("Subtitle files"), FileView::Subtitles}})
-			Button(panel, links, label, "", [this, view] { file_view->SetSelection(static_cast<int>(view)); file_offset = 0; pages->SetSelection(0); RefreshFiles(); });
+			Button(panel, links, label, "", [this, view] { file_view->SetSelection(static_cast<int>(view) + 1); file_offset = 0; pages->SetSelection(0); RefreshFiles(); });
 		Button(panel, links, _("Download Tasks"), "dashboard-downloads", [this] { Display(WorkbenchActivityPage::Downloads); });
 		Button(panel, links, _("Open Editor"), "dashboard-editor", [this] { Hide(); context->frame->ShowEditor(); context->frame->Raise(); });
 		layout->Add(links, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
@@ -364,6 +647,12 @@ public:
 			if (Busy() && e.CanVeto()) { e.Veto(); closing = true; worker.request_stop(); Hide(); }
 			else Destroy();
 		});
+	}
+	~Activity() override {
+		// The list asks for its rows while it is destroyed, so it goes before the rows do.
+		destroying = true;
+		files->text = {};
+		DestroyChildren();
 	}
 	bool Matches(Path const& path, std::optional<Manifest> const& p) const {
 		return !closing && !IsBeingDeleted() && database == path &&

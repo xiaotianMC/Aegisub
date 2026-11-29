@@ -834,18 +834,82 @@ Manifest Index::ResolveSuggestion(Manifest const& project, StatusHint const& hin
 	return latest;
 }
 
-std::vector<FileEntry> Index::Files(std::string const& project_id, int offset, int count, FileView view) const {
+std::vector<FileEntry> Index::Files(std::string const& project_id, int offset, int count, FileView view,
+                                    FileOrder order, bool descending, std::string const& filter) const {
 	CheckLocation();
 	Page(offset, count);
-	auto stmt = Prepare(db.get(), view == FileView::Recent ?
-	    "SELECT r.path,coalesce(f.size,0) FROM recent_files r LEFT JOIN file_entries f USING(project_id,path) "
-	    "WHERE r.project_id=?1 ORDER BY r.rowid DESC LIMIT ?2 OFFSET ?3" :
-	    "SELECT path,size FROM file_entries WHERE project_id=?1 AND (?4=0 OR media_kind(path)=?4) ORDER BY path LIMIT ?2 OFFSET ?3");
+	bool recent = view == FileView::Recent;
+	std::string sql = recent ?
+	    "SELECT r.path,coalesce(f.size,0) FROM recent_files r LEFT JOIN file_entries f USING(project_id,path) WHERE r.project_id=?1" :
+	    "SELECT path,size FROM file_entries r WHERE project_id=?1 AND (?4=0 OR media_kind(path)=?4)";
+	if (!filter.empty()) sql += " AND r.path LIKE ?5 ESCAPE '\\'";
+	char const *direction = descending ? " DESC" : "";
+	if (order == FileOrder::Size) sql += std::string(" ORDER BY 2") + direction + ",1" + direction;
+	else if (order == FileOrder::Name || !recent) sql += std::string(" ORDER BY 1") + direction;
+	else sql += std::string(" ORDER BY r.rowid") + (descending ? "" : " DESC");
+	sql += " LIMIT ?2 OFFSET ?3";
+	auto stmt = Prepare(db.get(), sql.c_str());
 	Bind(stmt, 1, project_id); Bind(stmt, 2, count); Bind(stmt, 3, offset);
-	if (view != FileView::Recent) Bind(stmt, 4, static_cast<int>(view));
+	if (!recent) Bind(stmt, 4, static_cast<int>(view));
+	if (!filter.empty()) {
+		std::string pattern = "%";
+		for (char c : filter) {
+			if (c == '%' || c == '_' || c == '\\') pattern += '\\';
+			pattern += c;
+		}
+		Bind(stmt, 5, pattern + "%");
+	}
 	std::vector<FileEntry> result;
 	while (Row(stmt)) result.push_back({Path(Text(stmt, 0)), Number(stmt, 1)});
 	return result;
+}
+
+Manifest Index::RenameEntry(Manifest const& project, Path const& relative, std::string const& name,
+                            std::function<bool(Path const&)> const& in_use) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	CheckReserved(db.get(), project.id, project.root);
+	auto from = relative.generic_string();
+	// A queued or interrupted registration verifies the file at the path it recorded.
+	auto pending = Prepare(db.get(), "SELECT o.path FROM outputs o JOIN tasks t USING(task_id) WHERE t.project_id=?1 "
+	    "AND o.stage<>'registered' AND t.state NOT IN ('succeeded','cancelled','failed') "
+	    "AND (o.path=?2 OR substr(o.path,1,length(?2)+1)=?2||'/') LIMIT 1");
+	Bind(pending, 1, project.id); Bind(pending, 2, from);
+	if (Row(pending)) throw Error("An unfinished registration task still reads " + Text(pending, 0) + ". Finish or cancel it first.");
+	auto renamed = workbench::RenameEntry(project, relative, name, in_use);
+	auto to = (relative.parent_path() / name).generic_string();
+	if (to == from) return renamed;
+	try {
+		Transaction write(db.get());
+		for (auto sql : {
+		    "UPDATE OR REPLACE file_entries SET path=?3||substr(path,length(?2)+1) WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
+		    "UPDATE OR REPLACE recent_files SET path=?3||substr(path,length(?2)+1) WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
+		    "UPDATE outputs SET path=?3||substr(path,length(?2)+1) WHERE stage='registered' AND task_id IN (SELECT task_id FROM tasks WHERE project_id=?1) "
+		    "AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')"})
+			Update(db.get(), sql, {project.id, from, to});
+		write.Commit();
+	}
+	catch (std::exception const& e) {
+		throw Error(std::string("Renamed, but the file list could not be updated. Rebuild the file index. ") + e.what());
+	}
+	return renamed;
+}
+
+void Index::RecordImported(Manifest const& project, std::vector<FileEntry> const& files) {
+	CheckLocation();
+	if (files.empty()) return;
+	Transaction write(db.get());
+	ConfirmLocation(db.get(), project);
+	// An unscanned project gets its list from the first scan instead.
+	if (!Scan(project.id).generation) return;
+	auto insert = Prepare(db.get(), "INSERT OR REPLACE INTO file_entries(project_id,path,size) VALUES(?,?,?)");
+	for (auto const& file : files) {
+		Bind(insert, 1, project.id); Bind(insert, 2, file.relative.generic_string()); Bind(insert, 3, file.bytes);
+		Done(insert);
+		sqlite3_reset(insert.get());
+	}
+	Update(db.get(), "UPDATE scan_state SET files=(SELECT count(*) FROM file_entries WHERE project_id=?1) WHERE project_id=?1", {project.id});
+	write.Commit();
 }
 
 void Index::RebuildFiles(Manifest const& project, std::stop_token stop) {

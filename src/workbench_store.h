@@ -125,6 +125,30 @@ struct FileEntry {
 	Path relative;
 	int64_t bytes;
 };
+enum class FileOrder { Default, Name, Size };
+struct DirectoryEntry {
+	Path name;
+	bool directory;
+	int64_t bytes, modified; // modified is in seconds since the Unix epoch
+};
+// Lists one folder of a project (empty for its root), leaving out workbench data, links and nested projects.
+std::vector<DirectoryEntry> ListDirectory(Manifest const& project, Path const& relative);
+// Creates an empty folder inside an existing project folder and returns its relative path.
+Path CreateFolder(Manifest const& project, Path const& parent, std::string const& name);
+// Renames a project file or folder in place and updates the asset paths and template folders that the manifest
+// records under it. The entry is left where it was when in_use reports it open or the manifest cannot be saved.
+Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string const& name,
+                     std::function<bool(Path const&)> const& in_use = {});
+enum class ImportConflict { Skip, KeepBoth };
+struct ImportResult {
+	Path source, relative; // relative is the imported name inside the project
+	enum Outcome { Imported, Skipped, Failed } outcome = Failed;
+	std::string error;
+	std::vector<FileEntry> files; // the regular files that were copied
+};
+// Copies a file or folder from outside into an existing project folder without replacing anything there.
+ImportResult ImportEntry(Manifest const& project, Path const& source, Path const& folder, ImportConflict conflict,
+                         std::stop_token stop = {});
 struct ScanState {
 	int64_t generation = 0, files = 0;
 };
@@ -166,7 +190,13 @@ public:
 	std::optional<StatusHint> SuggestedStatus(Manifest const& project) const;
 	Manifest ResolveSuggestion(Manifest const& project, StatusHint const& hint, bool accept);
 	ScanState Scan(std::string const& project_id) const;
-	std::vector<FileEntry> Files(std::string const& project_id, int offset = 0, int count = 50, FileView view = FileView::All) const;
+	std::vector<FileEntry> Files(std::string const& project_id, int offset = 0, int count = 50, FileView view = FileView::All,
+	                             FileOrder order = FileOrder::Default, bool descending = false, std::string const& filter = {}) const;
+	// Renames through workbench::RenameEntry, refusing paths an unfinished registration still reads, then
+	// moves the indexed, recent and registered paths along with it.
+	Manifest RenameEntry(Manifest const& project, Path const& relative, std::string const& name,
+	                     std::function<bool(Path const&)> const& in_use = {});
+	void RecordImported(Manifest const& project, std::vector<FileEntry> const& files);
 	void RebuildFiles(Manifest const& project, std::stop_token stop = {});
 	std::string QueueRegistration(Manifest const& project, std::vector<Path> const& files, std::stop_token stop = {});
 	std::vector<RegistrationTask> Tasks(TaskView view, int offset, int count, std::string const& project_id = {}) const;

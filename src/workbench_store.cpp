@@ -186,14 +186,24 @@ void detail::CreateRemovalStage(Path const& directory) {
 	throw Error("Cannot reserve a directory for project removal: " + directory.string());
 }
 
-void detail::MoveRemovalFolder(Path const& source, Path const& destination) {
+bool detail::MoveNoReplace(Path const& source, Path const& destination) {
 #ifdef _WIN32
-	if (MoveFileW(source.c_str(), destination.c_str())) return;
+	if (MoveFileW(source.c_str(), destination.c_str())) return true;
+	auto error = GetLastError();
+	if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) return false;
 #elif defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
-	if (::syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) == 0) return;
+	if (::syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) == 0) return true;
+	if (errno == EEXIST) return false;
 #elif defined(__APPLE__)
-	if (::renamex_np(source.c_str(), destination.c_str(), RENAME_EXCL) == 0) return;
+	if (::renamex_np(source.c_str(), destination.c_str(), RENAME_EXCL) == 0) return true;
+	if (errno == EEXIST) return false;
 #endif
+	throw Error("Cannot move " + source.string() + " to " + destination.string());
+}
+
+void detail::MoveRemovalFolder(Path const& source, Path const& destination) {
+	try { if (MoveNoReplace(source, destination)) return; }
+	catch (Error const&) {}
 	throw Error("Cannot move the project directory from " + source.string() + " to " + destination.string());
 }
 static char const *KindName(Kind kind) { return kind == Kind::Project ? "project" : "series"; }
@@ -233,8 +243,7 @@ bool detail::ValidDisplayName(std::string const& name) {
 	       std::none_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32 || ch == 127; });
 }
 
-namespace {
-void CheckComponent(std::string const& name) {
+void detail::CheckPortableName(std::string const& name) {
 	if (name.empty() || name.back() == ' ' || name.back() == '.' || name.find_first_of("/\\:<>|\"?*") != name.npos
 	    || std::any_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32; }))
 		throw Error("Invalid portable folder name: " + name);
@@ -247,6 +256,9 @@ void CheckComponent(std::string const& name) {
 	    || (stem.size() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem[3] >= '1' && stem[3] <= '9'))
 		throw Error("Reserved folder name: " + name);
 }
+
+namespace {
+void CheckComponent(std::string const& name) { CheckPortableName(name); }
 
 json::Object CheckedFolders(Kind kind, Folders const& folders) {
 	auto roles = DefaultFolders(kind);
@@ -1103,5 +1115,72 @@ bool detail::PublishAsset(Manifest const& project, std::string const& task, Regi
 	history["path"] = path;
 	CommitChange(current, fields, std::move(history), verify);
 	return true;
+}
+
+namespace {
+bool Under(std::string const& path, std::string const& prefix) {
+	return path == prefix || (path.size() > prefix.size() && path.starts_with(prefix) && path[prefix.size()] == '/');
+}
+}
+
+Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string const& name,
+                     std::function<bool(Path const&)> const& in_use) {
+	CheckPortableName(name);
+	auto leaf = relative.filename();
+	if (relative.empty() || leaf.empty() || relative.has_root_path() || relative != relative.lexically_normal()
+	    || leaf == "." || leaf == ".." || InternalDirectoryName(leaf))
+		throw Error("Choose a file or folder inside this project");
+	WriteLock lock(LockPath(expected.root));
+	auto current = Open(expected.root);
+	if (current.kind != Kind::Project || current.id != expected.id || current.root != expected.root || Linked(current.root))
+		throw Error("The project at this location changed");
+	auto parent = ProjectDirectory(current, relative.parent_path());
+	auto source = parent / leaf;
+	if (Linked(source)) throw Error("Linked project file or folder: " + source.string());
+	auto status = fs::symlink_status(source);
+	if (!fs::is_regular_file(status) && !fs::is_directory(status)) throw Error("Missing project file or folder: " + source.string());
+	if (fs::is_directory(status) && PathOccupied(source / ".aeg")) throw Error("This folder is a nested project: " + source.string());
+	if (name == leaf.string()) return current;
+	auto target = parent / name;
+	// A change of letter case alone names the same entry on a case-insensitive volume.
+	bool case_only = PathOccupied(target) && fs::equivalent(source, target);
+	if (PathOccupied(target) && !case_only) throw Error("Something named " + name + " already exists in this folder");
+	if (in_use && in_use(source)) throw Error("Close it in the editor before renaming: " + source.string());
+
+	auto from = relative.generic_string(), to = (relative.parent_path() / name).generic_string();
+	auto json = Parse(current.bytes);
+	auto& fields = static_cast<json::Object&>(json);
+	auto moved = [&](json::String& path) { if (Under(path, from)) path = to + path.substr(from.size()); };
+	for (json::Object& asset : static_cast<json::Array&>(fields.at("assets")))
+		moved(static_cast<json::String&>(asset.at("path")));
+	for (auto& [role, folder] : static_cast<json::Object&>(fields.at("template_snapshot")))
+		moved(static_cast<json::String&>(folder));
+	json::Object history;
+	history["operation"] = "rename_entry";
+	history["from"] = from;
+	history["to"] = to;
+	auto out = PrepareChange(current, fields, std::move(history));
+	if (Open(current.root).bytes != current.bytes) throw Error("The manifest changed while saving.");
+	auto move = [&](Path const& a, Path const& b) {
+		if (!case_only) return MoveNoReplace(a, b);
+		auto temp = parent / (".aegisub-rename-" + NewId() + ".tmp");
+		if (!MoveNoReplace(a, temp)) return false;
+		bool done = false;
+		try { done = MoveNoReplace(temp, b); }
+		catch (...) { MoveNoReplace(temp, a); throw; }
+		if (!done) MoveNoReplace(temp, a);
+		return done;
+	};
+	if (!move(source, target)) throw Error("Something named " + name + " already exists in this folder");
+	try { out->Commit(); }
+	catch (std::exception const& e) {
+		bool restored = false;
+		try { restored = move(target, source); } catch (...) {}
+		if (!restored)
+			throw Error("Renamed to " + target.string() + ", but the project record could not be saved (" + e.what()
+			            + "). Rename it back to " + source.filename().string() + ".");
+		throw;
+	}
+	return Open(current.root);
 }
 }
