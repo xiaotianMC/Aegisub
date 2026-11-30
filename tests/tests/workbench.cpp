@@ -17,6 +17,11 @@
 #include <libaegisub/path.h>
 #include <gtest/gtest.h>
 #include <sqlite3.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+#include <cstring>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -1546,6 +1551,298 @@ TEST_F(workbench_storage, removing_files_unregisters_trashes_or_deletes_and_late
 	EXPECT_EQ(1u, CountAssets(Open(project.root), "subtitles/a.srt"));
 }
 
+// Clears the test hooks of file operations when a test ends.
+struct FileHooks {
+	detail::FileOperationHooks& hooks = detail::file_operation_hooks;
+	~FileHooks() { hooks = {}; }
+};
+
+std::string HistoryOperation(Manifest const& project, size_t from_end = 0) {
+	auto json = Decode(project.bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	return static_cast<json::String const&>(static_cast<json::Object const&>(history.at(history.size() - 1 - from_end)).at("operation"));
+}
+
+TEST_F(workbench_storage, undo_reverses_renames_and_moves_only_while_the_entry_and_its_old_place_are_unchanged) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "undo", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Put(project.root / "video/clip.mkv", "clip");
+	Index index(file); index.Remember(project);
+	index.RunRegistration(index.QueueRegistration(project, {"subtitles/a.srt"}));
+	index.RebuildFiles(project);
+	project = Open(project.root);
+
+	project = index.RenameEntry(project, "subtitles/a.srt", "b.srt");
+	auto history = FileHistory(project);
+	ASSERT_FALSE(history.empty());
+	auto renamed = history.front();
+	EXPECT_EQ("rename_entry", renamed.operation);
+	EXPECT_EQ(Path("subtitles/a.srt"), renamed.from);
+	EXPECT_EQ(Path("subtitles/b.srt"), renamed.to);
+	EXPECT_EQ("", renamed.blocked);
+
+	// A file that later takes the old name blocks the undo and stays.
+	Put(project.root / "subtitles/a.srt", "new");
+	EXPECT_NE("", FileHistory(project).front().blocked);
+	EXPECT_ANY_THROW(index.UndoFileOperation(project, renamed.event_id));
+	EXPECT_EQ("new", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/b.srt"));
+	fs::remove(project.root / "subtitles/a.srt");
+
+	auto undone = index.UndoFileOperation(project, renamed.event_id);
+	project = undone.project;
+	EXPECT_FALSE(undone.restored);
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/b.srt"));
+	EXPECT_EQ(1u, CountAssets(project, "subtitles/a.srt"));
+	EXPECT_EQ(1u, index.Files(project.id, 0, 10, FileView::All, FileOrder::Default, false, "a.srt").size());
+	history = FileHistory(project);
+	EXPECT_EQ("undo_rename", history.at(0).operation);
+	EXPECT_NE("", history.at(0).blocked);
+	EXPECT_TRUE(history.at(1).undone);
+	EXPECT_ANY_THROW(index.UndoFileOperation(project, renamed.event_id));
+
+	// A move is undone only while the moved file itself is still there.
+	project = index.MoveEntry(project, "video/clip.mkv", "subtitles", NameConflict::Skip).project;
+	auto moved = FileHistory(project).front();
+	EXPECT_EQ("move_entry", moved.operation);
+	fs::rename(project.root / "subtitles/clip.mkv", root / "kept.mkv");
+	Put(project.root / "subtitles/clip.mkv", "other");
+	EXPECT_NE("", FileHistory(project).front().blocked);
+	EXPECT_ANY_THROW(index.UndoFileOperation(project, moved.event_id));
+	fs::remove(project.root / "subtitles/clip.mkv");
+	fs::rename(root / "kept.mkv", project.root / "subtitles/clip.mkv");
+	EXPECT_EQ("", FileHistory(project).front().blocked);
+	EXPECT_ANY_THROW(index.UndoFileOperation(project, moved.event_id, [&](Path const& path) {
+		return path == project.root / "subtitles/clip.mkv";
+	}));
+	project = index.UndoFileOperation(project, moved.event_id).project;
+	EXPECT_EQ("clip", Bytes(project.root / "video/clip.mkv"));
+	EXPECT_EQ("undo_move", HistoryOperation(project));
+
+	// Replacing moves, removed registrations and permanent deletion are not undone.
+	Put(project.root / "video/r.txt", "new r");
+	Put(project.root / "subtitles/r.txt", "old r");
+	project = index.MoveEntry(project, "video/r.txt", "subtitles", NameConflict::Replace).project;
+	EXPECT_NE("", FileHistory(project).front().blocked);
+	project = index.RemoveEntry(project, "subtitles/a.srt", EntryRemoval::Unregister).project;
+	EXPECT_EQ("Register the files again to bring the records back.", FileHistory(project).front().blocked);
+	project = index.RemoveEntry(project, "subtitles/r.txt", EntryRemoval::Permanent).project;
+	EXPECT_EQ("Permanent deletion cannot be undone.", FileHistory(project).front().blocked);
+	EXPECT_EQ(5u, FileHistory(project, 5).size());
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+// A freedesktop.org trash under XDG_DATA_HOME, filled the way the system fills it.
+class FakeTrash {
+	Path home;
+	std::optional<std::string> previous;
+public:
+	explicit FakeTrash(Path const& directory) : home(directory) {
+		fs::create_directories(home / "Trash/files");
+		fs::create_directories(home / "Trash/info");
+		if (auto value = std::getenv("XDG_DATA_HOME")) previous = value;
+		setenv("XDG_DATA_HOME", home.c_str(), 1);
+	}
+	~FakeTrash() {
+		if (previous) setenv("XDG_DATA_HOME", previous->c_str(), 1);
+		else unsetenv("XDG_DATA_HOME");
+	}
+	Path Files() const { return home / "Trash/files"; }
+	Path Info() const { return home / "Trash/info"; }
+	void operator()(Path const& path) const {
+		std::string encoded;
+		for (unsigned char c : path.string()) {
+			if (std::isalnum(c) || std::strchr("/-_.~", c)) encoded += static_cast<char>(c);
+			else { char hex[4]; std::snprintf(hex, sizeof hex, "%%%02X", c); encoded += hex; }
+		}
+		auto name = path.filename().string();
+		fs::rename(path, Files() / name);
+		Put(Info() / (name + ".trashinfo"), "[Trash Info]\nPath=" + encoded + "\nDeletionDate=2026-11-30T10:00:00\n");
+	}
+};
+
+TEST_F(workbench_storage, a_trashed_folder_comes_back_with_its_asset_records_while_it_is_still_in_the_trash) {
+	auto file = root / "workbench.sqlite";
+	FakeTrash trash(root / "data");
+	auto project = Create(root, "restore", Kind::Project, folders);
+	Put(project.root / "video/my clip.mkv", "clip");
+	Index index(file); index.Remember(project);
+	auto task = index.QueueRegistration(project, {"video/my clip.mkv"});
+	index.RunRegistration(task);
+	index.RebuildFiles(project);
+	project = Open(project.root);
+
+	project = index.RemoveEntry(project, "video", EntryRemoval::Trash, std::ref(trash)).project;
+	EXPECT_EQ(0u, CountAssets(project, ""));
+	EXPECT_EQ("released", index.Outputs(task).at(0).stage);
+	auto trashed = FileHistory(project).front();
+	EXPECT_EQ("trash_entry", trashed.operation);
+	EXPECT_EQ(Path("video"), trashed.from);
+	EXPECT_EQ(1u, trashed.assets);
+	EXPECT_EQ("", trashed.blocked);
+
+	// A new folder at the old place blocks the restore and is left alone.
+	fs::create_directory(project.root / "video");
+	EXPECT_NE("", FileHistory(project).front().blocked);
+	EXPECT_ANY_THROW(index.UndoFileOperation(project, trashed.event_id));
+	fs::remove(project.root / "video");
+
+	auto restored = index.UndoFileOperation(project, trashed.event_id);
+	project = restored.project;
+	EXPECT_TRUE(restored.restored);
+	EXPECT_EQ("clip", Bytes(project.root / "video/my clip.mkv"));
+	EXPECT_FALSE(fs::exists(trash.Info() / "video.trashinfo"));
+	EXPECT_EQ(1u, CountAssets(project, "video/my clip.mkv"));
+	EXPECT_EQ("registered", index.Outputs(task).at(0).stage);
+	EXPECT_EQ(1u, index.Files(project.id, 0, 10, FileView::Video).size());
+	EXPECT_EQ("restore_entry", HistoryOperation(project));
+	EXPECT_TRUE(FileHistory(project).at(1).undone);
+	// A later check keeps the record that came back.
+	index.RunRegistration(task);
+	EXPECT_EQ(1u, CountAssets(Open(project.root), ""));
+
+	// Once the trash is emptied there is nothing to restore, and nothing else is touched.
+	project = index.RemoveEntry(project, "video/my clip.mkv", EntryRemoval::Trash, std::ref(trash)).project;
+	fs::remove_all(trash.Files() / "my clip.mkv");
+	EXPECT_EQ("It is no longer in the system Trash.", FileHistory(project).front().blocked);
+	EXPECT_ANY_THROW(index.UndoFileOperation(project, FileHistory(project).front().event_id));
+}
+#endif
+
+TEST_F(workbench_storage, a_move_to_another_volume_verifies_the_copy_and_leaves_what_changed_at_the_old_place) {
+	FileHooks hooks;
+	hooks.hooks.same_volume = [](Path const&, Path const&) { return false; };
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "across", Kind::Project, folders);
+	Put(project.root / "video/a.mkv", "a");
+	fs::create_directory(project.root / "video/inner");
+	Put(project.root / "video/inner/b.mkv", "b");
+	Index index(file); index.Remember(project);
+	index.RunRegistration(index.QueueRegistration(project, {"video/a.mkv"}));
+	index.RebuildFiles(project);
+	project = Open(project.root);
+
+	auto outcome = index.MoveEntry(project, "video", "subtitles", NameConflict::Skip);
+	project = outcome.project;
+	ASSERT_TRUE(outcome.moved);
+	EXPECT_EQ(Path("subtitles/video"), *outcome.moved);
+	EXPECT_TRUE(outcome.left.empty());
+	EXPECT_FALSE(fs::exists(project.root / "video"));
+	EXPECT_EQ("b", Bytes(project.root / "subtitles/video/inner/b.mkv"));
+	EXPECT_EQ(1u, CountAssets(project, "subtitles/video/a.mkv"));
+	EXPECT_EQ(2u, index.Files(project.id, 0, 10, FileView::All, FileOrder::Default, false, "subtitles/video").size());
+	EXPECT_EQ("A move between volumes cannot be undone. Move it back instead.", FileHistory(project).front().blocked);
+	EXPECT_FALSE(fs::exists(project.root / ".aeg/pending") && !fs::is_empty(project.root / ".aeg/pending"));
+
+	Put(project.root / "subtitles/x.txt", "new x");
+	Put(project.root / "x.txt", "old x");
+	EXPECT_ANY_THROW(index.MoveEntry(project, "subtitles/x.txt", "", NameConflict::Replace));
+	EXPECT_EQ("old x", Bytes(project.root / "x.txt"));
+	auto single = index.MoveEntry(project, "subtitles/x.txt", "", NameConflict::KeepBoth);
+	project = single.project;
+	ASSERT_TRUE(single.moved);
+	EXPECT_EQ(Path("x (2).txt"), *single.moved);
+	EXPECT_EQ("new x", Bytes(project.root / "x (2).txt"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/x.txt"));
+
+	// A file written after the copy and a file added during it stay where they were.
+	hooks.hooks.step = [&](std::string_view step) {
+		if (step == "across:copied") Put(project.root / "subtitles/video/added.txt", "added");
+		if (step == "across:committed") Put(project.root / "subtitles/video/inner/b.mkv", "changed b");
+	};
+	outcome = index.MoveEntry(project, "subtitles/video", "", NameConflict::Skip);
+	project = outcome.project;
+	EXPECT_EQ((std::vector<Path>{"subtitles/video/added.txt", "subtitles/video/inner/b.mkv"}), [&] {
+		auto left = outcome.left; std::sort(left.begin(), left.end()); return left;
+	}());
+	EXPECT_EQ("a", Bytes(project.root / "video/a.mkv"));
+	EXPECT_EQ("b", Bytes(project.root / "video/inner/b.mkv"));
+	EXPECT_EQ("changed b", Bytes(project.root / "subtitles/video/inner/b.mkv"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/video/a.mkv"));
+	EXPECT_EQ(1u, CountAssets(project, "video/a.mkv"));
+}
+
+#ifndef _WIN32
+// Runs a store operation in a child process that ends at the named step, as a crash would.
+template<class Action> void InterruptAt(char const* step, Action action) {
+	auto child = fork();
+	ASSERT_GE(child, 0);
+	if (!child) {
+		detail::file_operation_hooks.step = [step](std::string_view current) { if (current == step) _exit(0); };
+		try { action(); } catch (...) {}
+		_exit(1);
+	}
+	int status = 0;
+	ASSERT_EQ(child, waitpid(child, &status, 0));
+	ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << step;
+}
+
+TEST_F(workbench_storage, interrupted_moves_finish_roll_back_or_wait_for_a_check_from_their_checkpoint) {
+	FileHooks hooks;
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "interrupted", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Put(project.root / "video/clip.mkv", "clip");
+	Index index(file); index.Remember(project);
+	index.RunRegistration(index.QueueRegistration(project, {"subtitles/a.srt"}));
+	index.RebuildFiles(project);
+	project = Open(project.root);
+
+	// Renamed on disk but not yet recorded: the record catches up and the rename can still be undone.
+	InterruptAt("relocate:moved", [&] { RenameEntry(project, "subtitles/a.srt", "c.srt"); });
+	EXPECT_TRUE(fs::exists(project.root / "subtitles/c.srt"));
+	EXPECT_EQ(project.bytes, Open(project.root).bytes);
+	auto steps = index.ResumeFileOperations(project);
+	ASSERT_EQ(1u, steps.size());
+	EXPECT_EQ(InterruptedOperation::Finished, steps[0].state);
+	project = Open(project.root);
+	EXPECT_EQ(1u, CountAssets(project, "subtitles/c.srt"));
+	EXPECT_EQ("rename_entry", HistoryOperation(project));
+	EXPECT_EQ("", FileHistory(project).front().blocked);
+	EXPECT_EQ(1u, index.Files(project.id, 0, 10, FileView::All, FileOrder::Default, false, "c.srt").size());
+	EXPECT_TRUE(index.ResumeFileOperations(project).empty());
+
+	// Moved elsewhere by hand before the restart: nothing is guessed until the user has checked.
+	InterruptAt("relocate:moved", [&] { RenameEntry(project, "subtitles/c.srt", "d.srt"); });
+	fs::rename(project.root / "subtitles/d.srt", project.root / "subtitles/e.srt");
+	steps = index.ResumeFileOperations(project);
+	ASSERT_EQ(1u, steps.size());
+	EXPECT_EQ(InterruptedOperation::NeedsCheck, steps[0].state);
+	EXPECT_EQ(project.bytes, Open(project.root).bytes);
+	EXPECT_EQ(1u, index.ResumeFileOperations(project).size());
+	index.DismissFileOperation(project, steps[0].id);
+	EXPECT_TRUE(index.ResumeFileOperations(project).empty());
+	fs::rename(project.root / "subtitles/e.srt", project.root / "subtitles/c.srt");
+
+	// Between volumes: a copy that was never recorded goes, and a recorded one finishes its cleanup.
+	hooks.hooks.same_volume = [](Path const&, Path const&) { return false; };
+	InterruptAt("across:copied", [&] { MoveEntry(project, "video", "subtitles", NameConflict::Skip); });
+	EXPECT_FALSE(fs::is_empty(project.root / "subtitles"));
+	steps = index.ResumeFileOperations(project);
+	ASSERT_EQ(1u, steps.size());
+	EXPECT_EQ(InterruptedOperation::RolledBack, steps[0].state);
+	EXPECT_EQ("clip", Bytes(project.root / "video/clip.mkv"));
+	EXPECT_EQ((std::vector<Path>{"c.srt"}), [&] {
+		std::vector<Path> names;
+		for (auto const& entry : fs::directory_iterator(project.root / "subtitles")) names.push_back(Path(entry.path()).filename());
+		return names;
+	}());
+	EXPECT_EQ(project.bytes, Open(project.root).bytes);
+
+	InterruptAt("across:committed", [&] { MoveEntry(project, "video", "subtitles", NameConflict::Skip); });
+	EXPECT_TRUE(fs::exists(project.root / "video/clip.mkv"));
+	EXPECT_TRUE(fs::exists(project.root / "subtitles/video/clip.mkv"));
+	steps = index.ResumeFileOperations(project);
+	ASSERT_EQ(1u, steps.size());
+	EXPECT_EQ(InterruptedOperation::Finished, steps[0].state);
+	EXPECT_TRUE(steps[0].left.empty());
+	EXPECT_FALSE(fs::exists(project.root / "video"));
+	EXPECT_EQ("clip", Bytes(project.root / "subtitles/video/clip.mkv"));
+}
+#endif
+
 class workbench_home : public workbench_storage {
 protected:
 	agi::Path paths;
@@ -1647,8 +1944,17 @@ struct InputDialogs : wxModalDialogHook {
 	bool remember_choice = false;
 	std::vector<std::string> preselected;
 	std::vector<std::vector<std::string>> offered;
+	// The file history dialog, driven by the test, and the answer to each Undo confirmation.
+	std::function<int(wxDialog*)> history;
+	int undo_answer = wxID_YES;
+	std::vector<wxString> undo_questions;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
+		if (dialog->GetName() == "workbench-file-history" && history) return history(dialog);
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Undo") {
+			undo_questions.push_back(message->GetMessage());
+			return undo_answer;
+		}
 		if (dialog->GetName() == "workbench-removal-choice") {
 			std::vector<std::string> enabled;
 			std::string initial;
@@ -2448,5 +2754,62 @@ TEST_F(workbench_home, removal_defaults_for_projects_and_files_persist_separatel
 	reloaded.ConfigUser();
 	EXPECT_EQ("permanent", reloaded.Get("Workbench/Remove Files")->GetString());
 	EXPECT_EQ("unmanage", reloaded.Get("Workbench/Remove Project")->GetString());
+}
+
+TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {
+	auto project = Create(root, "history", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Put(project.root / "video/gone.mkv", "gone");
+	project = RenameEntry(project, "subtitles/a.srt", "b.srt");
+	project = RemoveEntry(project, "video/gone.mkv", EntryRemoval::Permanent).project;
+	auto frame = Launch();
+	InputDialogs dialogs;
+	dialogs.directory = project.root;
+	Click(frame, "workbench-open-project");
+	Click(frame, "workbench-files");
+	auto page = Activity(frame);
+	ASSERT_NE(nullptr, page);
+	std::vector<wxString> rows;
+	wxString status;
+	bool undo_enabled_before_selection = true;
+	dialogs.history = [&](wxDialog* dialog) {
+		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-history-list"));
+		EXPECT_NE(nullptr, list);
+		if (!list) return wxID_CLOSE;
+		rows.clear();
+		for (long i = 0; i < list->GetItemCount(); ++i)
+			rows.push_back(list->GetItemText(i, 1) + " | " + list->GetItemText(i, 2) + " | " + list->GetItemText(i, 3));
+		undo_enabled_before_selection = dialog->FindWindow("workbench-history-undo")->IsEnabled();
+		SelectItem(list, 1);
+		if (dialog->FindWindow("workbench-history-undo")->IsEnabled()) Click(dialog, "workbench-history-undo");
+		status = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-history-status"))->GetLabelText();
+		return wxID_CLOSE;
+	};
+	dialogs.undo_answer = wxID_NO;
+	Click(page, "workbench-file-history");
+	EXPECT_FALSE(undo_enabled_before_selection);
+	ASSERT_EQ(2u, rows.size());
+	EXPECT_EQ("Permanently delete | video/gone.mkv | Permanent deletion cannot be undone.", rows[0]);
+	EXPECT_EQ("Rename | subtitles/a.srt  →  subtitles/b.srt | Can be undone", rows[1]);
+	ASSERT_EQ(1u, dialogs.undo_questions.size());
+	EXPECT_EQ("Rename \"b.srt\" back to \"a.srt\"?", dialogs.undo_questions[0]);
+	EXPECT_TRUE(fs::exists(project.root / "subtitles/b.srt"));
+
+	dialogs.undo_answer = wxID_YES;
+	Click(page, "workbench-file-history");
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/b.srt"));
+	EXPECT_EQ("Moved back to subtitles/a.srt.", status);
+
+	// The undo is in the history and the rename now shows as undone.
+	dialogs.history = [&](wxDialog* dialog) {
+		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-history-list"));
+		rows.clear();
+		for (long i = 0; list && i < list->GetItemCount(); ++i) rows.push_back(list->GetItemText(i, 1) + " | " + list->GetItemText(i, 3));
+		return wxID_CLOSE;
+	};
+	Click(page, "workbench-file-history");
+	EXPECT_EQ((std::vector<wxString>{"Undo rename | This undid an earlier operation.", "Permanently delete | Permanent deletion cannot be undone.",
+	                                 "Rename | Undone"}), rows);
 }
 }

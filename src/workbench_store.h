@@ -158,9 +158,11 @@ EntryResult CopyEntry(Manifest const& project, Path const& relative, Path const&
 struct MoveOutcome {
 	Manifest project;
 	std::optional<Path> moved; // the new relative path; empty when skipped, unchanged when already in the folder
+	std::vector<Path> left;    // a move between volumes leaves files that changed while it ran at their old place
 };
-// Moves a project file or folder into another project folder on the same volume and updates the manifest records
-// under it, as RenameEntry does.
+// Moves a project file or folder into another project folder and updates the manifest records under it, as
+// RenameEntry does. A move to another volume copies and verifies the entry first, then removes from the old place
+// only what is still as it was copied. Replace is for moves on one volume.
 MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
                       std::function<bool(Path const&)> const& in_use = {});
 // Unregister keeps the files and removes only the asset records under the entry, so later scans list them as
@@ -176,6 +178,42 @@ RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, Entry
                            std::function<bool(Path const&)> const& in_use = {});
 // The number of registered assets at or under a project path.
 size_t CountAssets(Manifest const& project, Path const& relative);
+
+// The file operations in a project's history, newest first. blocked says why Undo is unavailable; Undo is offered
+// for renames, moves on one volume and moves to the system Trash, while the entry is still where the operation left
+// it and its old place is free.
+struct FileHistoryEntry {
+	std::string event_id, operation;
+	int64_t at = 0;
+	Path from, to; // a removal records only from
+	size_t assets = 0;
+	bool undone = false;
+	std::string blocked;
+};
+std::vector<FileHistoryEntry> FileHistory(Manifest const& project, size_t limit = 200);
+struct RestoredAsset {
+	std::string asset_id, task_id, output_id;
+	Path relative;
+};
+struct UndoOutcome {
+	Manifest project;
+	Path from, to;                      // the entry went from `from` back to `to`
+	bool restored = false;              // it came back from the system Trash
+	std::vector<RestoredAsset> assets;  // records restored with it
+};
+UndoOutcome UndoFileOperation(Manifest const& expected, std::string const& event_id,
+                              std::function<bool(Path const&)> const& in_use = {});
+// Moves that change registered asset paths and moves between volumes keep a checkpoint in the project until they
+// finish. Resuming completes what can be verified and leaves the rest for the user to check.
+struct InterruptedOperation {
+	std::string id, operation;
+	Path from, to;
+	enum State { Finished, RolledBack, NeedsCheck } state = NeedsCheck;
+	std::vector<Path> left; // files left at the old place
+};
+std::vector<InterruptedOperation> ResumeFileOperations(Manifest const& expected);
+// Forgets an interrupted operation the user has checked by hand.
+void DismissFileOperation(Manifest const& expected, std::string const& id);
 struct ScanState {
 	int64_t generation = 0, files = 0;
 };
@@ -196,6 +234,7 @@ class Index {
 	Path file;
 	void CheckLocation() const;
 	void RecoverFolderRemovals();
+	void RecordLeft(Manifest const& project, std::vector<Path> const& left);
 public:
 	explicit Index(Path const& database);
 	void Remember(Manifest const& manifest);
@@ -231,6 +270,10 @@ public:
 	RemovalOutcome RemoveEntry(Manifest const& project, Path const& relative, EntryRemoval mode,
 	                           std::function<void(Path const&)> const& dispose = {},
 	                           std::function<bool(Path const&)> const& in_use = {});
+	UndoOutcome UndoFileOperation(Manifest const& project, std::string const& event_id,
+	                              std::function<bool(Path const&)> const& in_use = {});
+	std::vector<InterruptedOperation> ResumeFileOperations(Manifest const& project);
+	void DismissFileOperation(Manifest const& project, std::string const& id);
 	void RebuildFiles(Manifest const& project, std::stop_token stop = {});
 	std::string QueueRegistration(Manifest const& project, std::vector<Path> const& files, std::stop_token stop = {});
 	std::vector<RegistrationTask> Tasks(TaskView view, int offset, int count, std::string const& project_id = {}) const;

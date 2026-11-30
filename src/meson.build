@@ -203,6 +203,7 @@ aegisub_src = files(
     'workbench_metadata.cpp',
     'workbench_series.cpp',
     'workbench_removal.cpp',
+    'workbench_history.cpp',
     'visual_feature.cpp',
     'visual_tool.cpp',
     'visual_tool_clip.cpp',

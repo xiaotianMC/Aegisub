@@ -38,6 +38,24 @@ std::string detail::Numbered(std::string const& name, bool directory, int n) {
 	return dot == name.npos ? name + suffix : name.substr(0, dot) + suffix + name.substr(dot);
 }
 
+void detail::CopyContents(Path const& from, Path const& to, std::stop_token const& stop) {
+	std::ifstream in(from, std::ios::binary);
+	if (!in) throw Error("Cannot read " + from.string());
+	std::ofstream out(to, std::ios::binary | std::ios::trunc);
+	if (!out) throw Error("Cannot write " + to.string());
+	std::vector<char> buffer(1 << 20);
+	while (in) {
+		CheckStop(stop);
+		in.read(buffer.data(), buffer.size());
+		if (in.gcount() > 0 && !out.write(buffer.data(), in.gcount())) throw Error("Cannot write " + to.string());
+	}
+	if (in.bad() || !in.eof()) throw Error("Cannot read " + from.string());
+	out.close();
+	if (!out) throw Error("Cannot write " + to.string());
+	std::error_code ignored;
+	fs::last_write_time(to, fs::last_write_time(from), ignored);
+}
+
 namespace {
 Manifest Current(Manifest const& expected) {
 	auto current = Open(expected.root);
@@ -58,24 +76,6 @@ int64_t Seconds(fs::file_time_type time) {
 	return duration_cast<seconds>(system.time_since_epoch()).count();
 }
 
-// Copies in pieces so that a long copy can stop between them, then keeps the source's modification time.
-void CopyContents(Path const& from, Path const& to, std::stop_token const& stop) {
-	std::ifstream in(from, std::ios::binary);
-	if (!in) throw Error("Cannot read " + from.string());
-	std::ofstream out(to, std::ios::binary | std::ios::trunc);
-	if (!out) throw Error("Cannot write " + to.string());
-	std::vector<char> buffer(1 << 20);
-	while (in) {
-		CheckStop(stop);
-		in.read(buffer.data(), buffer.size());
-		if (in.gcount() > 0 && !out.write(buffer.data(), in.gcount())) throw Error("Cannot write " + to.string());
-	}
-	if (in.bad() || !in.eof()) throw Error("Cannot read " + from.string());
-	out.close();
-	if (!out) throw Error("Cannot write " + to.string());
-	std::error_code ignored;
-	fs::last_write_time(to, fs::last_write_time(from), ignored);
-}
 }
 
 std::vector<DirectoryEntry> ListDirectory(Manifest const& expected, Path const& relative) {

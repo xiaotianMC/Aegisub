@@ -43,6 +43,17 @@ RemovalScope InspectRemovalScope(Path const& root);
 std::string InspectRemovalIdentity(Path const& root);
 bool ContainsPath(Path const& parent, Path const& child);
 bool PathOccupied(Path const& path);
+// "volume:identity" of an ordinary file or folder. Renames on its volume, including into the system trash, keep it.
+std::string EntryIdentity(Path const& path);
+// Copies a file in pieces so a long copy can stop between them, then keeps the source's modification time.
+void CopyContents(Path const& from, Path const& to, std::stop_token const& stop);
+// Tests replace the volume check to take the move-between-volumes path, and stop at named steps of a file
+// operation to leave it as an interrupted process would.
+struct FileOperationHooks {
+	std::function<bool(Path const&, Path const&)> same_volume;
+	std::function<void(std::string_view)> step;
+};
+extern FileOperationHooks file_operation_hooks;
 Path ProjectWriteLock(Path const& root);
 void CreateRemovalStage(Path const& directory);
 void MoveRemovalFolder(Path const& source, Path const& destination);

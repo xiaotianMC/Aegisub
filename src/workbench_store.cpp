@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_internal.h"
+#include "workbench_trash.h"
 
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/io.h>
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <random>
@@ -139,6 +141,13 @@ std::string detail::InspectRemovalIdentity(Path const& root) {
 	auto folder = InspectRemovalRoot(root);
 	return folder.volume + ":" + folder.identity;
 }
+
+std::string detail::EntryIdentity(Path const& path) {
+	auto entry = InspectRemovalEntry(path);
+	return entry.volume + ":" + entry.identity;
+}
+
+detail::FileOperationHooks detail::file_operation_hooks;
 
 detail::RemovalScope detail::InspectRemovalScope(Path const& root) {
 	auto folder = InspectRemovalRoot(root);
@@ -733,7 +742,7 @@ std::unique_ptr<agi::io::Save> PrepareChange(Manifest const& current, json::Obje
 	auto metadata = current.root / ".aeg";
 	auto now = Now();
 	history["at"] = now;
-	history["event_id"] = NewId();
+	if (!history.contains("event_id")) history["event_id"] = NewId();
 	static_cast<json::Array&>(fields.at("history")).emplace_back(std::move(history));
 	fields["revision"] = current.revision + 1;
 	fields["updated_at"] = now;
@@ -1159,11 +1168,71 @@ void CheckNoNestedProject(Entry const& entry) {
 	}
 }
 
+// JSON elements move but never copy.
+json::Object Clone(json::Object const& object) {
+	std::ostringstream text;
+	agi::JsonWriter::Write(object, text);
+	auto copy = Parse(text.str());
+	return std::move(static_cast<json::Object&>(copy));
+}
+
+void Step(std::string_view name) {
+	if (file_operation_hooks.step) file_operation_hooks.step(name);
+}
+
+bool SameVolume(Path const& a, Path const& b) {
+	if (file_operation_hooks.same_volume) return file_operation_hooks.same_volume(a, b);
+	return SameRemovalMount(InspectRemovalEntry(a), InspectRemovalEntry(b));
+}
+
+bool Flag(json::Object const& object, char const *key) {
+	auto it = object.find(key);
+	return it != object.end() && static_cast<json::Boolean const&>(it->second);
+}
+
+// Whether the entry at path is the one an operation recorded.
+bool Matches(Path const& path, std::string const& identity) {
+	if (identity.empty() || !PathOccupied(path) || Linked(path)) return false;
+	try { return EntryIdentity(path) == identity; }
+	catch (std::exception const&) { return false; }
+}
+
+std::string Relative(Manifest const& project, Path const& path) { return Path(path.lexically_relative(project.root)).generic_string(); }
+
+void RewritePaths(json::UnknownElement& json, std::string const& from, std::string const& next) {
+	auto& fields = static_cast<json::Object&>(json);
+	auto moved = [&](json::String& path) { if (Under(path, from)) path = next + path.substr(from.size()); };
+	for (json::Object& asset : Assets(json))
+		moved(static_cast<json::String&>(asset.at("path")));
+	for (auto& [role, folder] : static_cast<json::Object&>(fields.at("template_snapshot")))
+		moved(static_cast<json::String&>(folder));
+}
+
+bool HasEvent(Manifest const& project, std::string const& id) {
+	auto json = Parse(project.bytes);
+	for (json::Object const& event : static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history")))
+		if (AssetString(event, "event_id") == id) return true;
+	return false;
+}
+
+// Checkpoints live with the manifest they describe, so they move with the project and are read under its lock.
+Path PendingDirectory(Manifest const& project) { return project.root / ".aeg" / "pending"; }
+void SavePending(Manifest const& project, json::Object const& step) {
+	auto directory = PendingDirectory(project);
+	if (Linked(directory)) throw Error("Invalid checkpoint directory: " + directory.string());
+	fs::create_directory(directory);
+	WriteJson(directory / (AssetString(step, "id") + ".json"), step);
+}
+void ClearPending(Manifest const& project, std::string const& id) {
+	std::error_code ignored;
+	fs::remove(PendingDirectory(project) / (id + ".json"), ignored);
+}
+
 // Moves the entry to `to` (relative to the project) and rewrites the manifest records under it. The rename itself
 // never replaces anything: a file being replaced is first set aside under a working name and put back if the move or
-// the manifest save fails.
+// the manifest save fails. A checkpoint covers the time between the rename and the manifest save.
 Manifest Relocate(Entry const& entry, Path const& relative, Path const& to, bool replace,
-                  std::function<bool(Path const&)> const& in_use, char const *operation) {
+                  std::function<bool(Path const&)> const& in_use, json::Object history) {
 	auto const& current = entry.current;
 	auto destination = ProjectDirectory(current, to.parent_path());
 	auto target = destination / to.filename();
@@ -1185,18 +1254,24 @@ Manifest Relocate(Entry const& entry, Path const& relative, Path const& to, bool
 	auto from = relative.generic_string(), next = to.generic_string();
 	auto json = Parse(current.bytes);
 	auto& fields = static_cast<json::Object&>(json);
-	auto moved = [&](json::String& path) { if (Under(path, from)) path = next + path.substr(from.size()); };
-	for (json::Object& asset : Assets(json))
-		moved(static_cast<json::String&>(asset.at("path")));
-	for (auto& [role, folder] : static_cast<json::Object&>(fields.at("template_snapshot")))
-		moved(static_cast<json::String&>(folder));
-	json::Object history;
-	history["operation"] = operation;
+	RewritePaths(json, from, next);
+	auto id = NewId();
+	history["event_id"] = id;
 	history["from"] = from;
 	history["to"] = next;
+	history["identity"] = EntryIdentity(entry.source);
 	if (occupied) history["replaced"] = true;
+	Path aside;
+	if (occupied) aside = destination / (".aegisub-replace-" + id + ".tmp");
+	json::Object step;
+	step["id"] = id;
+	step["kind"] = "relocate";
+	step["revision"] = current.revision;
+	step["history"] = Clone(history);
+	if (occupied) step["aside"] = Relative(current, aside);
 	auto out = PrepareChange(current, fields, std::move(history));
 	if (Open(current.root).bytes != current.bytes) throw Error("The manifest changed while saving.");
+	SavePending(current, step);
 	auto move = [&](Path const& a, Path const& b) {
 		if (!case_only) return MoveNoReplace(a, b);
 		auto temp = entry.parent / (".aegisub-rename-" + NewId() + ".tmp");
@@ -1207,26 +1282,33 @@ Manifest Relocate(Entry const& entry, Path const& relative, Path const& to, bool
 		if (!done) MoveNoReplace(temp, a);
 		return done;
 	};
-	Path aside;
+	bool set_aside = false;
 	auto put_back = [&] {
-		if (aside.empty()) return true;
+		if (!set_aside) return true;
 		try { return MoveNoReplace(aside, target); } catch (...) { return false; }
 	};
-	auto unrecovered = [&] { return aside.empty() ? std::string() : " The replaced file is kept at " + aside.string() + "."; };
+	auto unrecovered = [&] { return set_aside ? " The replaced file is kept at " + aside.string() + "." : std::string(); };
+	// Once the entry is back where it was, the checkpoint has nothing left to finish.
+	auto rolled_back = [&] { ClearPending(current, id); };
 	if (occupied) {
-		aside = destination / (".aegisub-replace-" + NewId() + ".tmp");
-		if (!MoveNoReplace(target, aside)) throw Error("Cannot set aside " + target.string());
+		bool ok = false;
+		try { ok = MoveNoReplace(target, aside); } catch (...) {}
+		if (!ok) { rolled_back(); throw Error("Cannot set aside " + target.string()); }
+		set_aside = true;
 	}
 	bool done = false;
 	try { done = move(entry.source, target); }
 	catch (...) {
 		if (!put_back()) throw Error("Cannot move " + entry.source.string() + "." + unrecovered());
+		rolled_back();
 		throw;
 	}
 	if (!done) {
 		if (!put_back()) throw Error(name + " appeared in this folder during the move." + unrecovered());
+		rolled_back();
 		throw Error("Something named " + name + " already exists in this folder");
 	}
+	Step("relocate:moved");
 	try { out->Commit(); }
 	catch (std::exception const& e) {
 		bool restored = false;
@@ -1235,13 +1317,313 @@ Manifest Relocate(Entry const& entry, Path const& relative, Path const& to, bool
 			throw Error("Moved to " + target.string() + ", but the project record could not be saved (" + e.what()
 			            + "). Move it back to " + entry.source.string() + "." + unrecovered());
 		if (!put_back()) throw Error(std::string(e.what()) + unrecovered());
+		rolled_back();
 		throw;
 	}
-	if (!aside.empty()) {
+	if (set_aside) {
 		std::error_code ignored;
 		fs::remove(aside, ignored);
 	}
+	ClearPending(current, id);
 	return Open(current.root);
+}
+
+// What a move between volumes found at its source: each entry's path inside it, and the state it must still have
+// to be removed afterwards. Folders are compared by identity only, since new files change their times.
+struct TreeItem {
+	std::string path;
+	bool directory;
+	std::string state;
+	bool operator==(TreeItem const&) const = default;
+};
+std::string ItemState(Path const& path, bool directory) {
+	auto entry = InspectRemovalEntry(path);
+	if (entry.directory != directory) return {};
+	return entry.volume + ":" + entry.identity + (directory ? "" : "/" + entry.change);
+}
+std::vector<TreeItem> Snapshot(Path const& source) {
+	std::vector<TreeItem> items;
+	auto add = [&](Path const& path, std::string relative) {
+		RemovalEntry entry;
+		try { entry = InspectRemovalEntry(path); }
+		catch (std::exception const&) { throw Error("Only ordinary files and folders can move to another volume: " + path.string()); }
+		items.push_back({std::move(relative), entry.directory, ItemState(path, entry.directory)});
+	};
+	add(source, {});
+	if (fs::is_directory(fs::symlink_status(source)))
+		for (auto const& item : fs::recursive_directory_iterator(source))
+			add(Path(item.path()), Path(Path(item.path()).lexically_relative(source)).generic_string());
+	return items;
+}
+Path ItemPath(Path const& base, TreeItem const& item) { return item.path.empty() ? base : base / Path(item.path); }
+std::string FileSha256(Path const& file) {
+	std::ifstream in(file, std::ios::binary);
+	if (!in) throw Error("Cannot read " + file.string());
+	agi::Sha256 hash;
+	std::vector<char> buffer(1 << 20);
+	while (in) {
+		in.read(buffer.data(), buffer.size());
+		if (in.gcount() > 0) hash.Update(buffer.data(), static_cast<size_t>(in.gcount()));
+	}
+	if (in.bad()) throw Error("Cannot read " + file.string());
+	return hash.HexDigest();
+}
+json::Array ItemsJson(std::vector<TreeItem> const& items) {
+	json::Array result;
+	for (auto const& item : items) {
+		json::Object value;
+		value["path"] = item.path;
+		value["directory"] = item.directory;
+		value["state"] = item.state;
+		result.emplace_back(std::move(value));
+	}
+	return result;
+}
+std::vector<TreeItem> ReadItems(json::Object const& step) {
+	std::vector<TreeItem> items;
+	for (json::Object const& value : static_cast<json::Array const&>(step.at("items")))
+		items.push_back({AssetString(value, "path"), Flag(value, "directory"), AssetString(value, "state")});
+	return items;
+}
+
+// Removes from the old place only what is still as it was copied, deepest first, and folders only once empty.
+// Returns what stayed, relative to the project.
+std::vector<Path> CleanSource(Manifest const& project, Path const& source, std::vector<TreeItem> const& items) {
+	for (auto it = items.rbegin(); it != items.rend(); ++it) {
+		auto path = ItemPath(source, *it);
+		if (!PathOccupied(path) || Linked(path)) continue;
+		std::string state;
+		try { state = ItemState(path, it->directory); } catch (std::exception const&) { continue; }
+		std::error_code ignored;
+		if (state == it->state) fs::remove(path, ignored);
+	}
+	std::vector<Path> left;
+	if (!PathOccupied(source)) return left;
+	std::error_code error;
+	if (fs::is_directory(fs::symlink_status(source))) {
+		for (fs::recursive_directory_iterator it(source, fs::directory_options::skip_permission_denied, error), end; !error && it != end; it.increment(error)) {
+			if (left.size() >= 50) break;
+			if (!it->is_directory(error)) left.emplace_back(Relative(project, Path(it->path())));
+		}
+	}
+	if (left.empty()) left.emplace_back(Relative(project, source));
+	return left;
+}
+
+MoveOutcome MoveAcross(Entry const& entry, Path const& relative, Path const& to, std::function<bool(Path const&)> const& in_use) {
+	auto const& current = entry.current;
+	auto destination = ProjectDirectory(current, to.parent_path());
+	auto target = destination / to.filename();
+	auto name = to.filename().string();
+	if (PathOccupied(target)) throw Error("Something named " + name + " already exists in this folder");
+	if (in_use && in_use(entry.source)) throw Error("Close it in the editor before moving it: " + entry.source.string());
+	CheckNoNestedProject(entry);
+	auto items = Snapshot(entry.source);
+
+	auto id = NewId();
+	auto from = relative.generic_string(), next = to.generic_string();
+	json::Object history;
+	history["operation"] = "move_entry";
+	history["event_id"] = id;
+	history["from"] = from;
+	history["to"] = next;
+	history["across_volumes"] = true;
+	auto temp = destination / (".aegisub-move-" + id + ".tmp");
+	json::Object step;
+	step["id"] = id;
+	step["kind"] = "across";
+	step["revision"] = current.revision;
+	step["history"] = Clone(history);
+	step["temp"] = Relative(current, temp);
+	step["items"] = ItemsJson(items);
+	SavePending(current, step);
+	auto discard = [&](Path const& copy) {
+		std::error_code ignored;
+		fs::remove_all(copy, ignored);
+		ClearPending(current, id);
+	};
+	try {
+		for (auto const& item : items) {
+			auto copy = ItemPath(temp, item);
+			if (item.directory) {
+				if (!fs::create_directory(copy)) throw Error("Unexpected entry in the new folder: " + copy.string());
+				continue;
+			}
+			if (PathOccupied(copy)) throw Error("Unexpected entry in the new folder: " + copy.string());
+			auto original = ItemPath(entry.source, item);
+			CopyContents(original, copy, {});
+			if (FileSha256(original) != FileSha256(copy)) throw Error("The copy of " + original.string() + " does not match it.");
+		}
+		if (Snapshot(entry.source) != items) throw Error(from + " changed during the move. Nothing was moved.");
+		step["copy_identity"] = EntryIdentity(temp);
+		SavePending(current, step);
+	}
+	catch (...) { discard(temp); throw; }
+	Step("across:copied");
+	bool placed = false;
+	try { placed = MoveNoReplace(temp, target); }
+	catch (...) { discard(temp); throw; }
+	if (!placed) {
+		discard(temp);
+		throw Error(name + " appeared in this folder during the move. Nothing was moved.");
+	}
+	auto json = Parse(current.bytes);
+	RewritePaths(json, from, next);
+	// Until the record is saved the source is untouched, so the copy is what goes.
+	try { CommitChange(current, static_cast<json::Object&>(json), std::move(history)); }
+	catch (...) { discard(target); throw; }
+	Step("across:committed");
+	auto left = CleanSource(current, entry.source, items);
+	ClearPending(current, id);
+	return {Open(current.root), to, std::move(left)};
+}
+
+// Why an operation in the history cannot be undone now, or empty when it can.
+std::string UndoBlocker(Manifest const& project, json::Object const& event, bool undone) {
+	auto operation = AssetString(event, "operation");
+	if (undone) return "Already undone.";
+	if (operation == "delete_entry") return "Permanent deletion cannot be undone.";
+	if (operation == "unregister_assets") return "Register the files again to bring the records back.";
+	if (operation != "rename_entry" && operation != "move_entry" && operation != "trash_entry") return "This undid an earlier operation.";
+	if (Flag(event, "across_volumes")) return "A move between volumes cannot be undone. Move it back instead.";
+	if (Flag(event, "replaced")) return "The file it replaced is gone, so this cannot be undone.";
+	auto identity = AssetString(event, "identity");
+	if (identity.empty()) return "Recorded before undo was available.";
+	Path from(AssetString(event, operation == "trash_entry" ? "path" : "from"));
+	try { ProjectDirectory(project, from.parent_path()); }
+	catch (std::exception const&) { return "The folder " + from.parent_path().generic_string() + " is no longer there."; }
+	if (PathOccupied(project.root / from)) return from.generic_string() + " is now taken by another file or folder.";
+	if (operation == "trash_entry") {
+		if (!FindTrashed(project.root / from, identity)) return "It is no longer in the system Trash.";
+		return {};
+	}
+	auto to = AssetString(event, "to");
+	if (!Matches(project.root / Path(to), identity)) return to + " is no longer there, or something else has its name.";
+	return {};
+}
+
+std::set<std::string> UndoneEvents(json::Array const& history) {
+	std::set<std::string> undone;
+	for (json::Object const& event : history)
+		if (auto id = AssetString(event, "undoes"); !id.empty()) undone.insert(id);
+	return undone;
+}
+
+bool FileOperation(std::string const& operation) {
+	for (auto name : {"rename_entry", "move_entry", "trash_entry", "delete_entry", "unregister_assets", "undo_rename",
+	                  "undo_move", "restore_entry"})
+		if (operation == name) return true;
+	return false;
+}
+
+UndoOutcome RestoreTrashed(Manifest const& current, json::Object const& event) {
+	Path relative(AssetString(event, "path"));
+	auto original = current.root / relative;
+	auto found = FindTrashed(original, AssetString(event, "identity"));
+	if (!found) throw Error("It is no longer in the system Trash.");
+	if (!MoveNoReplace(found->item, original)) throw Error(relative.generic_string() + " is now taken by another file or folder.");
+	UndoOutcome result{current, {}, relative, true, {}};
+	try {
+		auto json = Parse(current.bytes);
+		auto& assets = Assets(json);
+		json::Array ids;
+		auto removed = event.find("removed");
+		if (removed != event.end()) {
+			for (json::Object const& asset : static_cast<json::Array const&>(removed->second)) {
+				auto path = AssetString(asset, "path"), id = AssetString(asset, "asset_id");
+				auto file = current.root / Path(path);
+				std::error_code error;
+				if (!Under(path, relative.generic_string()) || Linked(file) || !fs::is_regular_file(fs::symlink_status(file))
+				    || static_cast<int64_t>(fs::file_size(file, error)) != static_cast<json::Integer const&>(asset.at("size")) || error)
+					continue;
+				bool taken = false;
+				for (json::Object const& existing : assets)
+					taken = taken || AssetString(existing, "asset_id") == id || AssetString(existing, "path") == path;
+				if (taken) continue;
+				assets.emplace_back(Clone(asset));
+				ids.emplace_back(id);
+				result.assets.push_back({id, AssetString(asset, "origin_task_id"), AssetString(asset, "output_id"), Path(path)});
+			}
+		}
+		json::Object history;
+		history["operation"] = "restore_entry";
+		history["path"] = relative.generic_string();
+		history["undoes"] = AssetString(event, "event_id");
+		history["assets"] = std::move(ids);
+		CommitChange(current, static_cast<json::Object&>(json), std::move(history));
+	}
+	catch (...) {
+		try { MoveNoReplace(original, found->item); } catch (...) {}
+		throw;
+	}
+	if (!found->info.empty()) {
+		std::error_code ignored;
+		fs::remove(found->info, ignored);
+	}
+	result.project = Open(current.root);
+	return result;
+}
+
+Manifest CurrentProject(Manifest const& expected) {
+	auto current = Open(expected.root);
+	if (current.kind != Kind::Project || current.id != expected.id || current.root != expected.root)
+		throw Error("The project at this location changed");
+	return current;
+}
+
+InterruptedOperation ResumeOne(Manifest const& current, json::Object const& step) {
+	auto const& history = static_cast<json::Object const&>(step.at("history"));
+	Path from(AssetString(history, "from")), to(AssetString(history, "to"));
+	InterruptedOperation result{AssetString(step, "id"), AssetString(history, "operation"), from, to, InterruptedOperation::NeedsCheck, {}};
+	bool committed = HasEvent(current, result.id);
+	if (AssetString(step, "kind") == "across") {
+		Path temp = current.root / Path(AssetString(step, "temp"));
+		if (committed) {
+			result.left = CleanSource(current, current.root / from, ReadItems(step));
+			result.state = InterruptedOperation::Finished;
+			return result;
+		}
+		// The copy was never recorded, so the source is whole and the copy goes.
+		std::error_code ignored;
+		if (PathOccupied(temp)) fs::remove_all(temp, ignored);
+		if (Matches(current.root / to, AssetString(step, "copy_identity"))) fs::remove_all(current.root / to, ignored);
+		result.state = InterruptedOperation::RolledBack;
+		return result;
+	}
+	auto identity = AssetString(history, "identity");
+	Path aside = step.contains("aside") ? current.root / Path(AssetString(step, "aside")) : Path();
+	auto remove_aside = [&] {
+		std::error_code ignored;
+		if (!aside.empty() && PathOccupied(aside)) fs::remove(aside, ignored);
+	};
+	if (committed) {
+		remove_aside();
+		result.state = InterruptedOperation::Finished;
+		return result;
+	}
+	if (current.revision == static_cast<json::Integer const&>(step.at("revision"))) {
+		auto source = current.root / from, target = current.root / to;
+		if (Matches(source, identity)) {
+			if (!aside.empty() && PathOccupied(aside) && !PathOccupied(target) && !MoveNoReplace(aside, target)) {
+				result.left.push_back(Relative(current, aside));
+				return result;
+			}
+			result.state = InterruptedOperation::RolledBack;
+			return result;
+		}
+		if (Matches(target, identity) && !PathOccupied(source)) {
+			auto json = Parse(current.bytes);
+			RewritePaths(json, from.generic_string(), to.generic_string());
+			auto record = Clone(history);
+			record["recovered"] = true;
+			CommitChange(current, static_cast<json::Object&>(json), std::move(record));
+			remove_aside();
+			result.state = InterruptedOperation::Finished;
+			return result;
+		}
+	}
+	if (!aside.empty() && PathOccupied(aside)) result.left.push_back(Relative(current, aside));
+	return result;
 }
 }
 
@@ -1268,7 +1650,9 @@ Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string
 	WriteLock lock(LockPath(expected.root));
 	auto entry = Inspect(expected, relative);
 	if (name == relative.filename().string()) return entry.current;
-	return Relocate(entry, relative, relative.parent_path() / name, false, in_use, "rename_entry");
+	json::Object history;
+	history["operation"] = "rename_entry";
+	return Relocate(entry, relative, relative.parent_path() / name, false, in_use, std::move(history));
 }
 
 MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
@@ -1276,10 +1660,13 @@ MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const
 	WriteLock lock(LockPath(expected.root));
 	auto entry = Inspect(expected, relative);
 	auto destination = ProjectDirectory(entry.current, folder);
-	if (folder == relative.parent_path()) return {entry.current, relative};
+	if (folder == relative.parent_path()) return {entry.current, relative, {}};
+	bool across = !SameVolume(entry.parent, destination);
+	if (across && conflict == NameConflict::Replace)
+		throw Error("A move to another volume cannot replace a file. Choose Keep Both or Skip.");
 	auto name = relative.filename().string();
 	if (PathOccupied(destination / name)) {
-		if (conflict == NameConflict::Skip) return {entry.current, std::nullopt};
+		if (conflict == NameConflict::Skip) return {entry.current, std::nullopt, {}};
 		if (conflict == NameConflict::KeepBoth) {
 			for (int n = 2; PathOccupied(destination / name); ++n) {
 				if (n > 1000) throw Error("No free name for " + relative.filename().string());
@@ -1288,7 +1675,13 @@ MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const
 		}
 	}
 	auto to = folder / name;
-	return {Relocate(entry, relative, to, conflict == NameConflict::Replace, in_use, "move_entry"), to};
+	if (across) {
+		if (entry.directory && ContainsPath(entry.source, destination)) throw Error("A folder cannot be moved into itself");
+		return MoveAcross(entry, relative, to, in_use);
+	}
+	json::Object history;
+	history["operation"] = "move_entry";
+	return {Relocate(entry, relative, to, conflict == NameConflict::Replace, in_use, std::move(history)), to, {}};
 }
 
 RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, EntryRemoval mode,
@@ -1299,14 +1692,15 @@ RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, Entry
 	auto path = relative.generic_string();
 	auto json = Parse(current.bytes);
 	auto& assets = Assets(json);
+	std::string identity;
 	auto save = [&](auto&& drop, char const *operation, bool complete) {
 		RemovalOutcome result{current, {}, complete};
-		json::Array kept;
-		json::Array ids;
+		json::Array kept, ids, removed;
 		for (json::Object& asset : assets) {
 			if (drop(asset)) {
 				result.assets.push_back(AssetString(asset, "asset_id"));
 				ids.emplace_back(result.assets.back());
+				removed.emplace_back(Clone(asset));
 			}
 			else kept.emplace_back(std::move(asset));
 		}
@@ -1316,6 +1710,11 @@ RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, Entry
 		history["operation"] = operation;
 		history["path"] = path;
 		history["assets"] = std::move(ids);
+		// What a restore from the Trash needs to find the entry and bring its records back.
+		if (mode == EntryRemoval::Trash && complete) {
+			history["identity"] = identity;
+			history["removed"] = std::move(removed);
+		}
 		CommitChange(current, static_cast<json::Object&>(json), std::move(history));
 		result.project = Open(current.root);
 		return result;
@@ -1325,6 +1724,7 @@ RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, Entry
 
 	if (in_use && in_use(entry.source)) throw Error("Close it in the editor before removing it: " + entry.source.string());
 	CheckNoNestedProject(entry);
+	identity = EntryIdentity(entry.source);
 	std::exception_ptr failure;
 	try {
 		if (dispose) dispose(entry.source);
@@ -1346,5 +1746,89 @@ RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, Entry
 	}
 	if (failure) std::rethrow_exception(failure);
 	return result;
+}
+
+std::vector<FileHistoryEntry> FileHistory(Manifest const& project, size_t limit) {
+	auto json = Parse(project.bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	auto undone = UndoneEvents(history);
+	std::vector<FileHistoryEntry> result;
+	for (auto it = history.rbegin(); it != history.rend() && result.size() < limit; ++it) {
+		auto const& event = static_cast<json::Object const&>(*it);
+		FileHistoryEntry entry;
+		entry.operation = AssetString(event, "operation");
+		if (!FileOperation(entry.operation)) continue;
+		entry.event_id = AssetString(event, "event_id");
+		if (auto at = event.find("at"); at != event.end()) entry.at = static_cast<json::Integer const&>(at->second);
+		bool removal = event.contains("path");
+		entry.from = Path(AssetString(event, removal ? "path" : "from"));
+		if (!removal) entry.to = Path(AssetString(event, "to"));
+		if (auto assets = event.find("assets"); assets != event.end()) entry.assets = static_cast<json::Array const&>(assets->second).size();
+		entry.undone = undone.contains(entry.event_id);
+		try { entry.blocked = UndoBlocker(project, event, entry.undone); }
+		catch (std::exception const& e) { entry.blocked = e.what(); }
+		result.push_back(std::move(entry));
+	}
+	return result;
+}
+
+UndoOutcome UndoFileOperation(Manifest const& expected, std::string const& event_id, std::function<bool(Path const&)> const& in_use) {
+	WriteLock lock(LockPath(expected.root));
+	auto current = CurrentProject(expected);
+	auto json = Parse(current.bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	auto undone = UndoneEvents(history);
+	for (json::Object const& event : history) {
+		if (AssetString(event, "event_id") != event_id) continue;
+		auto operation = AssetString(event, "operation");
+		if (auto blocked = UndoBlocker(current, event, undone.contains(event_id)); !blocked.empty()) throw Error(blocked);
+		if (operation == "trash_entry") {
+			if (in_use && in_use(current.root / Path(AssetString(event, "path"))))
+				throw Error("Close it in the editor before restoring it.");
+			return RestoreTrashed(current, event);
+		}
+		Path from(AssetString(event, "from")), to(AssetString(event, "to"));
+		auto entry = Inspect(current, to);
+		json::Object record;
+		record["operation"] = operation == "rename_entry" ? "undo_rename" : "undo_move";
+		record["undoes"] = event_id;
+		auto project = Relocate(entry, to, from, false, in_use, std::move(record));
+		return {std::move(project), to, from, false, {}};
+	}
+	throw Error("This operation is no longer in the project history.");
+}
+
+std::vector<InterruptedOperation> ResumeFileOperations(Manifest const& expected) {
+	if (!PathOccupied(PendingDirectory(expected))) return {};
+	WriteLock lock(LockPath(expected.root));
+	auto current = CurrentProject(expected);
+	auto directory = PendingDirectory(current);
+	if (Linked(directory) || !fs::is_directory(fs::symlink_status(directory))) throw Error("Invalid checkpoint directory: " + directory.string());
+	std::vector<Path> files;
+	for (auto const& item : fs::directory_iterator(directory)) {
+		Path file(item.path());
+		if (file.extension() == ".json" && ValidId(file.stem().string()) && !Linked(file)) files.push_back(file);
+	}
+	std::sort(files.begin(), files.end());
+	std::vector<InterruptedOperation> result;
+	for (auto const& file : files) {
+		InterruptedOperation outcome;
+		outcome.id = file.stem().string();
+		try {
+			auto json = Parse(ReadBytes(file));
+			outcome = ResumeOne(current, static_cast<json::Object const&>(json));
+			current = Open(current.root);
+		}
+		catch (std::exception const&) { outcome.state = InterruptedOperation::NeedsCheck; }
+		if (outcome.state != InterruptedOperation::NeedsCheck) ClearPending(current, outcome.id);
+		result.push_back(std::move(outcome));
+	}
+	return result;
+}
+
+void DismissFileOperation(Manifest const& expected, std::string const& id) {
+	if (!ValidId(id)) throw Error("Invalid operation id");
+	WriteLock lock(LockPath(expected.root));
+	ClearPending(CurrentProject(expected), id);
 }
 }

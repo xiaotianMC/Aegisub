@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_activity.h"
 #include "compat.h"
+#include "workbench_history.h"
 #include "workbench_internal.h"
 #include "workbench_metadata.h"
 #include "workbench_removal.h"
@@ -107,7 +108,7 @@ class Activity final : public wxDialog {
 	wxListBox *tasks, *outputs;
 	wxStaticText *location, *scan_status, *task_status, *message;
 	wxButton *file_prev, *file_next, *rebuild, *queue, *task_prev, *task_next, *run, *cancel, *out_prev, *out_next, *stop;
-	wxButton *up, *new_folder, *rename, *import, *copy, *move, *remove;
+	wxButton *up, *new_folder, *rename, *import, *copy, *move, *remove, *history;
 	int file_offset = 0, task_offset = 0, output_offset = 0;
 	std::vector<FileRow> file_rows;
 	Path folder; // the folder shown by the folder view, relative to the project
@@ -161,6 +162,7 @@ class Activity final : public wxDialog {
 		for (auto button : {copy, move, remove}) button->Enable(idle && !rows.empty());
 		new_folder->Enable(idle && Browsing());
 		import->Enable(idle);
+		history->Enable(idle);
 		up->Enable(project && Browsing() && !folder.empty());
 	}
 	void Sort() {
@@ -409,6 +411,10 @@ class Activity final : public wxDialog {
 				project = std::move(outcome.project);
 				result.outcome = outcome.moved ? EntryResult::Done : EntryResult::Skipped;
 				if (outcome.moved) result.relative = *outcome.moved;
+				if (!outcome.left.empty()) {
+					result.error = from_wx(_("Changed while it was copied, so it stays at the old place too:"));
+					for (auto const& left : outcome.left) result.error += " " + left.generic_string();
+				}
 			}));
 		}
 		RefreshFiles();
@@ -553,7 +559,7 @@ class Activity final : public wxDialog {
 		worker = std::jthread(std::move(work));
 		message->SetLabelText(label);
 		rebuild->Disable(); queue->Disable(); run->Disable(); stop->Enable();
-		rename->Disable(); new_folder->Disable(); import->Disable(); copy->Disable(); move->Disable(); remove->Disable();
+		rename->Disable(); new_folder->Disable(); import->Disable(); copy->Disable(); move->Disable(); remove->Disable(); history->Disable();
 		timer.Start(75);
 	}
 	void Poll() {
@@ -633,6 +639,12 @@ class Activity final : public wxDialog {
 		copy = Button(file_page, actions, _("Copy To…"), "workbench-copy-files", [this] { CopySelected(); });
 		move = Button(file_page, actions, _("Move To…"), "workbench-move-files", [this] { MoveSelected(); });
 		remove = Button(file_page, actions, _("Remove…"), "workbench-remove-files", [this] { RemoveSelected(); });
+		history = Button(file_page, actions, _("History…"), "workbench-file-history", [this] {
+			if (!project || Busy()) return;
+			project = ShowWorkbenchFileHistory(this, reader, *project, InEditor);
+			RefreshFiles();
+			notify_home();
+		});
 		import = Button(file_page, actions, _("Import Files…"), "workbench-import-files", [this] {
 			wxFileDialog picker(this, _("Import Files"), {}, {}, "*", wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 			if (picker.ShowModal() != wxID_OK) return;
@@ -721,6 +733,17 @@ class Activity final : public wxDialog {
 			context->project->LoadVideo(path);
 			if (context->project->VideoName() == path) { Hide(); context->frame->Raise(); }
 		}
+	}
+	// Finishes what an interrupted move left, and says when one needs the user to look.
+	void ResumeInterrupted() {
+		if (!project) return;
+		auto steps = reader.ResumeFileOperations(*project);
+		if (steps.empty()) return;
+		project = Open(project->root);
+		size_t finished = 0, check = 0;
+		for (auto const& step : steps) (step.state == InterruptedOperation::NeedsCheck ? check : finished)++;
+		if (check) message->SetLabelText(wxString::Format(_("%zu interrupted file operations need checking. Open History to review them."), check));
+		else message->SetLabelText(wxString::Format(_("Finished %zu interrupted file operations."), finished));
 	}
 	void RefreshOverview() {
 		if (!overview || !project) return;
@@ -837,6 +860,7 @@ public:
 		if (task_view->GetSelection() != int(downloads)) { selected.clear(); task_offset = output_offset = 0; }
 		task_view->SetSelection(downloads ? 1 : 0);
 		pages->ChangeSelection(page == WorkbenchActivityPage::Dashboard && project ? 2 : page == WorkbenchActivityPage::Files ? 0 : 1);
+		Report([this] { ResumeInterrupted(); });
 		Report([this] { RefreshFiles(); RefreshTasks(); RefreshOverview(); RememberPage(); });
 		Show(); Raise();
 	}

@@ -897,6 +897,7 @@ Manifest Index::RenameEntry(Manifest const& project, Path const& relative, std::
 	CheckLocation();
 	ConfirmLocation(db.get(), project);
 	CheckReserved(db.get(), project.id, project.root);
+	ResumeFileOperations(project);
 	CheckUnfinishedOutputs(db.get(), project.id, relative);
 	auto renamed = workbench::RenameEntry(project, relative, name, in_use);
 	MoveIndexed(db.get(), project, relative, relative.parent_path() / name);
@@ -908,11 +909,85 @@ MoveOutcome Index::MoveEntry(Manifest const& project, Path const& relative, Path
 	CheckLocation();
 	ConfirmLocation(db.get(), project);
 	CheckReserved(db.get(), project.id, project.root);
+	ResumeFileOperations(project);
 	CheckUnfinishedOutputs(db.get(), project.id, relative);
 	if (conflict == NameConflict::Replace) CheckUnfinishedOutputs(db.get(), project.id, folder / relative.filename());
 	auto result = workbench::MoveEntry(project, relative, folder, conflict, in_use);
-	if (result.moved) MoveIndexed(db.get(), project, relative, *result.moved);
+	if (result.moved) {
+		MoveIndexed(db.get(), project, relative, *result.moved);
+		RecordLeft(project, result.left);
+	}
 	return result;
+}
+
+// Files a move between volumes left behind are listed again at their old place.
+void Index::RecordLeft(Manifest const& project, std::vector<Path> const& left) {
+	std::vector<FileEntry> files;
+	for (auto const& path : left) {
+		std::error_code error;
+		auto file = project.root / path;
+		if (!Linked(file) && fs::is_regular_file(fs::symlink_status(file)))
+			files.push_back({path, static_cast<int64_t>(fs::file_size(file, error))});
+	}
+	try { RecordImported(project, files); } catch (std::exception const&) {}
+}
+
+UndoOutcome Index::UndoFileOperation(Manifest const& project, std::string const& event_id,
+                                     std::function<bool(Path const&)> const& in_use) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	CheckReserved(db.get(), project.id, project.root);
+	ResumeFileOperations(project);
+	for (auto const& entry : FileHistory(project, std::numeric_limits<size_t>::max())) {
+		if (entry.event_id != event_id) continue;
+		CheckUnfinishedOutputs(db.get(), project.id, entry.to.empty() ? entry.from : entry.to);
+		break;
+	}
+	auto result = workbench::UndoFileOperation(project, event_id, in_use);
+	if (!result.restored) {
+		MoveIndexed(db.get(), project, result.from, result.to);
+		return result;
+	}
+	try {
+		std::vector<FileEntry> files;
+		auto restored = project.root / result.to;
+		auto add = [&](Path const& file) {
+			std::error_code error;
+			if (!Linked(file) && fs::is_regular_file(fs::symlink_status(file)))
+				files.push_back({Path(file.lexically_relative(project.root)), static_cast<int64_t>(fs::file_size(file, error))});
+		};
+		add(restored);
+		if (fs::is_directory(fs::symlink_status(restored)))
+			for (auto const& item : fs::recursive_directory_iterator(restored)) add(Path(item.path()));
+		RecordImported(project, files);
+		// The outputs whose records came back are registered again.
+		Transaction write(db.get());
+		for (auto const& asset : result.assets)
+			Update(db.get(), "UPDATE outputs SET stage='registered', path=?3 WHERE output_id=?1 AND task_id=?2 AND stage='released'",
+			       {asset.output_id, asset.task_id, asset.relative.generic_string()});
+		write.Commit();
+	}
+	catch (std::exception const& e) {
+		throw Error(std::string("Restored, but the file list could not be updated. Rebuild the file index. ") + e.what());
+	}
+	return result;
+}
+
+std::vector<InterruptedOperation> Index::ResumeFileOperations(Manifest const& project) {
+	CheckLocation();
+	auto result = workbench::ResumeFileOperations(project);
+	for (auto const& step : result) {
+		if (step.state != InterruptedOperation::Finished) continue;
+		MoveIndexed(db.get(), project, step.from, step.to);
+		RecordLeft(project, step.left);
+	}
+	return result;
+}
+
+void Index::DismissFileOperation(Manifest const& project, std::string const& id) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	workbench::DismissFileOperation(project, id);
 }
 
 EntryResult Index::CopyEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
@@ -937,6 +1012,7 @@ RemovalOutcome Index::RemoveEntry(Manifest const& project, Path const& relative,
 	CheckLocation();
 	ConfirmLocation(db.get(), project);
 	CheckReserved(db.get(), project.id, project.root);
+	ResumeFileOperations(project);
 	CheckUnfinishedOutputs(db.get(), project.id, relative);
 	auto prefix = relative.generic_string();
 	// Whatever happened on disk, the index follows the manifest and the files that remain.
