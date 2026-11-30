@@ -21,15 +21,21 @@ zh_CN.StartMenuIcon=创建开始菜单图标
 zh_TW.StartMenuIcon=創建開始功能表圖示
 #endif
 
-CheckForUpdates=Automatically check for new versions of Aegisub
+CheckForUpdates=Check this project's GitHub releases for new versions at startup, at most once a day
+AssociateFiles=Open subtitle files (.ass, .ssa, .srt and others) with Aegisub Workbench
+AssociationsGroup=File associations:
+zh_CN.AssociateFiles=用 Aegisub Workbench 打开字幕文件（.ass、.ssa、.srt 等）
+zh_CN.AssociationsGroup=文件关联：
+zh_TW.AssociateFiles=用 Aegisub Workbench 開啟字幕檔（.ass、.ssa、.srt 等）
+zh_TW.AssociationsGroup=檔案關聯：
 pt_PT.CheckForUpdates=Verifica automaticamente a existência de novas versões do Aegisub
 uk_UA.CheckForUpdates=Автоматично перевіряти Aegisub на нові версії
 #ifdef UNOFFICIAL_LANGUAGES
 el.CheckForUpdates=Αυτόματος έλεγχος για καινούριες εκδόσεις του Aegisub
 eu.CheckForUpdates=Berezgaitasunez egiaztatu Aegisub-ren bertsio berririk dagoen
 id.CheckForUpdates=Otomatis cek versi terbaru Aegisub
-zh_CN.CheckForUpdates=自动检查Aegisub的新版本
-zh_TW.CheckForUpdates=自動檢查Aegisub的新版本
+zh_CN.CheckForUpdates=启动时检查本项目的新版本，每天最多一次
+zh_TW.CheckForUpdates=啟動時檢查本專案的新版本，每天最多一次
 #endif
 
 UpdatesGroup=Update Checker:
@@ -45,7 +51,7 @@ zh_TW.UpdatesGroup=自動更新：
 
 ; Replacement for License page, no need to bother the user with legal mumbo-jumbo
 [Messages]
-WelcomeLabel2=This will install Aegisub {#BUILD_GIT_VERSION_STRING} on your computer.%n%nAegisub is covered by the GNU General Public License version 2. This means you may use the application for any purpose without charge, but that no warranties of any kind are given either.%n%nSee the Aegisub website for information on obtaining the source code.
+WelcomeLabel2=This will install Aegisub Workbench {#BUILD_GIT_VERSION_STRING} on your computer, next to any installed Aegisub, which it leaves alone.%n%nAegisub is covered by the GNU General Public License version 2. This means you may use the application for any purpose without charge, but that no warranties of any kind are given either.%n%nSee the Aegisub website for information on obtaining the source code.
 pt_PT.WelcomeLabel2=Irá ser instalado no seu computador a versão {#BUILD_GIT_VERSION_STRING} do Aegisub.%n%nO Aegisub está protegido sob a Licença Pública Geral GNU (GPL version 2). O que significa que poderá fazer uso da aplicação para qualquer propósito, sem que seja cobrado, mas não serão dadas quaisquer tipos de garantias.%n%nVeja a página do Aegisub para mais informações sobre como obter o código-fonte.
 uk_UA.WelcomeLabel2=Зараз буде встанвлено Aegisub {#BUILD_GIT_VERSION_STRING} на ваш комп'ютер.%n%nAegisub захищено універсальною громадською ліцензією GNU, версія 2. Це означає, що ви можете використосувати цю програму для будь яких цілей безкоштовно, але, в будь-якому випадку, ми не даємо жодних гарантій.%n%nДивіться сайт Aegisub для інформації щодо отримання вихідного коду.
 #ifdef UNOFFICIAL_LANGUAGES

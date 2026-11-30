@@ -7,6 +7,7 @@
 #include "../../src/workbench_browser.h"
 #include "../../src/workbench_download.h"
 #include "../../src/workbench_backup.h"
+#include "../../src/workbench_release.h"
 #include "../../src/workbench_downloads_page.h"
 #include "../../src/auto4_base.h"
 #include "../../src/compat.h"
@@ -4988,4 +4989,152 @@ TEST_F(workbench_home, a_project_is_backed_up_in_the_background_restored_as_a_co
 	EXPECT_EQ(project.root, Index(database).RegisteredLocation(project.id).root);
 	ASSERT_EQ(2u, dialogs.restores.size());
 	EXPECT_TRUE(dialogs.restores[1].StartsWith("Replace the library")) << dialogs.restores[1];
+}
+
+namespace {
+namespace release = workbench::release;
+std::string ReleaseRecord(std::string const& tag, bool draft = false, bool prerelease = false, std::string page = "") {
+	if (page.empty()) page = std::string(release::page_prefix) + tag;
+	return R"({"tag_name":")" + tag + R"(","name":"Aegisub Workbench )" + tag + R"(","html_url":")" + page
+	       + R"(","draft":)" + (draft ? "true" : "false") + R"(,"prerelease":)" + (prerelease ? "true" : "false")
+	       + R"(,"published_at":"2026-12-01T08:00:00Z","body":"Fixes and more.","assets":[]})";
+}
+release::Answer Ok(std::string body, std::string etag = "") {
+	release::Answer answer;
+	answer.status = 200;
+	answer.body = std::move(body);
+	if (!etag.empty()) answer.headers["etag"] = etag;
+	return answer;
+}
+}
+
+TEST(workbench_release, only_this_projects_tags_are_versions_and_they_order_as_semantic_versions) {
+	auto v = release::ParseTag("aeg-v1.2.3");
+	ASSERT_TRUE(v);
+	EXPECT_EQ("1.2.3", v->text());
+	EXPECT_EQ("1.0.0-rc.1", release::ParseTag("aeg-v1.0.0-rc.1")->text());
+	EXPECT_EQ("1.0.0", release::ParseTag("aeg-v1.0.0+build.7")->text());
+	for (auto bad : {"v3.4.2", "3.4.2", "aeg-v1.2", "aeg-v1.2.3.4", "aeg-v01.2.3", "aeg-v1.2.x", "aeg-v1.2.3-", "aeg-v1.2.3-r c", "aeg-v", ""})
+		EXPECT_FALSE(release::ParseTag(bad)) << bad;
+
+	auto order = [](char const* a, char const* b) { return release::Compare(*release::ParseVersion(a), *release::ParseVersion(b)); };
+	EXPECT_LT(order("1.0.0", "1.0.1"), 0);
+	EXPECT_LT(order("1.9.0", "1.10.0"), 0);
+	EXPECT_GT(order("2.0.0", "1.99.99"), 0);
+	EXPECT_LT(order("1.0.0-rc.1", "1.0.0"), 0);
+	EXPECT_LT(order("1.0.0-alpha", "1.0.0-alpha.1"), 0);
+	EXPECT_LT(order("1.0.0-alpha.1", "1.0.0-beta"), 0);
+	EXPECT_LT(order("1.0.0-rc.2", "1.0.0-rc.10"), 0);
+	EXPECT_LT(order("1.0.0-1", "1.0.0-alpha"), 0);
+	EXPECT_EQ(0, order("1.0.0", "1.0.0"));
+}
+
+TEST(workbench_release, the_latest_release_is_compared_and_a_development_build_never_called_latest) {
+	auto local = release::ParseVersion("1.0.0");
+	auto newer = release::Interpret(Ok(ReleaseRecord("aeg-v1.1.0"), "\"abc\""), local, std::nullopt, 100);
+	EXPECT_EQ(release::Outcome::Newer, newer.outcome);
+	EXPECT_EQ("1.1.0", newer.release.version.text());
+	EXPECT_EQ("https://github.com/xiaotianMC/Aegisub/releases/tag/aeg-v1.1.0", newer.release.page);
+	EXPECT_EQ("Fixes and more.", newer.release.notes);
+	EXPECT_EQ(1796112000, newer.release.published_at);
+	ASSERT_TRUE(newer.cache);
+	EXPECT_EQ("\"abc\"", newer.cache->etag);
+	EXPECT_EQ(100, newer.cache->fetched_at);
+
+	EXPECT_EQ(release::Outcome::Same, release::Interpret(Ok(ReleaseRecord("aeg-v1.0.0")), local, std::nullopt, 0).outcome);
+	EXPECT_EQ(release::Outcome::LocalNewer, release::Interpret(Ok(ReleaseRecord("aeg-v0.9.0")), local, std::nullopt, 0).outcome);
+	// A release candidate build sees its release as newer
+	EXPECT_EQ(release::Outcome::Newer,
+	          release::Interpret(Ok(ReleaseRecord("aeg-v1.0.0")), release::ParseVersion("1.0.0-rc.1"), std::nullopt, 0).outcome);
+	// Without a release version of its own, a build is a development build whatever is published
+	auto development = release::Interpret(Ok(ReleaseRecord("aeg-v1.0.0")), std::nullopt, std::nullopt, 0);
+	EXPECT_EQ(release::Outcome::Development, development.outcome);
+	EXPECT_EQ("aeg-v1.0.0", development.release.tag);
+	// No ETag, nothing to keep
+	EXPECT_FALSE(release::Interpret(Ok(ReleaseRecord("aeg-v1.0.0")), local, std::nullopt, 0).cache);
+}
+
+TEST(workbench_release, drafts_prereleases_other_tags_and_other_pages_are_not_releases) {
+	auto local = release::ParseVersion("1.0.0");
+	auto failed = [&](std::string body) {
+		auto result = release::Interpret(Ok(std::move(body), "\"e\""), local, std::nullopt, 0);
+		EXPECT_FALSE(result.cache);
+		return result.outcome == release::Outcome::Failed && !result.detail.empty();
+	};
+	EXPECT_TRUE(failed(ReleaseRecord("aeg-v2.0.0", true)));
+	EXPECT_TRUE(failed(ReleaseRecord("aeg-v2.0.0", false, true)));
+	EXPECT_TRUE(failed(ReleaseRecord("aeg-v2.0.0-rc.1")));
+	EXPECT_TRUE(failed(ReleaseRecord("v3.4.2")));
+	EXPECT_TRUE(failed(ReleaseRecord("aeg-v2.0.0", false, false, "https://example.com/releases/tag/aeg-v2.0.0")));
+	EXPECT_TRUE(failed(ReleaseRecord("aeg-v2.0.0", false, false, "https://github.com/someone/Aegisub/releases/tag/aeg-v2.0.0")));
+	EXPECT_TRUE(failed(ReleaseRecord("aeg-v2.0.0", false, false, "https://github.com/xiaotianMC/Aegisub/releases/tag/aeg-v1.0.0")));
+	EXPECT_TRUE(failed("not json"));
+	EXPECT_TRUE(failed("[1, 2]"));
+	EXPECT_TRUE(failed(R"({"tag_name":"aeg-v2.0.0","html_url":"https://github.com/xiaotianMC/Aegisub/releases/tag/aeg-v2.0.0"})"));
+	EXPECT_TRUE(failed(R"({"tag_name":7,"html_url":"x","draft":false,"prerelease":false})"));
+	EXPECT_TRUE(failed(R"({"tag_name":"aeg-v2.0.0","html_url":"https://github.com/xiaotianMC/Aegisub/releases/tag/aeg-v2.0.0","draft":"no","prerelease":false})"));
+}
+
+TEST(workbench_release, cached_answers_missing_releases_rate_limits_and_errors) {
+	auto local = release::ParseVersion("1.0.0");
+	release::Cache cache{"\"abc\"", ReleaseRecord("aeg-v1.2.0"), 50};
+	release::Answer unchanged;
+	unchanged.status = 304;
+	auto cached = release::Interpret(unchanged, local, cache, 100);
+	EXPECT_EQ(release::Outcome::Newer, cached.outcome);
+	EXPECT_EQ("1.2.0", cached.release.version.text());
+	ASSERT_TRUE(cached.cache);
+	EXPECT_EQ(50, cached.cache->fetched_at);
+	EXPECT_EQ(release::Outcome::Failed, release::Interpret(unchanged, local, std::nullopt, 100).outcome);
+
+	// Not found is not taken for no release until the list shows none
+	release::Answer missing;
+	missing.status = 404;
+	auto unfound = release::Interpret(missing, local, std::nullopt, 0);
+	EXPECT_EQ(release::Outcome::Failed, unfound.outcome);
+	EXPECT_TRUE(unfound.check_list);
+	EXPECT_EQ(release::Outcome::NoRelease, release::InterpretList(Ok("[]")).outcome);
+	EXPECT_EQ(release::Outcome::NoRelease,
+	          release::InterpretList(Ok("[" + ReleaseRecord("aeg-v1.0.0", true) + "," + ReleaseRecord("aeg-v1.0.0-rc.1", false, true)
+	                                    + "," + ReleaseRecord("v3.4.2", false, false) + "]")).outcome)
+	    << "drafts, prereleases and other tags are not this project's releases";
+	EXPECT_EQ(release::Outcome::Failed, release::InterpretList(Ok("[" + ReleaseRecord("aeg-v1.0.0") + "]")).outcome);
+	std::string full = "[";
+	for (int i = 0; i < 100; ++i) full += (i ? "," : "") + ReleaseRecord("aeg-v1.0.0", true);
+	EXPECT_EQ(release::Outcome::Failed, release::InterpretList(Ok(full + "]")).outcome) << "a full page may have more after it";
+	EXPECT_EQ(release::Outcome::Failed, release::InterpretList(missing).outcome);
+	EXPECT_EQ(release::Outcome::Failed, release::InterpretList(Ok("{}")).outcome);
+
+	release::Answer limited;
+	limited.status = 429;
+	limited.headers["retry-after"] = "30";
+	auto wait = release::Interpret(limited, local, std::nullopt, 0);
+	EXPECT_EQ(release::Outcome::Failed, wait.outcome);
+	EXPECT_EQ(60, wait.retry_after); // never sooner than a minute
+
+	release::Answer exhausted;
+	exhausted.status = 403;
+	exhausted.headers["x-ratelimit-remaining"] = "0";
+	exhausted.headers["x-ratelimit-reset"] = "10000";
+	EXPECT_EQ(9000, release::Interpret(exhausted, local, std::nullopt, 1000).retry_after);
+	exhausted.headers["x-ratelimit-reset"] = "999999999";
+	EXPECT_EQ(24 * 3600, release::Interpret(exhausted, local, std::nullopt, 1000).retry_after); // a day at most
+
+	release::Answer refused;
+	refused.status = 403;
+	auto forbidden = release::Interpret(refused, local, std::nullopt, 0);
+	EXPECT_EQ(release::Outcome::Failed, forbidden.outcome);
+	EXPECT_EQ(0, forbidden.retry_after);
+
+	release::Answer moved;
+	moved.status = 302; // redirects are not followed, so an answer elsewhere is never read
+	moved.headers["location"] = "https://example.com/";
+	EXPECT_EQ(release::Outcome::Failed, release::Interpret(moved, local, std::nullopt, 0).outcome);
+
+	release::Answer offline;
+	offline.error = "Could not resolve host";
+	auto none = release::Interpret(offline, local, cache, 0);
+	EXPECT_EQ(release::Outcome::Failed, none.outcome);
+	EXPECT_EQ("Could not resolve host", none.detail);
+	EXPECT_FALSE(none.cache);
 }

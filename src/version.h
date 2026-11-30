@@ -46,6 +46,8 @@ const char *GetAegisubBuildTime();
 const char *GetAegisubBuildCredit();
 /// Is release?
 bool GetIsOfficialRelease();
+/// Whether this build is of a release tag (aeg-vX.Y.Z), so GetVersionNumber() is that release's version
+bool GetIsTaggedRelease();
 /// The version numbers declared in meson.build: those of the latest release
 /// this was built from, or of the release being prepared
 std::array<int, 3> GetVersionNumbers();

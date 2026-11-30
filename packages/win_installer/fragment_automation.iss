@@ -35,28 +35,5 @@ DestDir: {app}\automation\include; Source: {#SOURCE_ROOT}\automation\include\uti
 DestDir: {userappdata}\Aegisub\automation; Source: {#DEPS_DIR}\DependencyControl\automation\*; Flags: ignoreversion recursesubdirs createallsubdirs; Components: macros\modules\depctrl
 #endif
 
-[InstallDelete]
-Type: files; Name: "{userappdata}\Aegisub\l0.UpdateFeed_*.json"
-Type: files; Name: "{userappdata}\Aegisub\DependencyControl.json"     
-Type: files; Name: "{userappdata}\Aegisub\Nudge.json"
-Type: files; Name: "{userappdata}\Aegisub\PasteAILines.json"
-Type: files; Name: "{userappdata}\Aegisub\ASSWipe.json"
-Type: files; Name: "{userappdata}\Aegisub\automation\include\DM\DownloadManager.dll"
-Type: files; Name: "{userappdata}\Aegisub\automation\include\BM\BadMutex.dll"
-Type: files; Name: "{userappdata}\Aegisub\automation\include\PT\PreciseTimer.dll"
-
-#ifdef CLEANUP_UNBUNDLED_MODULES
-; Remove the module copies earlier versions bundled, so the DependencyControl-managed ones take
-; over. Lua resolves these paths before DependencyControl's own module search, so left in place
-; they keep shadowing the managed copies and never migrate.
-;
-; Opt-in, because it also removes them from scripts that use these modules directly without
-; DependencyControl and thus cannot reach the replacements.
-Type: files; Name: "{userappdata}\Aegisub\automation\include\Yutils.lua"
-Type: files; Name: "{userappdata}\Aegisub\automation\include\json.lua"
-Type: filesandordirs; Name: "{userappdata}\Aegisub\automation\include\json"
-Type: filesandordirs; Name: "{userappdata}\Aegisub\automation\include\requireffi"
-Type: filesandordirs; Name: "{userappdata}\Aegisub\automation\include\BM"
-Type: filesandordirs; Name: "{userappdata}\Aegisub\automation\include\PT"
-Type: filesandordirs; Name: "{userappdata}\Aegisub\automation\include\DM"
-#endif
+; No [InstallDelete] in {userappdata}\Aegisub: the files there belong to the user and to an
+; installed Aegisub, which Aegisub Workbench leaves alone (Q01).

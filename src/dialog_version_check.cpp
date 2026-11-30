@@ -37,57 +37,48 @@
 #include "theme.h"
 #include "version.h"
 
-#include <libaegisub/ass/string_codec.h>
+#include "workbench_release.h"
+
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
-#include <libaegisub/line_iterator.h>
-#include <libaegisub/scoped_ptr.h>
-#include <libaegisub/split.h>
 
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <ctime>
 #include <curl/curl.h>
 #include <functional>
 #include <mutex>
-#include <sstream>
-#include <vector>
+#include <optional>
+#include <thread>
+#include <wx/datetime.h>
 #include <wx/dialog.h>
 #include <wx/event.h>
 #include <wx/hyperlink.h>
 #include <wx/intl.h>
-#include <wx/platinfo.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/string.h>
 #include <wx/textctrl.h>
 
-#ifdef __APPLE__
-#include <CoreFoundation/CoreFoundation.h>
-#endif
-
 namespace {
+namespace release = workbench::release;
 std::mutex VersionCheckLock;
 
-struct AegisubUpdateDescription {
-	std::string url;
-	std::string friendly_name;
-	std::string description;
-};
-
 class VersionCheckerResultDialog final : public wxDialog {
-	void OnCloseButton(wxCommandEvent &evt);
 	void OnRemindMeLater(wxCommandEvent &evt);
 	void OnClose(wxCloseEvent &evt);
 
 	FlatCheck *automatic_check_checkbox;
 
 public:
-	VersionCheckerResultDialog(wxString const& main_text, const std::vector<AegisubUpdateDescription> &updates);
+	VersionCheckerResultDialog(wxString const& main_text, std::optional<release::Release> const& found, bool newer);
 
 	bool ShouldPreventAppExit() const override { return false; }
 };
 
-VersionCheckerResultDialog::VersionCheckerResultDialog(wxString const& main_text, const std::vector<AegisubUpdateDescription> &updates)
-: wxDialog(nullptr, -1, _("Version Checker"))
+VersionCheckerResultDialog::VersionCheckerResultDialog(wxString const& main_text, std::optional<release::Release> const& found, bool newer)
+: wxDialog(nullptr, -1, _("Version Checker"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE, "version-checker")
 {
 	theme::UseSurface(this);
 	const int controls_width = FromDIP(500);
@@ -95,30 +86,49 @@ VersionCheckerResultDialog::VersionCheckerResultDialog(wxString const& main_text
 
 	wxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
 
-	wxStaticText *text = new wxStaticText(this, -1, main_text);
+	wxStaticText *text = new wxStaticText(this, -1, main_text, wxDefaultPosition, wxDefaultSize, 0, "version-checker-text");
 	text->Wrap(controls_width);
 	main_sizer->Add(text, wxSizerFlags().Expand());
 
-	// Each update under its name, what it brings, and where to get it
-	for (auto const& update : updates) {
-		main_sizer->Add(flat::SectionTitle(this, to_wx(update.friendly_name)), wxSizerFlags().Expand().Border(wxTOP, gap));
-
-		wxTextCtrl *descbox = new wxTextCtrl(this, -1, to_wx(update.description), wxDefaultPosition, wxSize(controls_width, FromDIP(60)), wxTE_MULTILINE | wxTE_READONLY | wxBORDER_NONE);
-		descbox->SetBackgroundColour(flat::Colours(this).surface);
-		descbox->SetForegroundColour(flat::Colours(this).text);
-		main_sizer->Add(descbox, wxSizerFlags().Expand().Border(wxTOP, row));
-
-		main_sizer->Add(new wxHyperlinkCtrl(this, -1, to_wx(update.url), to_wx(update.url)), wxSizerFlags().Left().Border(wxTOP, row));
+	// The release under its name, its notes, and its page, where the user gets it; nothing is downloaded here
+	if (!found) {
+		auto link = new wxHyperlinkCtrl(this, -1, _("Open the Aegisub Workbench releases page"), release::releases_page);
+		link->SetName("version-checker-page");
+		main_sizer->Add(link, wxSizerFlags().Left().Border(wxTOP, row));
+	}
+	if (found) {
+		main_sizer->Add(flat::SectionTitle(this, to_wx(found->name)), wxSizerFlags().Expand().Border(wxTOP, gap));
+		if (found->published_at > 0) {
+			auto when = wxDateTime(static_cast<time_t>(found->published_at)).FormatDate();
+			main_sizer->Add(new wxStaticText(this, -1, fmt_tl("Published %s", when)), wxSizerFlags().Border(wxTOP, row));
+		}
+		if (!found->notes.empty()) {
+			wxTextCtrl *notes = new wxTextCtrl(this, -1, to_wx(found->notes), wxDefaultPosition, wxSize(controls_width, FromDIP(140)),
+			                                   wxTE_MULTILINE | wxTE_READONLY | wxBORDER_NONE);
+			notes->SetBackgroundColour(flat::Colours(this).surface);
+			notes->SetForegroundColour(flat::Colours(this).text);
+			main_sizer->Add(notes, wxSizerFlags().Expand().Border(wxTOP, row));
+		}
+		auto link = new wxHyperlinkCtrl(this, -1, _("Open the release page"), to_wx(found->page));
+		link->SetName("version-checker-page");
+		main_sizer->Add(link, wxSizerFlags().Left().Border(wxTOP, row));
+		if (newer) {
+			auto how = new wxStaticText(this, -1, _("Download the installer or the portable package from the release page and "
+				"check it against the SHA-256 listed there. Back up your settings first; installing over this version keeps "
+				"them. Aegisub never downloads or installs updates by itself."));
+			how->Wrap(controls_width);
+			main_sizer->Add(how, wxSizerFlags().Expand().Border(wxTOP, row));
+		}
 	}
 
-	automatic_check_checkbox = new FlatCheck(this, _("&Auto Check for Updates"));
+	automatic_check_checkbox = new FlatCheck(this, _("&Check for updates at startup, at most once a day"));
 	automatic_check_checkbox->SetValue(OPT_GET("App/Auto/Check For Updates")->GetBool());
 	main_sizer->Add(automatic_check_checkbox, wxSizerFlags().Border(wxTOP, gap));
 
-	// Close, and with updates to remind of them in a week
+	// Close, and with an update to remind of it in a week
 	auto buttons = new flat::DialogButtons(this, wxOK);
 	buttons->Get(wxID_OK)->SetLabel(_("&Close"));
-	if (updates.size() > 0)
+	if (newer)
 		buttons->AddRight(_("Remind me again in a &week"), wxID_NO);
 	SetEscapeId(wxID_OK);
 	main_sizer->Add(buttons, wxSizerFlags().Expand().Border(wxTOP, gap));
@@ -148,191 +158,126 @@ void VersionCheckerResultDialog::OnClose(wxCloseEvent &) {
 	Destroy();
 }
 
-DEFINE_EXCEPTION(VersionCheckError, agi::Exception);
-
-void PostErrorEvent(bool interactive, wxString const& error_text) {
-	if (interactive) {
-		agi::dispatch::Main().Async([=]{
-			new VersionCheckerResultDialog(error_text, {});
-		});
-	}
-}
-
-static std::string GetOSShortName() {
-	int osver_maj, osver_min, osver_micro;
-	wxOperatingSystemId osid = wxGetOsVersion(&osver_maj, &osver_min, &osver_micro);
-
-	if (osid & wxOS_WINDOWS_NT) {
-		if (osver_maj == 5 && osver_min == 0)
-			return "win2k";
-		else if (osver_maj == 5 && osver_min == 1)
-			return "winxp";
-		else if (osver_maj == 5 && osver_min == 2)
-			return "win2k3"; // this is also xp64
-		else if (osver_maj == 6 && osver_min == 0)
-			return "win60"; // vista and server 2008
-		else if (osver_maj == 6 && osver_min == 1)
-			return "win61"; // 7 and server 2008r2
-		else if (osver_maj == 6 && osver_min == 2)
-			return "win62"; // 8 and server 2012
-		else if (osver_maj == 6 && osver_min == 3)
-			return "win63"; // 8.1 and server 2012r2
-		else if (osver_maj == 10 && osver_min == 0 && osver_micro >= 22000)
-			return "win11"; // 11 and server 2025; micro is the build number
-		else if (osver_maj == 10 && osver_min == 0)
-			return "win10"; // 10 and server 2016/2019/2022
-		else
-			return "windows"; // future proofing? I doubt we run on nt4
-	}
-	else if (osid & wxOS_MAC_OSX_DARWIN)
-		return agi::format("osx%d.%d", osver_maj, osver_min); // e.g. osx10.15, osx15.6
-	else if (osid & wxOS_UNIX_LINUX)
-		return "linux";
-	else if (osid & wxOS_UNIX_FREEBSD)
-		return "freebsd";
-	else if (osid & wxOS_UNIX_OPENBSD)
-		return "openbsd";
-	else if (osid & wxOS_UNIX_NETBSD)
-		return "netbsd";
-	else if (osid & wxOS_UNIX_SOLARIS)
-		return "solaris";
-	else if (osid & wxOS_UNIX_AIX)
-		return "aix";
-	else if (osid & wxOS_UNIX_HPUX)
-		return "hpux";
-	else if (osid & wxOS_UNIX)
-		return "unix";
-	else if (osid & wxOS_OS2)
-		return "os2";
-	else if (osid & wxOS_DOS)
-		return "dos";
-	else
-		return "unknown";
-}
-
-#ifdef WIN32
-typedef BOOL (WINAPI * PGetUserPreferredUILanguages)(DWORD dwFlags, PULONG pulNumLanguages, wchar_t *pwszLanguagesBuffer, PULONG pcchLanguagesBuffer);
-
-// Try using Win 6+ functions if available
-static wxString GetUILanguage() {
-	agi::scoped_holder<HMODULE, BOOL (__stdcall *)(HMODULE)> kernel32(LoadLibraryW(L"kernel32.dll"), FreeLibrary);
-	if (!kernel32) return "";
-
-	PGetUserPreferredUILanguages gupuil = (PGetUserPreferredUILanguages)GetProcAddress(kernel32, "GetUserPreferredUILanguages");
-	if (!gupuil) return "";
-
-	ULONG numlang = 0, output_len = 0;
-	if (gupuil(MUI_LANGUAGE_NAME, &numlang, 0, &output_len) != TRUE || !output_len)
-		return "";
-
-	std::vector<wchar_t> output(output_len);
-	if (!gupuil(MUI_LANGUAGE_NAME, &numlang, &output[0], &output_len) || numlang < 1)
-		return "";
-
-	// We got at least one language, just treat it as the only, and a null-terminated string
-	return &output[0];
-}
-
-static wxString GetSystemLanguage() {
-	wxString res = GetUILanguage();
-	if (!res)
-		// On an old version of Windows, let's just return the LANGID as a string
-		res = fmt_wx("x-win%04x", GetUserDefaultUILanguage());
-
-	return res;
-}
-#elif __APPLE__
-static wxString GetSystemLanguage() {
-	CFLocaleRef locale = CFLocaleCopyCurrent();
-	CFStringRef localeName = (CFStringRef)CFLocaleGetValue(locale, kCFLocaleIdentifier);
-
-	char buf[128] = { 0 };
-	CFStringGetCString(localeName, buf, sizeof buf, kCFStringEncodingUTF8);
-	CFRelease(locale);
-
-	return wxString::FromUTF8(buf);
-
-}
-#else
-static wxString GetSystemLanguage() {
-	return wxLocale::GetLanguageInfo(wxLocale::GetSystemLanguage())->CanonicalName;
-}
-#endif
-
-static wxString GetAegisubLanguage() {
-	return to_wx(OPT_GET("App/Language")->GetString());
-}
-
-size_t writeToStringCb(char *contents, size_t size, size_t nmemb, std::string *s) {
+size_t WriteBody(char *contents, size_t size, size_t nmemb, std::string *s) {
+	// A release record is small; anything far larger is not one
+	if (s->size() + size * nmemb > 4 * 1024 * 1024) return 0;
 	s->append(contents, size * nmemb);
 	return size * nmemb;
 }
 
-void DoCheck(bool interactive) {
-	CURL *curl;
-	CURLcode res_code;
+size_t WriteHeader(char *contents, size_t size, size_t nmemb, std::map<std::string, std::string> *headers) {
+	std::string line(contents, size * nmemb);
+	auto colon = line.find(':');
+	if (colon != std::string::npos) {
+		auto name = line.substr(0, colon);
+		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		auto value = line.substr(colon + 1);
+		auto first = value.find_first_not_of(" \t"), last = value.find_last_not_of(" \t\r\n");
+		(*headers)[name] = first == std::string::npos ? std::string() : value.substr(first, last - first + 1);
+	}
+	else if (line.starts_with("HTTP/")) headers->clear(); // a new response's headers
+	return size * nmemb;
+}
 
-	curl = curl_easy_init();
-	if (!curl)
-		throw VersionCheckError(from_wx(_("Curl could not be initialized.")));
-
-	curl_easy_setopt(curl, CURLOPT_URL,
-		agi::format("%s%s?rev=%d&rel=%d&os=%s&lang=%s&aegilang=%s"
-			, UPDATE_CHECKER_SERVER
-			, UPDATE_CHECKER_BASE_URL
-			, GetSVNRevision()
-			, (GetIsOfficialRelease() ? 1 : 0)
-			, GetOSShortName()
-			, GetSystemLanguage()
-			, GetAegisubLanguage()
-		).c_str());
-	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-	curl_easy_setopt(curl, CURLOPT_USERAGENT, agi::format("Aegisub %s", GetAegisubLongVersionString()).c_str());
-
-	std::string result;
-	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToStringCb);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &result);
-
-	res_code = curl_easy_perform(curl);
+// One GET of the fixed address: no redirects, so the answer can only come from the API host
+release::Answer Fetch(std::optional<release::Cache> const& cache, char const* url = release::latest_url) {
+	release::Answer answer;
+	CURL *curl = curl_easy_init();
+	if (!curl) {
+		answer.error = from_wx(_("Curl could not be initialized."));
+		return answer;
+	}
+	char error[CURL_ERROR_SIZE] = {};
+	curl_slist *headers = nullptr;
+	headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
+	headers = curl_slist_append(headers, "X-GitHub-Api-Version: 2022-11-28");
+	if (cache && !cache->etag.empty())
+		headers = curl_slist_append(headers, ("If-None-Match: " + cache->etag).c_str());
+	curl_easy_setopt(curl, CURLOPT_URL, url);
+	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+	curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, error);
+	curl_easy_setopt(curl, CURLOPT_USERAGENT, (std::string("Aegisub-Workbench/") + WORKBENCH_VERSION).c_str());
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteBody);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer.body);
+	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, WriteHeader);
+	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &answer.headers);
+	auto code = curl_easy_perform(curl);
+	if (code == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &answer.status);
+	else answer.error = *error ? error : curl_easy_strerror(code);
 	curl_easy_cleanup(curl);
-	if (res_code != CURLE_OK) {
-		std::string err_msg = agi::format(_("Checking for updates failed: %s."), curl_easy_strerror(res_code));
-		throw VersionCheckError(err_msg);
+	curl_slist_free_all(headers);
+	return answer;
+}
+
+std::optional<release::Cache> LoadCache() {
+	release::Cache cache{OPT_GET("Version/Release ETag")->GetString(), OPT_GET("Version/Release Answer")->GetString(),
+	                     OPT_GET("Version/Release Checked")->GetInt()};
+	if (cache.etag.empty() || cache.body.empty()) return std::nullopt;
+	return cache;
+}
+
+std::optional<release::Version> LocalVersion() {
+	if (!GetIsTaggedRelease()) return std::nullopt;
+	return release::ParseVersion(GetVersionNumber());
+}
+
+wxString Describe(release::Result const& result) {
+	auto local = LocalVersion();
+	auto remote = to_wx(result.release.version.text());
+	switch (result.outcome) {
+		case release::Outcome::Newer:
+			return fmt_tl("Aegisub Workbench %s is available. This is %s.", remote, local->text());
+		case release::Outcome::Same:
+			return fmt_tl("This is the latest release of Aegisub Workbench, %s.", remote);
+		case release::Outcome::LocalNewer:
+			return fmt_tl("This build, %s, is newer than the latest release, %s.", local->text(), remote);
+		case release::Outcome::Development:
+			return fmt_tl("This is a development build (%s), so it cannot be compared with a release. The latest release is %s.",
+			              GetAegisubShortVersionString(), remote);
+		case release::Outcome::NoRelease:
+			return _("This project has not published a release of Aegisub Workbench yet, so there is nothing to compare with.");
+		case release::Outcome::Failed:
+			break;
+	}
+	return fmt_tl("Could not check for updates: %s\n\nThis does not mean you have the latest version.", result.detail);
+}
+
+void DoCheck(bool interactive) {
+	auto local = LocalVersion();
+	auto cache = LoadCache();
+	auto ask = [&] {
+		auto result = release::Interpret(Fetch(cache), local, cache, time(nullptr));
+		if (result.check_list) result = release::InterpretList(Fetch(std::nullopt, release::list_url));
+		return result;
+	};
+	auto result = ask();
+	// Asked to wait a little: once more after the wait, when the user is waiting for the answer
+	if (interactive && result.outcome == release::Outcome::Failed && result.retry_after > 0 && result.retry_after <= 60) {
+		std::this_thread::sleep_for(std::chrono::seconds(result.retry_after));
+		result = ask();
 	}
 
-	std::stringstream ss(result);
-	std::vector<AegisubUpdateDescription> results;
-	for (auto const& line : agi::line_iterator<std::string>(ss)) {
-		if (line.empty()) continue;
+	agi::dispatch::Main().Async([=]{
+		if (result.cache) {
+			OPT_SET("Version/Release ETag")->SetString(result.cache->etag);
+			OPT_SET("Version/Release Answer")->SetString(result.cache->body);
+			OPT_SET("Version/Release Checked")->SetInt(result.cache->fetched_at);
+		}
+		// At most once a day, or later when the site asked to wait longer
+		time_t next = time(nullptr) + std::max<int64_t>(24 * 60 * 60, result.retry_after);
+		if (OPT_GET("Version/Next Check")->GetInt() < next)
+			OPT_SET("Version/Next Check")->SetInt(next);
 
-		std::vector<std::string> parsed;
-		agi::Split(parsed, line, '|');
-		if (parsed.size() != 6) continue;
-
-		if (atoi(parsed[1].c_str()) <= GetSVNRevision())
-			continue;
-
-		// 0 and 2 being things that never got used
-		results.push_back(AegisubUpdateDescription{
-			agi::ass::inline_string_decode(parsed[3]),
-			agi::ass::inline_string_decode(parsed[4]),
-			agi::ass::inline_string_decode(parsed[5])
-		});
-	}
-
-	if (!results.empty() || interactive) {
-		agi::dispatch::Main().Async([=]{
-			wxString text;
-			if (results.size() == 1)
-				text = _("An update to Aegisub was found.");
-			else if (results.size() > 1)
-				text = _("Several possible updates to Aegisub were found.");
-			else
-				text = _("There are no updates to Aegisub.");
-
-			new VersionCheckerResultDialog(text, results);
-		});
-	}
+		bool newer = result.outcome == release::Outcome::Newer;
+		if (!interactive && !newer) return;
+		std::optional<release::Release> found;
+		if (result.outcome != release::Outcome::Failed && result.outcome != release::Outcome::NoRelease) found = result.release;
+		new VersionCheckerResultDialog(Describe(result), found, newer);
+	});
 }
 }
 
@@ -350,27 +295,16 @@ void PerformVersionCheck(bool interactive) {
 		}
 
 		if (!VersionCheckLock.try_lock()) return;
-
 		try {
 			DoCheck(interactive);
 		}
-		catch (const agi::Exception &e) {
-			PostErrorEvent(interactive, fmt_tl(
-				"There was an error checking for updates to Aegisub:\n%s\n\nIf other applications can access the Internet fine, this is probably a temporary server problem on our end.",
-				e.GetMessage()));
-		}
 		catch (...) {
-			PostErrorEvent(interactive, _("An unknown error occurred while checking for updates to Aegisub."));
+			if (interactive) agi::dispatch::Main().Async([]{
+				new VersionCheckerResultDialog(_("An unknown error occurred while checking for updates."), std::nullopt, false);
+			});
 		}
-
 		VersionCheckLock.unlock();
-
-		agi::dispatch::Main().Async([]{
-			time_t new_next_check_time = time(nullptr) + 60*60; // in one hour
-			OPT_SET("Version/Next Check")->SetInt(new_next_check_time);
-		});
 	});
 }
 
 #endif
-

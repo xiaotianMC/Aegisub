@@ -48,8 +48,13 @@ void ShowAboutDialog(wxWindow *parent) {
 		translatorCredit.clear();
 
 	// Generate about string
-	wxString aboutString = wxString("Aegisub ") + GetAegisubShortVersionString() + ".\n"
-		"Copyright (c) 2005-2026 Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et al.\n\n"
+	// Which build this is, readable offline: the release it is, or a development build of which commit, and the
+	// Aegisub it is based on
+	auto base = GetVersionNumbers();
+	wxString aboutString = wxString("Aegisub Workbench ") + GetAegisubShortVersionString()
+		+ (GetIsTaggedRelease() ? wxString() : wxString(" (development build, Workbench version ") + WORKBENCH_VERSION + ")") + ".\n"
+		+ wxString::Format("Based on Aegisub %d.%d.%d. Releases: https://github.com/xiaotianMC/Aegisub/releases\n\n", base[0], base[1], base[2])
+		+ "Copyright (c) 2005-2026 Rodrigo Braz Monteiro, Niels Martin Hansen, Thomas Goyne et al.\n\n"
 		"Programmers:\n"
 		"    Alysson Souza e Silva\n"
 		"    Amar Takhar\n"

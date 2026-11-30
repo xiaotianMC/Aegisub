@@ -4,7 +4,8 @@ on:
   # Not on pushes to master: work merged there has been run by hand on its
   # branch (workflow_dispatch) first, so merging does not build it again
   push:
-    tags: [ 'v*' ]
+    # Aegisub Workbench releases (Q01); upstream Aegisub's v* tags are not ours
+    tags: [ 'aeg-v*' ]
   pull_request:
     branches: [ master ]
   workflow_dispatch:
@@ -36,8 +37,9 @@ jobs:
       # Pull request checkouts use a detached merge commit. Preserve the source
       # branch in generated non-release version and artifact names.
       AEGISUB_BUILD_BRANCH: ${{ github.head_ref || github.ref_name }}
-      # Same condition as windows-sign-executable
-      AEGISUB_SIGN_WINDOWS: ${{ matrix.config.os == 'windows-latest' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/ci/windows-signing') }}
+      # Same condition as windows-sign-executable. Releases are not code signed
+      # (Q01); their SHA-256 and attestation come from the release job.
+      AEGISUB_SIGN_WINDOWS: ${{ matrix.config.os == 'windows-latest' && github.ref == 'refs/heads/ci/windows-signing' }}
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_C_CUSTOM_CACHE_BUSTER: ${{ matrix.config['sccache-key'] }}
 
@@ -418,7 +420,7 @@ jobs:
   windows-sign-executable:
     name: Windows - sign executable
     needs: [build, release-version]
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/ci/windows-signing'
+    if: github.ref == 'refs/heads/ci/windows-signing'
     permissions:
       id-token: write
     uses: ./.github/workflows/sign-windows.yml
@@ -473,3 +475,71 @@ jobs:
     with:
       artifact: Windows signing - unsigned installer
       signed-artifact: Windows MSVC Release - installer
+
+  # A draft GitHub Release of this project for an aeg-v tag: the Windows
+  # installer and portable package and the source tarball for Linux, their
+  # SHA-256 sums, and a build provenance attestation for each. macOS is not
+  # released (Q01). Publishing the draft is left to a person.
+  release:
+    name: Draft release
+    needs: [build, release-version]
+    if: startsWith(github.ref, 'refs/tags/aeg-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows MSVC Release - installer
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows MSVC Release - portable
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Source Tarball
+          path: dist
+
+      - name: Check the packages and write SHA256SUMS
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version="${TAG#aeg-v}"
+          cd dist
+          ls -l
+          test -f "Aegisub-Workbench-${version}-x64.exe"
+          test -f "Aegisub-Workbench-${version}-x64-portable.zip"
+          ls *.tar.xz >/dev/null
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.tar.xz
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          {
+            cat "docs/release-notes/${TAG}.md"
+            printf '\n## SHA-256\n\n```\n'
+            cat dist/SHA256SUMS
+            printf '```\n'
+          } > release-notes.md
+          gh release create "$TAG" dist/* --draft --verify-tag \
+            --title "Aegisub Workbench ${TAG#aeg-v}" --notes-file release-notes.md

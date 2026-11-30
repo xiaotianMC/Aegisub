@@ -7,15 +7,16 @@
 #include BUILD_ROOT + "\git_version.h"
 
 [Setup]
-AppName=Aegisub
-AppVerName=Aegisub {#BUILD_GIT_VERSION_STRING}
+AppName=Aegisub Workbench
+AppVerName=Aegisub Workbench {#BUILD_GIT_VERSION_STRING}
 AppVersion={#INSTALLER_VERSION}
-AppPublisher=Aegisub Team
-AppPublisherURL=http://aegisub.org/
-AppSupportURL=https://github.com/TypesettingTools/Aegisub/issues
-AppCopyright=2005-{#CURRENT_YEAR} The Aegisub Team
+AppPublisher=xiaotianMC
+AppPublisherURL=https://github.com/xiaotianMC/Aegisub
+AppSupportURL=https://github.com/xiaotianMC/Aegisub/issues
+AppUpdatesURL=https://github.com/xiaotianMC/Aegisub/releases
+AppCopyright=2005-{#CURRENT_YEAR} The Aegisub Team and Aegisub Workbench contributors
 VersionInfoVersion={#INSTALLER_VERSION}
-DefaultGroupName=Aegisub
+DefaultGroupName=Aegisub Workbench
 AllowNoIcons=true
 OutputDir={#BUILD_ROOT}
 Compression=lzma/ultra64
@@ -30,13 +31,15 @@ UsePreviousAppDir=yes
 UsePreviousTasks=no
 UsedUserAreasWarning=no
 UninstallDisplayIcon={app}\aegisub.exe
+UninstallDisplayName=Aegisub Workbench {#BUILD_GIT_VERSION_STRING}
 ; Default to a large welcome bitmap, suitable for large fonts
 ; The normal fonts version is selected by code below
 WizardImageFile={#INSTALLER_DIR}\welcome-large.bmp
 WizardSmallImageFile={#INSTALLER_DIR}\aegisub-large.bmp
 
-OutputBaseFilename=Aegisub-{#BUILD_GIT_VERSION_STRING}-{#ARCH}
-VersionInfoDescription=Aegisub {#BUILD_GIT_VERSION_STRING}
+OutputBaseFilename=Aegisub-Workbench-{#BUILD_GIT_VERSION_STRING}-{#ARCH}
+VersionInfoDescription=Aegisub Workbench {#BUILD_GIT_VERSION_STRING}
+VersionInfoProductName=Aegisub Workbench
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

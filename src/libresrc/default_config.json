@@ -712,7 +712,10 @@
 
 	"Version" : {
 		"Last Version" : 4040,
-		"Next Check" : 0
+		"Next Check" : 0,
+		"Release Answer" : "",
+		"Release Checked" : 0,
+		"Release ETag" : ""
 	},
 
 	"Workbench" : {

@@ -623,10 +623,37 @@ Windows 回收接口已用 Clang 与 MinGW 交叉编译为 x64 目标文件，�
 
 在 `e3753122f` 加工作区改动（S6 第 3–4 步、后台移动、S7）的构建上，全量回归 5 组全部通过：gtest main 80 项、subtitle comparison 454 项、GUI 502 项，共 1036 项（日志 `build-ci/meson-logs/workbench-s7-backup.txt`）。其中工作台专项 113 项。libc++ 语法检查与 windows.h 宏检查均通过；本步的 `workbench_backup.cpp`、`workbench_database.cpp` 用 clang 以 mingw 为目标做了语法检查。Windows 上的 ZIP 打开、长路径、大于 4 GB 的包和真实跨盘恢复都还没有实测。
 
+### S8 本项目 Release 检查、版本与发行（Q01）
+
+**版本。** meson.build 里新增 `workbench_version = '1.0.0'`，编译为 `WORKBENCH_VERSION`；继承的 Aegisub 版本 3.5.1 保持不变，只作“基于”说明。`tools/version.sh` 与 `tools/version.ps1` 只认 `aeg-v` 开头的标签（`--match 'aeg-v*'`），多位数字段也能识别；没有这种标签时是开发构建，ps1 的资源版本取 `workbench_version`。在临时工作树中实测：无标签为开发构建 `TAGGED_RELEASE 0`；`aeg-v1.2.3` 得到 `1.2.3`、资源版本 `1, 2, 3`；`aeg-v1.0.0-rc.1` 得到 `1.0.0-rc.1`。原版的 `v3.x` 标签不再被当作本项目的发行。关于对话框显示 Workbench 版本、是否开发构建和所基于的 Aegisub 版本，离线可读。
+
+**版本一致性检查。** `tools/check-release-version.sh` 除原来的 meson 版本与 metainfo 对照外，还要求 `docs/release-notes/aeg-v<workbench_version>.md` 存在且非空，标签必须是 `aeg-v<workbench_version>`。`v3.5.1` 和 `aeg-v1.0.1` 都被拒绝。首版说明 `docs/release-notes/aeg-v1.0.0.md` 写了本版内容、包的选择、SHA-256 与来源证明的核对方法、升级前备份和安装版/便携版的手动升级步骤。
+
+**CI。** 只在 `aeg-v*` 标签上触发发行。发行不做代码签名：Windows 签名作业只留给 `ci/windows-signing` 分支。新作业 `release` 下载 Windows 安装版、便携版和源码包，检查文件名与标签一致，写 `SHA256SUMS`，用 `actions/attest-build-provenance` 为每个包生成来源证明，再按发布说明加校验值建立草稿 Release，由人检查后发布。macOS 仍在 CI 中构建和测试，但不进入发行。
+
+**更新检查。** 旧的更新服务器、`|` 分隔的六字段协议和 `update_server`/`update_url` 选项全部移除；curl 仍保留，转录模型下载等功能不受影响。比较逻辑放在不依赖界面的 `workbench_release` 模块：
+
+- 只请求固定地址 `https://api.github.com/repos/xiaotianMC/Aegisub/releases/latest`，只允许 https，不跟随重定向，回应体上限 4 MB。
+- 草稿、预发布、带预发布后缀的标签、非 `aeg-v` 标签、页面不是 `https://github.com/xiaotianMC/Aegisub/releases/tag/<标签>` 的记录都不算发行。
+- 按 SemVer 比较，构建元数据不参与；本地是开发构建时只显示远端版本，不说“已是最新”。
+- 404 不直接当作“没有发行”：再查发行列表，只有整份列表（不足一页 100 条）里没有本项目正式发行时才这样说，否则显示无法确认。
+- 403/429 按 Retry-After 或限流重置时间推迟，至少 1 分钟、至多 1 天；手动检查时等待不超过 1 分钟会重试一次。
+- 有 ETag 时保存回应，下次带 If-None-Match；304 且没有保存的回应时算失败，不假装成功。
+- 失败一律说明原因并注明“这不代表已是最新”，附本项目发行页链接。
+- 自动检查每天最多一次，第一次启动时询问。结果对话框显示本地与远端版本、发布日期、纯文本说明和发行页链接，不下载任何文件。
+
+2026-11-30 实测本仓库：latest 返回 404，发行列表为空，程序会显示“尚未发布”。
+
+**安装器。** 新 AppID，默认目录 `Program Files\Aegisub Workbench`，开始菜单项、卸载项和产品名都是 Aegisub Workbench。包名为 `Aegisub-Workbench-<版本>-x64.exe` 和 `…-portable.zip`。不再执行原版的旧版卸载与清理，不写以 `aegisub.exe` 命名的 App Paths 和 `Applications` 键，也去掉了删除 `%APPDATA%\Aegisub` 里文件的 `[InstallDelete]`。文件关联改为默认不勾选的任务，使用自己的 `AegisubWorkbench.*` ProgID 和 `SOFTWARE\AegisubWorkbench` 注册，`.ass` 只在还没有默认程序时才设为默认。用户配置目录 `%APPDATA%\Aegisub` 仍与原版共用，这是 S2 的既有设计，本步没有改动。`fragment_migrate_code.iss` 已不再引用。
+
+**用例。** `workbench_release.*` 4 项：标签解析与 SemVer 排序；较新、相同、本地较新、RC 对正式版、开发构建；草稿、预发布、其他标签、其他仓库页面和错误字段；304 缓存、404 与列表核查、限流上下限、403、302、断网。
+
+在 `f432056a2` 加本步改动的构建上，工作台专项 117 项全部通过；全量回归 5 组全部通过：gtest main 80 项、subtitle comparison 454 项、GUI 506 项，共 1040 项（日志 `build-ci/meson-logs/workbench-s8-release.txt`）。libc++ 语法检查与 windows.h 宏检查均通过，`workbench_release.cpp` 用 clang 以 mingw 为目标做了语法检查。Inno 安装器、便携包和发行作业还没有实际运行过；与原版共存、两种手动升级路径和中途中断后的恢复须在 Windows 上实测，第一次打 `aeg-v1.0.0` 标签时才会跑到 CI 的发行作业。
+
 ### 尚待验收的范围
 
 跨系列复用及多台电脑同时写入列在 Q05。S4 剩下的是桌面探针复测和 Windows、macOS 上的回收与恢复验收。S5 各步均已实现：目录监测与增量索引、普通搜索、外部移动与换机登记、应用内移动项目与系列及媒体路径映射。尚缺 Windows、macOS 与真实跨卷挂载上的实测。在线下载和实际账号接入归 S6。当前下载状态建议可用本机库里的已完成任务验收，使用网络服务的端到端下载仍须在 S6 复测。
 
-Windows 10/11 x64 桌面行为、安装/便携形态、Windows 进程树和凭据保护尚缺验收结果。正式发行命名采用 Q01 的延期决定。
+Windows 10/11 x64 桌面行为、安装/便携形态、Windows 进程树和凭据保护尚缺验收结果。正式发行命名已按 Q01 落实（见 S8）。
 
 Windows 测试已准备专用用例 `lagi_fs.a_windows_sharing_violation_keeps_the_original_and_removes_the_temporary_file`。该用例通过 CRT 独占打开原文件，让最终替换遭遇共享冲突，并检查原文和目录内容。首次目标机验收还需在两种 Windows 版本分别跑 `workbench_window.*`，记录系统版本、图形驱动和构建配置。

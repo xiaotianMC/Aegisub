@@ -74,6 +74,14 @@ bool GetIsOfficialRelease() {
 #endif
 }
 
+bool GetIsTaggedRelease() {
+#if TAGGED_RELEASE
+	return true;
+#else
+	return false;
+#endif
+}
+
 std::array<int, 3> GetVersionNumbers() {
 	return {AEGISUB_VERSION_MAJOR, AEGISUB_VERSION_MINOR, AEGISUB_VERSION_PATCH};
 }

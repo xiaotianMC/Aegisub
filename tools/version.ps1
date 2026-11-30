@@ -11,7 +11,8 @@ $lastSvnRevision = 6962
 $lastSvnHash = '16cd907fe7482cb54a7374cd28b8501f138116be'
 $defineNumberMatch = [regex] '^#define\s+(\w+)\s+(\d+)$'
 $defineStringMatch = [regex] "^#define\s+(\w+)\s+[`"']?(.+?)[`"']?$"
-$semVerMatch = [regex] 'v?(\d+)\.(\d+).(\d+)(?:-(\w+))?'
+# Only this project's release tags (Q01): aeg-v1.2.3, aeg-v1.2.3-rc.1; upstream Aegisub's v3.x tags are not ours
+$semVerMatch = [regex] '^aeg-v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$'
 
 $repositoryRootPath = Join-Path $PSScriptRoot .. | Resolve-Path
 if (!(git -C $repositoryRootPath rev-parse --is-inside-work-tree 2>$null)) {
@@ -57,7 +58,7 @@ if ([string]::IsNullOrEmpty($gitBranch)) {
 }
 $gitHash = git -C $repositoryRootPath rev-parse --short HEAD 2>$null
 $gitVersionString = $gitRevision, $gitBranch, $gitHash -join '-'
-$exactGitTag = git -C $repositoryRootPath describe --exact-match --tags 2>$null
+$exactGitTag = git -C $repositoryRootPath describe --exact-match --tags --match 'aeg-v*' 2>$null
 
 if ($gitVersionString -eq $version['BUILD_GIT_VERSION_STRING']) {
   exit 0
@@ -72,8 +73,8 @@ if ($exactGitTag -match $semVerMatch) {
   $version['INSTALLER_VERSION'] = $joinedVersion
 } else {
   $versionTagFound = $false
-  foreach ($rev in (git -C $repositoryRootPath rev-list --tags 2>$null)) {
-    $tag = git -C $repositoryRootPath describe --exact-match --tags $rev 2>$null
+  foreach ($rev in (git -C $repositoryRootPath rev-list --tags='aeg-v*' 2>$null)) {
+    $tag = git -C $repositoryRootPath describe --exact-match --tags --match 'aeg-v*' $rev 2>$null
     if ($tag -match $semVerMatch) {#
       $version['TAGGED_RELEASE'] = $false
       $version['RESOURCE_BASE_VERSION'] = $Matches[1..3]
@@ -82,13 +83,13 @@ if ($exactGitTag -match $semVerMatch) {
       break;
     }
   }
-  # No version tag to be found, as in a fork without the tags: the version
-  # meson.build gives, so that the resource still has one. Whether or not the
+  # No release tag to be found: the workbench version meson.build gives, so
+  # that the resource still has one. Whether or not the
   # header written before has one, as what is read back from it is a string,
   # RESOURCE_BASE_VERSION's "3, 5, 1", which would be written back quoted
   if (-not $versionTagFound) {
     $mesonBuild = Get-Content -Raw (Join-Path $repositoryRootPath 'meson.build')
-    if ($mesonBuild -match "\bversion:\s*'(\d+)\.(\d+)\.(\d+)'") {
+    if ($mesonBuild -match "\bworkbench_version\s*=\s*'(\d+)\.(\d+)\.(\d+)'") {
       $version['TAGGED_RELEASE'] = $false
       $version['RESOURCE_BASE_VERSION'] = $Matches[1..3]
       $version['INSTALLER_VERSION'] = ($Matches[1..3] -join '.')

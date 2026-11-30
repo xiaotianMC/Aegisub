@@ -381,7 +381,7 @@ struct app_updates final : public Command {
 	CMD_NAME("app/updates")
 	STR_MENU("&Check for Updates...")
 	STR_DISP("Check for Updates")
-	STR_HELP("Check to see if there is a new version of Aegisub available")
+	STR_HELP("Check this project's releases for a new version of Aegisub Workbench")
 
 	void operator()(agi::Context *) override {
 		PerformVersionCheck(true);

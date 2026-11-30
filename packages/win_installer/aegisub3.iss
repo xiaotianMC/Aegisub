@@ -8,8 +8,10 @@
 #include "fragment_strings.iss"
 
 [Setup]
-AppID={{24BC8B57-716C-444F-B46B-A3349B9164C5}
-DefaultDirName={commonpf}\Aegisub
+; Aegisub Workbench's own installation, side by side with Aegisub (Q01): its own AppID, folder and
+; uninstaller. Upstream's AppID was {24BC8B57-716C-444F-B46B-A3349B9164C5}.
+AppID={{7E3F6C1A-4B2D-4E8F-9A51-AE915B0C2D47}
+DefaultDirName={commonpf}\Aegisub Workbench
 PrivilegesRequired=poweruser
 #ifdef ARM64
 ArchitecturesInstallIn64BitMode=arm64
@@ -32,7 +34,6 @@ ArchitecturesAllowed=x64compatible
 
 [Code]
 #include "fragment_shell_code.iss"
-#include "fragment_migrate_code.iss"
 #include "fragment_beautify_code.iss"
 
 procedure InitializeWizard;
@@ -42,14 +43,14 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  Result := InitializeSetupMigration;
+  // No migration: an installed Aegisub, old or new, is another product and is left alone (Q01)
+  Result := True;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Updates: String;
 begin
-  CurStepChangedMigration(CurStep);
 
   if CurStep = ssPostInstall then
   begin

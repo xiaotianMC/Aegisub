@@ -119,10 +119,10 @@ if get_option('official_release')
     conf.set('AEGI_OFFICIAL_RELEASE', 1)
 endif
 conf.set('WITH_UPDATE_CHECKER', get_option('enable_update_checker'))
-if get_option('enable_update_checker')
-    conf.set_quoted('UPDATE_CHECKER_SERVER', get_option('update_server'))
-    conf.set_quoted('UPDATE_CHECKER_BASE_URL', get_option('update_url'))
-endif
+# Aegisub Workbench's own version (Q01). A release is tagged aeg-v<this>; the
+# update check asks only this project's GitHub Releases.
+workbench_version = '1.0.0'
+conf.set_quoted('WORKBENCH_VERSION', workbench_version)
 
 deps = []
 
@@ -659,7 +659,7 @@ if host_machine.system() == 'windows'
     # SHGetKnownFolderPath, FOLDERID_LocalAppData and CoTaskMemFree.
     workbench_deps += [cc.find_library('shell32'), cc.find_library('uuid'), cc.find_library('ole32')]
 endif
-workbench_store = static_library('workbench-store', 'src/workbench_store.cpp', 'src/workbench_database.cpp', 'src/workbench_files.cpp', 'src/workbench_fileops.cpp', 'src/workbench_process.cpp', 'src/workbench_tools.cpp', 'src/workbench_accounts.cpp', 'src/workbench_browser.cpp', 'src/workbench_download.cpp', 'src/workbench_backup.cpp',
+workbench_store = static_library('workbench-store', 'src/workbench_store.cpp', 'src/workbench_database.cpp', 'src/workbench_files.cpp', 'src/workbench_fileops.cpp', 'src/workbench_process.cpp', 'src/workbench_tools.cpp', 'src/workbench_accounts.cpp', 'src/workbench_browser.cpp', 'src/workbench_download.cpp', 'src/workbench_backup.cpp', 'src/workbench_release.cpp',
     include_directories: libaegisub_inc, dependencies: workbench_deps)
 subdir('packages')
 subdir('po')
