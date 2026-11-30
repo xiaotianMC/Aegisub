@@ -948,27 +948,36 @@ public:
 		return !closing && !IsBeingDeleted() && database == path &&
 		       project && project->id == location.id && project->root == location.root;
 	}
-	void Display(WorkbenchActivityPage page) {
+	void Display(WorkbenchActivityPage page, WorkbenchFocus const& focus = {}) {
 		bool downloads = page == WorkbenchActivityPage::Downloads;
 		if (task_view->GetSelection() != int(downloads)) { selected.clear(); task_offset = output_offset = 0; }
 		task_view->SetSelection(downloads ? 1 : 0);
 		pages->ChangeSelection(page == WorkbenchActivityPage::Dashboard && project ? 2 : page == WorkbenchActivityPage::Files ? 0 : 1);
+		std::set<Path> keep;
+		if (!focus.file.empty() && project) {
+			// A file found by search is shown in its folder.
+			file_view->SetSelection(0);
+			file_filter->ChangeValue({});
+			folder = focus.file.parent_path();
+			keep.insert(focus.file);
+		}
+		if (!focus.task.empty()) { selected = focus.task; task_offset = output_offset = 0; }
 		Report([this] { ResumeInterrupted(); });
 		Report([this] { Watch(); });
-		Report([this] { RefreshFiles(); RefreshTasks(); RefreshOverview(); RememberPage(); });
+		Report([&] { RefreshFiles(keep); RefreshTasks(); RefreshOverview(); RememberPage(); });
 		Show(); Raise();
 	}
 };
 }
 
 void ShowWorkbenchActivity(wxWindow* parent, workbench::Path const& database, agi::Context* context, std::optional<workbench::Manifest> const& project,
-                           WorkbenchActivityPage page, std::function<void()> notify_home) {
+                           WorkbenchActivityPage page, std::function<void()> notify_home, WorkbenchFocus const& focus) {
 	for (auto window : parent->GetChildren()) {
 		if (auto existing = dynamic_cast<Activity*>(window); existing && existing->Matches(database, project)) {
-			existing->Display(page); return;
+			existing->Display(page, focus); return;
 		}
 	}
-	(new Activity(parent, database, context, project, std::move(notify_home)))->Display(page);
+	(new Activity(parent, database, context, project, std::move(notify_home)))->Display(page, focus);
 }
 
 void CloseWorkbenchProjectActivity(workbench::Path const& database, workbench::Location const& project) {

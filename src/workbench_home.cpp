@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_home.h"
 #include "workbench_activity.h"
+#include "workbench_search.h"
 #include "workbench_metadata.h"
 #include "workbench_series.h"
 #include "workbench_store.h"
@@ -99,7 +100,7 @@ class WorkbenchHome final : public wxPanel {
 		landing->Layout();
 		Layout();
 	}
-	void ShowActivity(WorkbenchActivityPage page, bool project_tasks = false) {
+	void ShowActivity(WorkbenchActivityPage page, bool project_tasks = false, WorkbenchFocus const& focus = {}) {
 		Database();
 		bool scoped = project_tasks || page == WorkbenchActivityPage::Dashboard || page == WorkbenchActivityPage::Files;
 		auto project = scoped && current && current->kind == Kind::Project && project_files->IsEnabled() ? current : std::nullopt;
@@ -112,7 +113,21 @@ class WorkbenchHome final : public wxPanel {
 				if (latest.id != home->current->id) throw std::runtime_error("The folder now contains a different project.");
 				if (latest.bytes != home->current->bytes) home->Select(std::move(latest), "");
 			});
-		});
+		}, focus);
+	}
+	// Opens what a search found: a project or series on this page, a file in its project's folder, or a task.
+	void SearchEverything() {
+		auto found = ShowWorkbenchSearch(this, Roots::Resolve(*c->path).database);
+		if (!found) return;
+		bool project = found->kind == SearchKind::Project || found->kind == SearchKind::Series;
+		auto tasks = found->download ? WorkbenchActivityPage::Downloads : WorkbenchActivityPage::Tasks;
+		if (found->kind == SearchKind::Task && found->project_id.empty()) {
+			ShowActivity(tasks, false, {{}, found->id});
+			return;
+		}
+		OpenLocation(Database().RegisteredLocation(project ? found->id : found->project_id), false);
+		if (found->kind == SearchKind::File) ShowActivity(WorkbenchActivityPage::Files, false, {found->relative, {}});
+		else if (found->kind == SearchKind::Task) ShowActivity(tasks, true, {{}, found->id});
 	}
 	void SetStatus(wxString const& message) {
 		status->SetLabelText(message);
@@ -529,6 +544,7 @@ public:
 		add(sidebar, _("Series Projects"), [this] { Browse(LibraryView::Series, false, _("Series Projects")); })->SetName("workbench-nav-series");
 		add(sidebar, _("Recently Opened"), [this] { Browse(LibraryView::Recent, false, _("Recently Opened")); })->SetName("workbench-nav-recent");
 		add(sidebar, _("Download Center"), [this] { ShowActivity(WorkbenchActivityPage::Downloads); })->SetName("workbench-nav-downloads");
+		add(sidebar, _("Search…"), [this] { SearchEverything(); })->SetName("workbench-nav-search");
 		add(sidebar, _("Settings"), [this] { cmd::call("app/options", c); });
 		add(projects, _("New Project"), [this] { CreateNew(Kind::Project); })->SetName("workbench-create-project");
 		add(projects, _("New Series"), [this] { CreateNew(Kind::Series); })->SetName("workbench-create-series");

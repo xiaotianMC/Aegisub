@@ -2,6 +2,8 @@
 #include "workbench_internal.h"
 #include <libaegisub/exception.h>
 #include <libaegisub/sha256.h>
+#include <unicode/normalizer2.h>
+#include <unicode/unistr.h>
 
 #include <cerrno>
 #include <iterator>
@@ -23,6 +25,18 @@ bool InternalDirectoryName(Path const& name) {
 	auto text = name.string();
 	return text.size() == 4 && text[0] == '.' && (text[1] == 'a' || text[1] == 'A')
 	       && (text[2] == 'e' || text[2] == 'E') && (text[3] == 'g' || text[3] == 'G');
+}
+
+std::string SearchKey(std::string_view text) {
+	if (text.size() > static_cast<size_t>((std::numeric_limits<int32_t>::max)())) throw Error("Text is too long to search");
+	UErrorCode error = U_ZERO_ERROR;
+	auto form = icu::Normalizer2::getNFKCCasefoldInstance(error);
+	if (U_FAILURE(error)) throw Error(u_errorName(error));
+	auto folded = form->normalize(icu::UnicodeString::fromUTF8(icu::StringPiece(text.data(), static_cast<int32_t>(text.size()))), error);
+	if (U_FAILURE(error)) throw Error(u_errorName(error));
+	std::string result;
+	folded.toUTF8String(result);
+	return result;
 }
 
 bool WorkingFile(Path const& name) {

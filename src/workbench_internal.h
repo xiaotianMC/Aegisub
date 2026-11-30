@@ -35,6 +35,9 @@ Path ProjectFile(Manifest const& project, Path const& relative);
 Fingerprint HashFile(Manifest const& project, Path const& relative, std::stop_token stop);
 FileStamp InspectFile(Manifest const& project, Path const& relative);
 bool InternalDirectoryName(Path const& name);
+// The form names and search text are compared in: Unicode compatibility normalization with case folding, so
+// composed and decomposed letters, full and half width forms and letter case all match.
+std::string SearchKey(std::string_view text);
 // Files and folders the workbench writes before moving them to their final names.
 bool WorkingFile(Path const& name);
 struct RemovalScope {

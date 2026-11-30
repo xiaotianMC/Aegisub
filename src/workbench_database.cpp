@@ -100,7 +100,15 @@ void Detach(sqlite3* db, std::string const& id) {
 	Update(db, "UPDATE locations SET last_root=root,root=NULL,generation=generation+1 WHERE id=?", {id});
 }
 
-constexpr int app_id = 0x41454757, schema_version = 5;
+constexpr int app_id = 0x41454757, schema_version = 6;
+// Search keys are derived: a later version may compute them again from the names and paths they come from.
+char const* const add_search_keys = R"sql(
+ALTER TABLE locations ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
+UPDATE locations SET search_text=search_key(name);
+ALTER TABLE file_entries ADD COLUMN search_key TEXT NOT NULL DEFAULT '';
+UPDATE file_entries SET search_key=search_key(path);
+PRAGMA user_version=6;
+)sql";
 char const* const add_folder_removals = R"sql(
 CREATE TABLE folder_removals(project_id TEXT PRIMARY KEY NOT NULL REFERENCES locations(id), root TEXT NOT NULL,
  generation INTEGER NOT NULL, series_id TEXT NOT NULL, series_root TEXT NOT NULL, membership TEXT NOT NULL, staged TEXT NOT NULL,
@@ -211,7 +219,7 @@ void ValidateTables(sqlite3* db) {
 	     "SELECT attempt_id,task_id,account_id,credential_revision,state,started_at,finished_at FROM attempts LIMIT 0",
 	     "SELECT output_id,task_id,asset_id,path,size,sha256,file_id,stage FROM outputs LIMIT 0",
 	     "SELECT output_id,operation,started_at FROM pending_steps LIMIT 0",
-	     "SELECT project_id,path,size FROM file_entries LIMIT 0", "SELECT project_id,generation,files,scanned_at FROM scan_state LIMIT 0"})
+	     "SELECT project_id,path,size,search_key FROM file_entries LIMIT 0", "SELECT search_text FROM locations LIMIT 0", "SELECT project_id,generation,files,scanned_at FROM scan_state LIMIT 0"})
 		Prepare(db, sql);
 }
 }
@@ -237,6 +245,16 @@ Index::Index(Path const& database) : file(database) {
 		    if (!path) { sqlite3_result_error_nomem(c); return; }
 		    sqlite3_result_int(c, static_cast<int>(MediaKind(reinterpret_cast<char const*>(path))));
 	    }, nullptr, nullptr, nullptr) != SQLITE_OK) throw Error(sqlite3_errmsg(raw));
+	if (sqlite3_create_function_v2(raw, "search_key", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr,
+	    [](sqlite3_context* c, int, sqlite3_value** args) {
+		    auto text = sqlite3_value_text(args[0]);
+		    if (!text) { sqlite3_result_text(c, "", 0, SQLITE_STATIC); return; }
+		    try {
+			    auto key = SearchKey({reinterpret_cast<char const*>(text), static_cast<size_t>(sqlite3_value_bytes(args[0]))});
+			    sqlite3_result_text64(c, key.data(), key.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
+		    }
+		    catch (std::exception const& e) { sqlite3_result_error(c, e.what(), -1); }
+	    }, nullptr, nullptr, nullptr) != SQLITE_OK) throw Error(sqlite3_errmsg(raw));
 	if (Scalar(raw, "PRAGMA application_id") != app_id || Scalar(raw, "PRAGMA user_version") != schema_version) {
 		// The v4 migration rebuilds the parent table without changing any IDs.
 		Sql(raw, "PRAGMA foreign_keys=OFF");
@@ -249,6 +267,7 @@ Index::Index(Path const& database) : file(database) {
 			Sql(raw, add_dashboard_tables);
 			Sql(raw, add_detached_locations);
 			Sql(raw, add_folder_removals);
+			Sql(raw, add_search_keys);
 		}
 		else if (identity == app_id && version >= 1 && version < schema_version) {
 			Prepare(raw, "SELECT id,kind,name,root FROM locations LIMIT 0");
@@ -256,7 +275,8 @@ Index::Index(Path const& database) : file(database) {
 			if (version == 1) Sql(raw, add_work_tables);
 			if (version < 3) Sql(raw, add_dashboard_tables);
 			if (version < 4) Sql(raw, add_detached_locations);
-			Sql(raw, add_folder_removals);
+			if (version < 5) Sql(raw, add_folder_removals);
+			Sql(raw, add_search_keys);
 		}
 		else if (identity != app_id || version != schema_version)
 			throw Error("Unrecognized or damaged workbench database: " + database.string());
@@ -286,10 +306,17 @@ void Index::Remember(Manifest const& m) {
 	std::optional<Transaction> write;
 	if (sqlite3_get_autocommit(db.get())) write.emplace(db.get());
 	CheckReserved(db.get(), m.id, m.root);
-	auto stmt = Prepare(db.get(), "INSERT INTO locations(id,kind,name,root) VALUES(?1,?2,?3,?4) "
-	                    "ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE locations.root=excluded.root AND locations.kind=excluded.kind");
-	std::array<std::string, 4> values{m.id, KindName(m.kind), m.name, m.root.string()};
-	for (int i = 0; i < 4; ++i)
+	auto stmt = Prepare(db.get(), "INSERT INTO locations(id,kind,name,root,search_text) VALUES(?1,?2,?3,?4,?5) "
+	                    "ON CONFLICT(id) DO UPDATE SET name=excluded.name,search_text=excluded.search_text "
+	                    "WHERE locations.root=excluded.root AND locations.kind=excluded.kind");
+	// The details as this manifest has them; edits made elsewhere are searchable after the project is next opened here.
+	auto const& about = m.metadata;
+	std::string text = m.name;
+	for (auto const* field : {&about.description, &about.source, &about.source_language, &about.target_language, &about.owner})
+		if (!field->empty()) text += "\n" + *field;
+	for (auto const& tag : about.tags) text += "\n" + tag;
+	std::array<std::string, 5> values{m.id, KindName(m.kind), m.name, m.root.string(), SearchKey(text)};
+	for (int i = 0; i < 5; ++i)
 		if (sqlite3_bind_text(stmt.get(), i+1, values[i].c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK)
 			throw Error(sqlite3_errmsg(db.get()));
 	if (sqlite3_step(stmt.get()) != SQLITE_DONE) throw Error(sqlite3_errmsg(db.get()));
@@ -865,6 +892,77 @@ std::vector<FileEntry> Index::Files(std::string const& project_id, int offset, i
 	return result;
 }
 
+std::vector<SearchResult> Index::Search(std::string const& text, std::optional<SearchKind> only, int offset, int count,
+                                       std::stop_token stop) const {
+	CheckLocation();
+	Page(offset, count);
+	CheckStop(stop);
+	auto key = SearchKey(text);
+	if (key.find_first_not_of(" \t\r\n") == key.npos) return {};
+	// A long query over many files stops between steps once the caller no longer wants it.
+	struct Interrupt {
+		sqlite3* db;
+		Interrupt(sqlite3* db, std::stop_token* stop) : db(db) {
+			sqlite3_progress_handler(db, 2000, [](void* token) { return static_cast<std::stop_token*>(token)->stop_requested() ? 1 : 0; }, stop);
+		}
+		~Interrupt() { sqlite3_progress_handler(db, 0, nullptr, nullptr); }
+	} interrupt(db.get(), &stop);
+	auto stmt = Prepare(db.get(),
+	    "SELECT k,id,name,root,path,project_id,detail,web FROM ("
+	    " SELECT CASE kind WHEN 'project' THEN 0 ELSE 1 END AS k,id,name,root,'' AS path,id AS project_id,'' AS detail,0 AS web,"
+	    "  instr(search_text,?1)=1 AS first,search_key(name) AS sort FROM locations"
+	    "  WHERE root IS NOT NULL AND (?2<0 OR ?2=CASE kind WHEN 'project' THEN 0 ELSE 1 END) AND instr(search_text,?1)>0"
+	    " UNION ALL"
+	    " SELECT 2,t.task_id,t.name,coalesce(l.root,''),'',coalesce(t.project_id,''),t.state,t.source_kind='web',"
+	    "  instr(search_key(t.name),?1)=1,search_key(t.name) FROM tasks t"
+	    "  LEFT JOIN locations l ON l.id=t.project_id AND l.root IS NOT NULL LEFT JOIN account_profiles a ON a.account_id=t.account_id"
+	    // State, source and error codes read as words: "network_timeout" is found as "network timeout".
+	    "  WHERE (?2<0 OR ?2=2) AND instr(search_key(t.name||char(10)||t.task_id||char(10)||replace(t.state||char(10)||t.source_kind"
+	    "   ||char(10)||t.reason,'_',' ')||char(10)||coalesce(a.site,'')),?1)>0"
+	    " UNION ALL"
+	    " SELECT 3,l.id,l.name,l.root,f.path,l.id,'',0,instr(f.search_key,?1)=1 OR instr(f.search_key,'/'||?1)>0,f.search_key"
+	    "  FROM file_entries f JOIN locations l ON l.id=f.project_id AND l.root IS NOT NULL"
+	    "  WHERE (?2<0 OR ?2=3) AND instr(f.search_key,?1)>0"
+	    ") ORDER BY k,first DESC,sort,id,path LIMIT ?3 OFFSET ?4");
+	Bind(stmt, 1, key);
+	Bind(stmt, 2, only ? static_cast<int64_t>(*only) : -1);
+	Bind(stmt, 3, count);
+	Bind(stmt, 4, offset);
+	std::vector<SearchResult> result;
+	while (true) {
+		auto step = sqlite3_step(stmt.get());
+		if (step == SQLITE_DONE) break;
+		if (step == SQLITE_INTERRUPT || stop.stop_requested()) throw agi::UserCancelException("Search stopped");
+		if (step != SQLITE_ROW) throw Error(sqlite3_errmsg(db.get()));
+		SearchResult row{static_cast<SearchKind>(Number(stmt, 0)), Text(stmt, 1), Text(stmt, 2), Path(Text(stmt, 3)),
+		                 Path(Text(stmt, 4)), Text(stmt, 5), Text(stmt, 6), Number(stmt, 7) != 0};
+		if (!row.root.empty() && !row.root.is_absolute()) throw Error("Invalid project location");
+		result.push_back(std::move(row));
+	}
+	std::map<Path, bool> reachable;
+	for (auto& row : result) {
+		if (row.root.empty()) continue;
+		auto [place, added] = reachable.try_emplace(row.root, false);
+		if (added) { std::error_code error; place->second = fs::is_directory(row.root, error); }
+		row.offline = !place->second;
+	}
+	return result;
+}
+
+SearchScope Index::Scope() const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT root,EXISTS(SELECT 1 FROM scan_state s WHERE s.project_id=id) FROM locations "
+	                    "WHERE kind='project' AND root IS NOT NULL");
+	SearchScope scope;
+	while (Row(stmt)) {
+		++scope.projects;
+		if (!Number(stmt, 1)) ++scope.unscanned;
+		std::error_code error;
+		if (!fs::is_directory(Path(Text(stmt, 0)), error)) ++scope.offline;
+	}
+	return scope;
+}
+
 namespace {
 // A queued or interrupted registration verifies the file at the path it recorded.
 void CheckUnfinishedOutputs(sqlite3* db, std::string const& project_id, Path const& relative) {
@@ -880,7 +978,8 @@ void MoveIndexed(sqlite3* db, Manifest const& project, Path const& relative, Pat
 	try {
 		Transaction write(db);
 		for (auto sql : {
-		    "UPDATE OR REPLACE file_entries SET path=?3||substr(path,length(?2)+1) WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
+		    "UPDATE OR REPLACE file_entries SET path=?3||substr(path,length(?2)+1),search_key=search_key(?3||substr(path,length(?2)+1)) "
+		    "WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
 		    "UPDATE OR REPLACE recent_files SET path=?3||substr(path,length(?2)+1) WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
 		    "UPDATE outputs SET path=?3||substr(path,length(?2)+1) WHERE stage='registered' AND task_id IN (SELECT task_id FROM tasks WHERE project_id=?1) "
 		    "AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')"})
@@ -1061,7 +1160,7 @@ void Index::RecordImported(Manifest const& project, std::vector<FileEntry> const
 	ConfirmLocation(db.get(), project);
 	// An unscanned project gets its list from the first scan instead.
 	if (!Scan(project.id).generation) return;
-	auto insert = Prepare(db.get(), "INSERT OR REPLACE INTO file_entries(project_id,path,size) VALUES(?,?,?)");
+	auto insert = Prepare(db.get(), "INSERT OR REPLACE INTO file_entries(project_id,path,size,search_key) VALUES(?1,?2,?3,search_key(?2))");
 	for (auto const& file : files) {
 		Bind(insert, 1, project.id); Bind(insert, 2, file.relative.generic_string()); Bind(insert, 3, file.bytes);
 		Done(insert);
@@ -1141,7 +1240,7 @@ void Index::RebuildFiles(Manifest const& project, std::stop_token stop) {
 	if (RegisteredLocation(project.id).generation != registration) throw Error("The project registration changed during the scan.");
 	if (Scan(project.id).generation != before.generation) throw Error("Another scan already updated this project");
 	Update(db.get(), "DELETE FROM file_entries WHERE project_id=?", {project.id});
-	Update(db.get(), "INSERT INTO file_entries(project_id,path,size) SELECT ?,path,size FROM temp.scanning", {project.id});
+	Update(db.get(), "INSERT INTO file_entries(project_id,path,size,search_key) SELECT ?,path,size,search_key(path) FROM temp.scanning", {project.id});
 	auto state = Prepare(db.get(), "INSERT INTO scan_state VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET "
 	                     "generation=excluded.generation,files=excluded.files,scanned_at=excluded.scanned_at");
 	Bind(state, 1, project.id); Bind(state, 2, before.generation + 1); Bind(state, 3, total); Bind(state, 4, Now());
@@ -1187,7 +1286,7 @@ bool Index::ApplyChanges(Manifest const& project, std::vector<Path> const& chang
 	if (!Scan(project.id).generation) return false;
 	for (auto const& path : cleared)
 		Update(db.get(), "DELETE FROM file_entries WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')", {project.id, path});
-	auto insert = Prepare(db.get(), "INSERT OR REPLACE INTO file_entries(project_id,path,size) VALUES(?,?,?)");
+	auto insert = Prepare(db.get(), "INSERT OR REPLACE INTO file_entries(project_id,path,size,search_key) VALUES(?1,?2,?3,search_key(?2))");
 	for (auto const& [path, bytes] : found) {
 		Bind(insert, 1, project.id); Bind(insert, 2, path); Bind(insert, 3, bytes);
 		Done(insert);

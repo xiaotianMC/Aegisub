@@ -217,6 +217,24 @@ void DismissFileOperation(Manifest const& expected, std::string const& id);
 struct ScanState {
 	int64_t generation = 0, files = 0;
 };
+// Search covers project and series names with their details, indexed file paths and task records; never what
+// is inside a file.
+enum class SearchKind { Project, Series, Task, File };
+struct SearchResult {
+	SearchKind kind;
+	std::string id;           // the project, series or task; for a file, its project
+	std::string name;         // the project, series or task name; for a file, its project's name
+	Path root;                // the project or series folder; for a task or a file, its project's folder if it has one
+	Path relative;            // a file's path in its project
+	std::string project_id;   // the project a task or file belongs to
+	std::string detail;       // a task's state
+	bool download = false;    // a task that downloads from the web, rather than a registration
+	bool offline = false;     // the folder is not reachable now; a file comes from the last scan
+};
+// What a file search could not cover: registered projects not scanned yet, and those whose folder is not reachable.
+struct SearchScope {
+	int64_t projects = 0, unscanned = 0, offline = 0;
+};
 struct RegistrationTask {
 	std::string id, project_id, project_name, name, state, reason;
 	int64_t outputs, registered;
@@ -275,6 +293,12 @@ public:
 	std::vector<InterruptedOperation> ResumeFileOperations(Manifest const& project);
 	void DismissFileOperation(Manifest const& project, std::string const& id);
 	void RebuildFiles(Manifest const& project, std::stop_token stop = {});
+	// Matches the text anywhere in the searched fields after both are brought to SearchKey form, so % and _ are
+	// ordinary characters. Projects and series come first, then tasks, then files; within each, a match at the
+	// start of a name before one inside it. Stopping interrupts the query.
+	std::vector<SearchResult> Search(std::string const& text, std::optional<SearchKind> only = {}, int offset = 0,
+	                                 int count = 50, std::stop_token stop = {}) const;
+	SearchScope Scope() const;
 	// Reads the named project paths again from the disk and updates the index for them and everything under them.
 	// False when the project has no complete scan yet to update.
 	bool ApplyChanges(Manifest const& project, std::vector<Path> const& changed, std::stop_token stop = {});

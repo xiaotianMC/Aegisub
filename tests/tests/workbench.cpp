@@ -396,7 +396,7 @@ TEST_F(workbench_storage, upgrading_a_v1_database_keeps_locations_and_a_readable
 	Index migrated(file);
 	SqlFixture current(file);
 	EXPECT_EQ("existing", current.Query("SELECT name FROM locations"));
-	EXPECT_EQ("5", current.Query("PRAGMA user_version"));
+	EXPECT_EQ("6", current.Query("PRAGMA user_version"));
 	EXPECT_EQ("0", current.Query("SELECT count(*) FROM tasks"));
 	EXPECT_EQ("ok", current.Query("PRAGMA quick_check"));
 	int backups = 0;
@@ -430,7 +430,8 @@ TEST_F(workbench_storage, v2_upgrade_preserves_queued_work_and_recent_visits_are
 		task = index.QueueRegistration(project, {Path("subtitles/sample.srt")});
 	}
 	SqlFixture(database).Exec("DROP TABLE folder_removals; DROP TABLE paused_tasks; DROP TABLE visits; "
-	                          "DROP TABLE recent_files; DROP TABLE status_hints; DROP TABLE reviewed_downloads; PRAGMA user_version=2");
+	                          "DROP TABLE recent_files; DROP TABLE status_hints; DROP TABLE reviewed_downloads; "
+	                          "ALTER TABLE file_entries DROP COLUMN search_key; ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=2");
 	Index index(database);
 	EXPECT_EQ(task, index.Registrations().at(0).id);
 	EXPECT_EQ(2u, index.List().size());
@@ -457,7 +458,8 @@ TEST_F(workbench_storage, v4_upgrade_preserves_a_detached_project_and_its_paused
 		task = index.QueueRegistration(project, {subtitle});
 		index.Unmanage(index.RegisteredLocation(project.id));
 	}
-	SqlFixture(database).Exec("DROP TABLE folder_removals; PRAGMA user_version=4");
+	SqlFixture(database).Exec("DROP TABLE folder_removals; ALTER TABLE file_entries DROP COLUMN search_key; "
+	                          "ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=4");
 	Index index(database);
 	EXPECT_TRUE(index.List().empty());
 	EXPECT_EQ("paused_project", index.Registrations().at(0).state);
@@ -768,6 +770,86 @@ TEST_F(workbench_storage, the_indexer_scans_first_then_reads_noticed_places_and_
 	EXPECT_TRUE(indexer.Current().error.empty());
 	EXPECT_TRUE(indexer.Current().complete);
 	EXPECT_EQ(6, index.Scan(project.id).files);
+}
+
+std::vector<std::string> Found(Index const& index, std::string const& text, std::optional<SearchKind> only = {}, int offset = 0, int count = 50) {
+	std::vector<std::string> rows;
+	for (auto const& row : index.Search(text, only, offset, count)) {
+		char const* kinds[] = {"project", "series", "task", "file"};
+		rows.push_back(std::string(kinds[static_cast<int>(row.kind)]) + ":" + (row.kind == SearchKind::File ? row.relative.generic_string() : row.name)
+		               + (row.offline ? " (offline)" : ""));
+	}
+	return rows;
+}
+
+TEST_F(workbench_storage, search_finds_projects_series_tasks_and_file_names_in_one_unicode_form) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "字幕 Project", Kind::Project, folders);
+	auto series = Create(root, "中文系列", Kind::Series, DefaultFolders(Kind::Series));
+	auto other = Create(root, "Other", Kind::Project, folders);
+	auto unscanned = Create(root, "Later", Kind::Project, folders);
+	Metadata details;
+	details.owner = "Zoë Example";
+	details.source = "BD-0042";
+	details.tags = {"翻译", "100%_done"};
+	project = UpdateMetadata(project, details);
+	for (auto name : {"subtitles/第1話.ass", "video/Straße.MKV", "subtitles/100%_x.txt", "subtitles/100ax.txt",
+	                  "subtitles/cafe\xcc\x81.srt", "subtitles/ＡＢＣ.txt", "subtitles/project notes.txt"})
+		Put(project.root / name, "x");
+	Put(other.root / "subtitles/第2話.ass", "y");
+	Put(unscanned.root / "subtitles/第3話.ass", "z");
+	Index index(file);
+	for (auto const& m : {project, series, other, unscanned}) index.Remember(m);
+	index.RebuildFiles(project); index.RebuildFiles(other);
+	auto task = index.QueueRegistration(project, {"subtitles/第1話.ass"});
+	SqlFixture sql(file);
+	sql.Exec("INSERT INTO account_profiles VALUES('fixture-account','Example-Site','fixture','opaque',1);"
+	         "INSERT INTO tasks(task_id,name,source_kind,auth_mode,account_id,state,created_at,updated_at,reason)"
+	         " VALUES('fixture-web','Download 第1話','web','account','fixture-account','failed',1,1,'network_timeout')");
+
+	// The same form for names and queries: case, ß and ss, full width letters, composed and decomposed accents.
+	EXPECT_EQ((std::vector<std::string>{"file:video/Straße.MKV"}), Found(index, "STRASSE.mkv"));
+	EXPECT_EQ((std::vector<std::string>{"file:subtitles/ＡＢＣ.txt"}), Found(index, "abc"));
+	EXPECT_EQ((std::vector<std::string>{"file:subtitles/cafe\xcc\x81.srt"}), Found(index, "CAF\xc3\x89"));
+	// % and _ are ordinary characters.
+	EXPECT_EQ((std::vector<std::string>{"project:字幕 Project", "file:subtitles/100%_x.txt"}), Found(index, "100%_"));
+	EXPECT_EQ((std::vector<std::string>{"project:字幕 Project", "file:subtitles/100%_x.txt"}), Found(index, "%"));
+	EXPECT_EQ((std::vector<std::string>{"project:字幕 Project", "file:subtitles/100%_x.txt"}), Found(index, "_"));
+	// Details of a project, a series name, a task by its site and its error, a file inside a folder.
+	EXPECT_EQ((std::vector<std::string>{"project:字幕 Project"}), Found(index, "ZOË"));
+	EXPECT_EQ((std::vector<std::string>{"project:字幕 Project"}), Found(index, "bd-0042"));
+	EXPECT_EQ((std::vector<std::string>{"series:中文系列"}), Found(index, "中文"));
+	EXPECT_EQ((std::vector<std::string>{"task:Download 第1話"}), Found(index, "example-site"));
+	EXPECT_EQ((std::vector<std::string>{"task:Download 第1話"}), Found(index, "NETWORK TIMEOUT"));
+	// Projects first, then tasks, then files; a name that starts with the text before one that holds it.
+	EXPECT_EQ((std::vector<std::string>{"task:Download 第1話", "task:第1話.ass", "file:subtitles/第1話.ass", "file:subtitles/第2話.ass"}), Found(index, "話"));
+	auto registration = index.Search(task.substr(0, 8), SearchKind::Task);
+	ASSERT_EQ(1u, registration.size());
+	EXPECT_EQ(task, registration[0].id);
+	EXPECT_EQ(project.id, registration[0].project_id);
+	EXPECT_EQ((std::vector<std::string>{"project:字幕 Project", "file:subtitles/project notes.txt"}), Found(index, "project"));
+	EXPECT_EQ((std::vector<std::string>{"file:subtitles/project notes.txt"}), Found(index, "project", SearchKind::File));
+	EXPECT_EQ((std::vector<std::string>{"file:subtitles/第1話.ass"}), Found(index, "話", SearchKind::File, 0, 1));
+	EXPECT_EQ((std::vector<std::string>{"file:subtitles/第2話.ass"}), Found(index, "話", SearchKind::File, 1, 1));
+	EXPECT_TRUE(Found(index, "  ").empty());
+	std::stop_source halt; halt.request_stop();
+	EXPECT_THROW(index.Search("話", {}, 0, 50, halt.get_token()), agi::UserCancelException);
+
+	// What the file search could not cover is counted, and a file of an offline project is marked.
+	auto scope = index.Scope();
+	EXPECT_EQ(3, scope.projects);
+	EXPECT_EQ(1, scope.unscanned);
+	EXPECT_EQ(0, scope.offline);
+	fs::rename(other.root, root / "elsewhere");
+	EXPECT_EQ(1, index.Scope().offline);
+	EXPECT_EQ((std::vector<std::string>{"file:subtitles/第2話.ass (offline)"}), Found(index, "第2"));
+
+	// A version 5 library gets its search keys from the names and paths it already has.
+	sql.Exec("ALTER TABLE file_entries DROP COLUMN search_key; ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=5");
+	Index upgraded(file);
+	EXPECT_EQ("6", sql.Query("PRAGMA user_version"));
+	EXPECT_EQ((std::vector<std::string>{"file:video/Straße.MKV"}), Found(upgraded, "strasse"));
+	EXPECT_EQ((std::vector<std::string>{"series:中文系列"}), Found(upgraded, "中文"));
 }
 
 TEST_F(workbench_storage, native_file_scans_and_paged_reads_cover_ten_thousand_paths) {
@@ -2059,11 +2141,14 @@ struct InputDialogs : wxModalDialogHook {
 	std::vector<std::vector<std::string>> offered;
 	// The file history dialog, driven by the test, and the answer to each Undo confirmation.
 	std::function<int(wxDialog*)> history;
+	// The search dialog, driven by the test.
+	std::function<int(wxDialog*)> search;
 	int undo_answer = wxID_YES;
 	std::vector<wxString> undo_questions;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
 		if (dialog->GetName() == "workbench-file-history" && history) return history(dialog);
+		if (dialog->GetName() == "workbench-search" && search) return search(dialog);
 		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Undo") {
 			undo_questions.push_back(message->GetMessage());
 			return undo_answer;
@@ -2902,6 +2987,84 @@ TEST_F(workbench_home, the_file_page_follows_files_added_renamed_and_removed_out
 	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText() == "2 indexed files"; })) << status->GetLabelText();
 	EXPECT_EQ("a", Bytes(project.root / "subtitles/b.srt"));
 	page->Close(true);
+}
+
+TEST_F(workbench_home, search_opens_a_found_file_in_its_folder_and_a_found_project_on_the_home_page) {
+	auto project = Create(root, "Alpha", Kind::Project, folders);
+	auto other = Create(root, "Bravo 字幕", Kind::Project, folders);
+	Put(project.root / "subtitles/第1話.ass", "a");
+	Put(project.root / "subtitles/100%_x.txt", "b");
+	auto frame = Launch();
+	for (auto const& m : {other, project}) {
+		InputDialogs dialogs;
+		dialogs.directory = m.root;
+		Click(frame, "workbench-open-project");
+	}
+	Click(frame, "workbench-files");
+	auto page = Activity(frame);
+	ASSERT_NE(nullptr, page);
+	ChooseView(page, 1);
+	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	ASSERT_TRUE(WaitFor([&] { return list->GetItemCount() == 2; }));
+	ChooseView(page, 0);
+
+	InputDialogs dialogs;
+	std::vector<wxString> rows;
+	wxString scope;
+	auto type = [&](wxDialog* dialog, wxString const& text, int kind) {
+		auto query = dynamic_cast<wxSearchCtrl*>(dialog->FindWindow("workbench-search-text"));
+		auto results = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-search-results"));
+		EXPECT_TRUE(query && results);
+		if (!query || !results) return results;
+		if (kind) {
+			auto choice = dynamic_cast<wxChoice*>(dialog->FindWindow("workbench-search-kind"));
+			choice->SetSelection(kind);
+			wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
+			event.SetEventObject(choice); event.SetInt(kind);
+			choice->ProcessWindowEvent(event);
+		}
+		query->SetValue(text);
+		WaitFor([&] { return !dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-search-scope"))->GetLabelText().empty()
+		                     && dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-search-scope"))->GetLabelText() != "Searching…"; });
+		rows.clear();
+		for (long i = 0; i < results->GetItemCount(); ++i)
+			rows.push_back(results->GetItemText(i, 0) + " | " + results->GetItemText(i, 1) + " | " + results->GetItemText(i, 2));
+		scope = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-search-scope"))->GetLabelText();
+		return results;
+	};
+	dialogs.search = [&](wxDialog* dialog) {
+		EXPECT_FALSE(dialog->FindWindow("workbench-search-open")->IsEnabled());
+		auto results = type(dialog, "%_", 0);
+		EXPECT_EQ((std::vector<wxString>{"File | 100%_x.txt | Alpha / subtitles"}), rows);
+		results = type(dialog, "話", 0);
+		EXPECT_EQ((std::vector<wxString>{"File | 第1話.ass | Alpha / subtitles"}), rows);
+		EXPECT_TRUE(scope.Contains("Files of 1 projects are not searched")) << scope;
+		if (!results || !results->GetItemCount()) return wxID_CLOSE;
+		SelectItem(results, 0);
+		Click(dialog, "workbench-search-open");
+		return wxID_OK;
+	};
+	Click(frame, "workbench-nav-search");
+	auto files = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	ASSERT_TRUE(page->IsShown());
+	auto selected = files->GetFirstSelected();
+	ASSERT_GE(selected, 0);
+	EXPECT_EQ(to_wx("第1話.ass"), files->GetItemText(selected, 0));
+	EXPECT_EQ(0, dynamic_cast<wxChoice*>(page->FindWindow("workbench-file-view"))->GetSelection());
+
+	dialogs.search = [&](wxDialog* dialog) {
+		auto results = type(dialog, "BRAVO", 1);
+		EXPECT_EQ(1u, rows.size());
+		if (!results || !results->GetItemCount()) return wxID_CLOSE;
+		EXPECT_TRUE(rows[0].StartsWith(to_wx("Project | Bravo 字幕 | "))) << rows[0];
+		SelectItem(results, 0);
+		Click(dialog, "workbench-search-open");
+		return wxID_OK;
+	};
+	Click(frame, "workbench-nav-search");
+	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
+	ASSERT_NE(nullptr, details);
+	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(other.root))) << details->GetLabelText();
 }
 
 TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {
