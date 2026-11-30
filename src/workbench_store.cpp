@@ -1845,4 +1845,181 @@ void DismissFileOperation(Manifest const& expected, std::string const& id) {
 	WriteLock lock(LockPath(expected.root));
 	ClearPending(CurrentProject(expected), id);
 }
+
+namespace {
+// The media paths an Aegisub subtitle file keeps in its project section.
+std::vector<std::string> StoredMedia(Path const& subtitle) {
+	std::vector<std::string> paths;
+	std::ifstream in(subtitle, std::ios::binary);
+	std::string line;
+	bool garbage = false;
+	for (int n = 0; std::getline(in, line) && n < 20000; ++n) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (!line.empty() && line.front() == '[') { garbage = line == "[Aegisub Project Garbage]"; continue; }
+		if (!garbage) continue;
+		for (auto key : {"Audio File: ", "Video File: ", "Timecodes File: ", "Keyframes File: "})
+			if (std::string_view prefix(key); line.starts_with(prefix) && line.size() > prefix.size()
+			    && !line.substr(prefix.size()).starts_with("?dummy"))
+				paths.push_back(line.substr(prefix.size()));
+	}
+	return paths;
+}
+bool SubtitleFile(Path const& path) {
+	auto ext = path.extension().string();
+	std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	return ext == ".ass" || ext == ".ssa";
+}
+}
+
+FolderMovePreview PreviewFolderMove(Manifest const& expected, Path const& parent) {
+	auto folder = Open(expected.root);
+	if (folder.id != expected.id || folder.kind != expected.kind || folder.bytes != expected.bytes)
+		throw Error("The folder changed. Open it again.");
+	if (folder.kind == Kind::Project)
+		if (auto series = ParentSeries(folder))
+			throw Error(folder.name + " is an episode of " + series->name + ". Move the series, or remove the episode from it first.");
+	if (!parent.is_absolute() || Linked(parent) || !fs::is_directory(parent)) throw Error("Choose an existing folder to move it into.");
+	Path target_parent(fs::canonical(parent));
+	if (ContainsPath(folder.root, target_parent)) throw Error("A folder cannot be moved into itself.");
+	FolderMovePreview preview{folder, target_parent / folder.root.filename(), false, 0, {}, {}};
+	if (target_parent == folder.root.parent_path()) throw Error("It is already in this folder.");
+	if (PathOccupied(preview.target)) throw Error("Something named " + folder.root.filename().string() + " already exists there.");
+	preview.across_volumes = !SameVolume(folder.root, target_parent);
+	for (auto const& episode : folder.episodes) {
+		try {
+			auto child = Open(folder.root / episode.relative);
+			if (child.id == episode.project_id) preview.episodes.push_back(std::move(child));
+		}
+		catch (std::exception const&) {}
+	}
+	for (fs::recursive_directory_iterator it(folder.root), end; it != end; ++it) {
+		if (Linked(Path(it->path()))) { it.disable_recursion_pending(); continue; }
+		if (!it->is_regular_file()) continue;
+		++preview.files;
+		Path subtitle(it->path());
+		if (!SubtitleFile(subtitle) || preview.external.size() >= 100) continue;
+		for (auto const& stored : StoredMedia(subtitle)) {
+			Path media(stored);
+			auto resolved = media.is_absolute() ? media : Path((subtitle.parent_path() / media).lexically_normal());
+			if (!ContainsPath(folder.root, resolved))
+				preview.external.push_back(Path(subtitle.lexically_relative(folder.root)).generic_string() + " → " + stored);
+		}
+	}
+	return preview;
+}
+
+FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::function<void(Manifest const&)> const& registered,
+                             std::stop_token stop) {
+	auto const& folder = preview.folder;
+	auto current = Open(folder.root);
+	if (current.bytes != folder.bytes) throw Error("The folder changed. Open it again.");
+	auto parent = preview.target.parent_path();
+	if (PathOccupied(preview.target)) throw Error("Something named " + preview.target.filename().string() + " already exists there.");
+	auto id = NewId();
+	json::Object history;
+	history["operation"] = "move_folder";
+	history["event_id"] = id;
+	history["from"] = folder.root.string();
+	history["to"] = preview.target.string();
+	FolderMoveOutcome outcome;
+	auto record = [&](Path const& root) {
+		WriteLock lock(LockPath(root));
+		auto moved = Open(root);
+		if (preview.across_volumes) history["across_volumes"] = true;
+		auto json = Parse(moved.bytes);
+		CommitChange(moved, static_cast<json::Object&>(json), std::move(history));
+		return Open(root);
+	};
+	if (!preview.across_volumes) {
+		CheckStop(stop);
+		if (!MoveNoReplace(folder.root, preview.target)) throw Error("Something named " + preview.target.filename().string() + " appeared there.");
+		outcome.moved = record(preview.target);
+		if (registered) registered(outcome.moved);
+		return outcome;
+	}
+	auto items = Snapshot(folder.root);
+	auto temp = parent / (".aegisub-move-" + id + ".tmp");
+	auto discard = [&](Path const& copy) { std::error_code ignored; fs::remove_all(copy, ignored); };
+	try {
+		for (auto const& item : items) {
+			CheckStop(stop);
+			auto copy = ItemPath(temp, item);
+			if (item.directory) {
+				if (!fs::create_directory(copy)) throw Error("Unexpected entry in the new folder: " + copy.string());
+				continue;
+			}
+			auto original = ItemPath(folder.root, item);
+			CopyContents(original, copy, stop);
+			if (FileSha256(original) != FileSha256(copy)) throw Error("The copy of " + original.string() + " does not match it.");
+		}
+		if (Snapshot(folder.root) != items) throw Error(folder.name + " changed during the move. Nothing was moved.");
+	}
+	catch (...) { discard(temp); throw; }
+	Step("folder:copied");
+	bool placed = false;
+	try { placed = MoveNoReplace(temp, preview.target); }
+	catch (...) { discard(temp); throw; }
+	if (!placed) {
+		discard(temp);
+		throw Error("Something named " + preview.target.filename().string() + " appeared there. Nothing was moved.");
+	}
+	// Until the registration follows the copy, the old folder is untouched and the copy is what goes.
+	try {
+		outcome.moved = record(preview.target);
+		Step("folder:recorded");
+		if (registered) registered(outcome.moved);
+	}
+	catch (...) { discard(preview.target); throw; }
+	Step("folder:registered");
+	// Only what is still as it was copied goes, deepest first, folders once empty.
+	for (auto it = items.rbegin(); it != items.rend(); ++it) {
+		auto path = ItemPath(folder.root, *it);
+		if (!PathOccupied(path) || Linked(path)) continue;
+		std::string state;
+		try { state = ItemState(path, it->directory); } catch (std::exception const&) { continue; }
+		std::error_code ignored;
+		if (state == it->state) fs::remove(path, ignored);
+	}
+	std::error_code error;
+	if (PathOccupied(folder.root))
+		for (fs::recursive_directory_iterator it(folder.root, fs::directory_options::skip_permission_denied, error), end;
+		     !error && it != end && outcome.left.size() < 50; it.increment(error))
+			if (!it->is_directory(error)) outcome.left.emplace_back(it->path());
+	if (PathOccupied(folder.root) && outcome.left.empty()) outcome.left.push_back(folder.root);
+	return outcome;
+}
+
+Path MovedMedia(Path const& subtitle, std::string const& stored) {
+	if (stored.empty() || stored.starts_with("?")) return {};
+	std::optional<Manifest> project;
+	for (auto root = subtitle.parent_path(); !root.empty(); root = root.parent_path()) {
+		std::error_code error;
+		if (fs::is_regular_file(root / ".aeg/project.json", error) || fs::is_regular_file(root / ".aeg/series.json", error)) {
+			try { project = Open(root); } catch (std::exception const&) {}
+			break;
+		}
+		if (root == root.root_path()) break;
+	}
+	if (!project) return {};
+	auto json = Parse(project->bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	Path media(stored);
+	auto inside = Path(subtitle.lexically_relative(project->root));
+	// Newest first: each earlier place of the folder, as the subtitle saw it there.
+	for (auto it = history.rbegin(); it != history.rend(); ++it) {
+		auto const& event = static_cast<json::Object const&>(*it);
+		if (AssetString(event, "operation") != "move_folder") continue;
+		Path old_root(AssetString(event, "from"));
+		if (!old_root.is_absolute()) continue;
+		Path candidate;
+		if (media.is_absolute()) {
+			if (!ContainsPath(old_root, media)) continue;
+			candidate = project->root / Path(media.lexically_relative(old_root));
+		}
+		else candidate = Path(((old_root / inside).parent_path() / media).lexically_normal());
+		std::error_code error;
+		if (fs::is_regular_file(candidate, error)) return candidate;
+	}
+	return {};
+}
 }

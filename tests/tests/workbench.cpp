@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <thread>
 #include <wx/button.h>
@@ -972,6 +973,112 @@ TEST_F(workbench_storage, a_series_brings_its_episodes_on_a_new_machine_and_afte
 	EXPECT_EQ(one.root, index.RegisteredLocation(one.id).root);
 	EXPECT_FALSE(fs::exists(one.root));
 	EXPECT_EQ(outside, index.RegisteredLocation(two.id).root);
+}
+
+TEST_F(workbench_storage, a_moved_project_folder_keeps_its_registration_and_finds_media_named_from_the_old_place) {
+	auto file = root / "workbench.sqlite";
+	fs::create_directories(root / "work");
+	fs::create_directories(root / "media");
+	fs::create_directories(root / "dest");
+	auto project = Create(root / "work", "moving", Kind::Project, folders);
+	Put(root / "media/ep.mkv", "outside");
+	Put(project.root / "video/in.mkv", "inside");
+	Put(project.root / "subtitles/ep.ass", "[Script Info]\r\nTitle: x\r\n\r\n[Aegisub Project Garbage]\r\n"
+	    "Audio File: ../video/in.mkv\r\nVideo File: ../../../media/ep.mkv\r\nKeyframes File: ?dummy:x\r\n\r\n[Events]\r\n");
+	Index index(file);
+	index.Remember(project);
+	index.RebuildFiles(project);
+	auto task = index.QueueRegistration(project, {"video/in.mkv"});
+
+	EXPECT_ANY_THROW(PreviewFolderMove(project, project.root / "subtitles"));
+	EXPECT_ANY_THROW(PreviewFolderMove(project, root / "work"));
+	fs::create_directories(root / "taken/moving");
+	EXPECT_ANY_THROW(PreviewFolderMove(project, root / "taken"));
+	auto preview = PreviewFolderMove(project, root / "dest");
+	EXPECT_EQ(root / "dest/moving", preview.target);
+	EXPECT_FALSE(preview.across_volumes);
+	EXPECT_EQ((std::vector<std::string>{"subtitles/ep.ass → ../../../media/ep.mkv"}), preview.external);
+
+	SqlFixture sql(file);
+	sql.Exec("UPDATE tasks SET state='registering'");
+	EXPECT_ANY_THROW(index.MoveFolder(preview));
+	EXPECT_TRUE(fs::exists(project.root));
+	sql.Exec("UPDATE tasks SET state='queued'");
+	auto outcome = index.MoveFolder(preview);
+	EXPECT_FALSE(fs::exists(project.root));
+	EXPECT_EQ(root / "dest/moving", outcome.moved.root);
+	EXPECT_EQ("move_folder", HistoryOperation(outcome.moved));
+	EXPECT_EQ(outcome.moved.root, index.RegisteredLocation(project.id).root);
+	EXPECT_EQ(Placement::Registered, index.CheckPlacement(outcome.moved).state);
+	EXPECT_EQ(1, index.Scan(project.id).generation);
+	EXPECT_EQ(task, index.Registrations().at(0).id);
+
+	// The subtitle keeps its text; media named from the old place is found there, media inside moved along.
+	auto subtitle = outcome.moved.root / "subtitles/ep.ass";
+	EXPECT_TRUE(Bytes(subtitle).find("Video File: ../../../media/ep.mkv") != std::string::npos);
+	EXPECT_EQ(root / "media/ep.mkv", MovedMedia(subtitle, "../../../media/ep.mkv"));
+	EXPECT_EQ(Path(), MovedMedia(subtitle, "../../../media/missing.mkv"));
+	EXPECT_EQ(Path(), MovedMedia(root / "media/ep.mkv", "x.mkv"));
+	EXPECT_EQ(outcome.moved.root / "video/in.mkv", MovedMedia(subtitle, (project.root / "video/in.mkv").string()));
+}
+
+TEST_F(workbench_storage, a_move_to_another_drive_checks_the_copy_and_keeps_what_changed_at_the_old_place) {
+	auto file = root / "workbench.sqlite";
+	fs::create_directories(root / "far");
+	auto project = Create(root, "drive", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Put(project.root / "subtitles/b.srt", "b");
+	Index index(file);
+	index.Remember(project);
+	FileHooks hooks;
+	hooks.hooks.same_volume = [](Path const&, Path const&) { return false; };
+	auto preview = PreviewFolderMove(project, root / "far");
+	ASSERT_TRUE(preview.across_volumes);
+
+	// A failure before the registration follows removes the copy and leaves the old folder as it was.
+	hooks.hooks.step = [](std::string_view step) { if (step == "folder:recorded") throw std::runtime_error("test failure"); };
+	EXPECT_ANY_THROW(index.MoveFolder(preview));
+	EXPECT_FALSE(fs::exists(root / "far/drive"));
+	EXPECT_EQ(project.bytes, Open(project.root).bytes);
+	EXPECT_EQ(project.root, index.RegisteredLocation(project.id).root);
+	for (auto const& entry : fs::directory_iterator(root / "far")) ADD_FAILURE() << entry.path();
+
+	// Files changed after the copy stay behind; everything else leaves the old place.
+	hooks.hooks.step = [&](std::string_view step) {
+		if (step != "folder:registered") return;
+		Put(project.root / "subtitles/b.srt", "changed");
+		Put(project.root / "subtitles/new.srt", "new");
+	};
+	auto outcome = index.MoveFolder(preview);
+	EXPECT_EQ(root / "far/drive", outcome.moved.root);
+	EXPECT_EQ(outcome.moved.root, index.RegisteredLocation(project.id).root);
+	EXPECT_EQ("a", Bytes(outcome.moved.root / "subtitles/a.srt"));
+	EXPECT_EQ("b", Bytes(outcome.moved.root / "subtitles/b.srt"));
+	std::set<Path> left(outcome.left.begin(), outcome.left.end());
+	EXPECT_EQ((std::set<Path>{project.root / "subtitles/b.srt", project.root / "subtitles/new.srt"}), left);
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/a.srt"));
+	EXPECT_FALSE(fs::exists(project.root / ".aeg"));
+	EXPECT_EQ("changed", Bytes(project.root / "subtitles/b.srt"));
+}
+
+TEST_F(workbench_storage, a_series_moves_with_its_episodes_and_an_episode_alone_does_not) {
+	auto file = root / "workbench.sqlite";
+	fs::create_directories(root / "dest");
+	auto series = Create(root, "季", Kind::Series, DefaultFolders(Kind::Series));
+	auto one = CreateEpisodeProject(series, "一", folders);
+	auto two = CreateEpisodeProject(series, "二", folders);
+	Index index(file);
+	series = index.AddEpisode(series, one, "01");
+	series = index.AddEpisode(series, two, "02");
+	EXPECT_ANY_THROW(PreviewFolderMove(Open(one.root), root / "dest"));
+	auto preview = PreviewFolderMove(series, root / "dest");
+	EXPECT_EQ(2u, preview.episodes.size());
+	auto outcome = index.MoveFolder(preview);
+	auto moved_one = outcome.moved.root / Path(one.root.lexically_relative(series.root));
+	EXPECT_EQ(Path(moved_one), index.RegisteredLocation(one.id).root);
+	EXPECT_EQ(Path(outcome.moved.root / two.root.lexically_relative(series.root)), index.RegisteredLocation(two.id).root);
+	EXPECT_EQ(2u, InspectSeries(outcome.moved).states.size());
+	EXPECT_EQ(Placement::Registered, index.CheckPlacement(Open(moved_one)).state);
 }
 
 TEST_F(workbench_storage, native_file_scans_and_paged_reads_cover_ten_thousand_paths) {
@@ -2262,6 +2369,9 @@ struct InputDialogs : wxModalDialogHook {
 	// The answer to the questions about a moved folder or a copy, and what each asked.
 	int placement_answer = wxID_CANCEL;
 	std::vector<wxString> placements;
+	// The answer to the Move Folder confirmation, and what each said.
+	int move_answer = wxID_CANCEL;
+	std::vector<wxString> moves;
 	int undo_answer = wxID_YES;
 	std::vector<wxString> undo_questions;
 	InputDialogs() { Register(); }
@@ -2272,6 +2382,10 @@ struct InputDialogs : wxModalDialogHook {
 		    message && (message->GetCaption() == "Folder Moved" || message->GetCaption() == "Same ID in Two Folders")) {
 			placements.push_back(message->GetCaption() + ": " + message->GetMessage());
 			return placement_answer;
+		}
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Move Folder") {
+			moves.push_back(message->GetMessage() + "\n" + message->GetExtendedMessage());
+			return move_answer;
 		}
 		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Undo") {
 			undo_questions.push_back(message->GetMessage());
@@ -3236,6 +3350,34 @@ TEST_F(workbench_home, a_moved_project_is_located_again_and_a_copy_becomes_a_sep
 	EXPECT_NE(project.id, Open(copy).id);
 	EXPECT_EQ(project.id, Open(moved).id);
 	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(copy))) << details->GetLabelText();
+}
+
+TEST_F(workbench_home, move_folder_lists_outside_media_and_moves_the_project_after_confirmation) {
+	fs::create_directories(root / "work");
+	fs::create_directories(root / "dest");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "subtitles/ep.ass", "[Aegisub Project Garbage]\nVideo File: ../../../clip.mkv\n");
+	auto frame = Launch();
+	{
+		InputDialogs dialogs;
+		dialogs.directory = project.root;
+		Click(frame, "workbench-open-project");
+	}
+	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
+	InputDialogs dialogs;
+	dialogs.directory = root / "dest";
+	Click(frame, "workbench-move-folder");
+	ASSERT_EQ(1u, dialogs.moves.size());
+	EXPECT_TRUE(dialogs.moves[0].StartsWith("Move Alpha to ")) << dialogs.moves[0];
+	EXPECT_TRUE(dialogs.moves[0].Contains("subtitles/ep.ass → ../../../clip.mkv")) << dialogs.moves[0];
+	EXPECT_TRUE(fs::exists(project.root));
+	dialogs.move_answer = wxID_YES;
+	Click(frame, "workbench-move-folder");
+	EXPECT_FALSE(fs::exists(project.root));
+	EXPECT_EQ(project.id, Open(root / "dest/Alpha").id);
+	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(root / "dest/Alpha"))) << details->GetLabelText();
+	auto status = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-status"));
+	EXPECT_TRUE(status->GetLabelText().StartsWith("Moved to")) << status->GetLabelText();
 }
 
 TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {

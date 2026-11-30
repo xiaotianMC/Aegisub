@@ -40,3 +40,10 @@ void RecordWorkbenchFile(agi::Context* context, workbench::Path const& source, w
 	catch (agi::Exception const& e) { LOG_W("workbench") << e.GetMessage(); }
 	catch (std::exception const& e) { LOG_W("workbench") << e.what(); }
 }
+
+workbench::Path WorkbenchMovedMedia(workbench::Path const& subtitle, std::string const& stored) {
+	try { return workbench::MovedMedia(subtitle, stored); }
+	catch (agi::Exception const& e) { LOG_W("workbench") << e.GetMessage(); }
+	catch (std::exception const& e) { LOG_W("workbench") << e.what(); }
+	return {};
+}

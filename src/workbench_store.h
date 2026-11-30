@@ -263,6 +263,31 @@ struct EpisodePlacement {
 	int64_t registered = 0, relocated = 0, missing = 0, duplicates = 0;
 	std::vector<std::string> notes; // one line for each episode that was not found or needs a choice
 };
+// Moving a whole project or series folder to another parent folder.
+struct FolderMovePreview {
+	Manifest folder;
+	Path target;                       // where the folder will be
+	bool across_volumes = false;       // copied and checked, then removed from the old place
+	int64_t files = 0;
+	std::vector<Manifest> episodes;    // a series' episodes inside its folder, which move with it
+	std::vector<std::string> external; // media a subtitle names outside the folder: "subtitle → media"
+};
+// Refuses an episode of a series (the series moves instead), a target inside the folder, and a name already used.
+FolderMovePreview PreviewFolderMove(Manifest const& folder, Path const& parent);
+struct FolderMoveOutcome {
+	Manifest moved;
+	std::vector<Path> left; // what stayed at the old place after a move between volumes
+};
+// Moves the folder without replacing anything and records move_folder with the old place, so media a subtitle
+// names relative to the old place can still be found. Between volumes the copy is checked file by file and the
+// old place keeps whatever changed during the move.
+// `registered` moves the local registration to the moved folder; between volumes the old place is cleaned only
+// after it succeeds, and when it fails the copy is removed instead.
+FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::function<void(Manifest const&)> const& registered = {},
+                             std::stop_token stop = {});
+// Where media a subtitle names is now, for a subtitle whose project folder moved: the stored path read from the
+// subtitle's old place. Empty when the project has no record of a move or nothing is there.
+Path MovedMedia(Path const& subtitle, std::string const& stored);
 // Gives a copy of a project its own ID, so it and the original can both be registered.
 Manifest NewIdentity(Manifest const& copy);
 
@@ -294,6 +319,9 @@ public:
 	// Registers or relocates each episode found at its place in the series folder. An episode registered at
 	// another folder that still holds it is left for the user to choose.
 	EpisodePlacement PlaceEpisodes(Manifest const& series);
+	// Moves a project or series folder after PreviewFolderMove and moves the registrations of the folder and its
+	// episodes along. Refused while one of their tasks runs or a folder removal is pending.
+	FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::stop_token stop = {});
 	Manifest AddEpisode(Manifest const& series, Manifest const& child, std::string const& label);
 	void Visit(Manifest const& project, std::string const& page);
 	std::vector<Location> List(int offset = 0, int count = 50, LibraryView view = LibraryView::All, std::string const& search = {}) const;

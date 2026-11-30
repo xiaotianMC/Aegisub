@@ -741,6 +741,35 @@ void Index::Relocate(Manifest const& found, Location const& expected) {
 	write.Commit();
 }
 
+FolderMoveOutcome Index::MoveFolder(FolderMovePreview const& preview, std::stop_token stop) {
+	CheckLocation();
+	auto const& folder = preview.folder;
+	if (CheckPlacement(folder).state != Placement::Registered) throw Error("Register this folder here before moving it.");
+	CheckReserved(db.get(), folder.id, folder.root);
+	CheckInactive(db.get(), folder.id);
+	for (auto const& episode : preview.episodes) {
+		CheckReserved(db.get(), episode.id, episode.root);
+		CheckInactive(db.get(), episode.id);
+	}
+	auto old_root = folder.root;
+	return workbench::MoveFolder(preview, [&](Manifest const& moved) {
+		Transaction write(db.get());
+		// Everything registered inside the folder moved with it: the folder itself and the episodes of a series.
+		std::vector<std::pair<std::string, Path>> inside;
+		auto rows = Prepare(db.get(), "SELECT id,root FROM locations WHERE root IS NOT NULL");
+		while (Row(rows)) {
+			Path root(Text(rows, 1));
+			if (!ContainsPath(old_root, root)) continue;
+			Path below(root.lexically_relative(old_root));
+			inside.emplace_back(Text(rows, 0), below == Path(".") ? moved.root : moved.root / below);
+		}
+		for (auto const& [id, root] : inside)
+			Update(db.get(), "UPDATE locations SET root=?,generation=generation+1 WHERE id=?", {root.string(), id});
+		Remember(moved);
+		write.Commit();
+	}, stop);
+}
+
 EpisodePlacement Index::PlaceEpisodes(Manifest const& series) {
 	CheckLocation();
 	if (series.kind != Kind::Series) throw Error("Only a series has episodes.");

@@ -34,6 +34,7 @@
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/textdlg.h>
+#include <wx/utils.h>
 #include <wx/textctrl.h>
 #include <wx/wrapsizer.h>
 #include <wx/weakref.h>
@@ -65,7 +66,7 @@ class WorkbenchHome final : public wxPanel {
 	bool home_view = true;
 	wxStaticText *details, *status;
 	wxStaticBitmap *cover;
-	wxButton *previous, *next, *rename, *choose_cover, *edit_metadata, *project_files, *registration_tasks;
+	wxButton *previous, *next, *rename, *move_folder, *choose_cover, *edit_metadata, *project_files, *registration_tasks;
 	wxButton *episodes, *back;
 	int offset = 0;
 
@@ -238,6 +239,7 @@ class WorkbenchHome final : public wxPanel {
 	}
 	void EnableSelectionActions(bool enabled) {
 		rename->Enable(enabled);
+		move_folder->Enable(enabled);
 		choose_cover->Enable(enabled);
 		edit_metadata->Enable(enabled);
 		project_files->Enable(enabled && current && current->kind == Kind::Project);
@@ -413,10 +415,46 @@ class WorkbenchHome final : public wxPanel {
 		}
 		offset = 0; RefreshList();
 	}
-	bool CheckEditor(Path const& folder) {
+	bool CheckEditor(Path const& folder, bool moving = false) {
 		if (!wxGetApp().HasOpenFilesIn(folder)) return true;
-		SetStatus(_("Close the open subtitles, audio or video from this folder before removing it."));
+		SetStatus(moving ? _("Close the open subtitles, audio or video from this folder before moving it.")
+		                 : _("Close the open subtitles, audio or video from this folder before removing it."));
 		return false;
+	}
+	void MoveFolder() {
+		if (!current || !edit_metadata->IsEnabled() || !CheckEditor(current->root, true)) return;
+		auto expected = *current;
+		wxDirDialog picker(this, wxString::Format(_("Move %s into"), to_wx(expected.name)), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+		if (picker.ShowModal() != wxID_OK) return;
+		auto preview = PreviewFolderMove(expected, from_wx(picker.GetPath()));
+		wxMessageDialog confirm(this, wxString::Format(_("Move %s to %s?"), to_wx(expected.name), to_wx(preview.target)),
+		                        _("Move Folder"), wxYES_NO | wxICON_QUESTION);
+		auto details = wxString::Format(_("%lld files"), static_cast<long long>(preview.files));
+		if (!preview.episodes.empty()) details += "\n" + wxString::Format(_("%zu episodes inside the series folder move with it."), preview.episodes.size());
+		if (preview.across_volumes)
+			details += "\n\n" + _("The destination is on another drive. Every file is copied and checked first; the old folder is removed "
+			                       "afterwards, except files that change while the move runs.");
+		if (!preview.external.empty()) {
+			details += "\n\n" + _("Subtitles name media outside the folder, which stays where it is:");
+			for (size_t i = 0; i < preview.external.size() && i < 10; ++i) details += "\n" + to_wx(preview.external[i]);
+			if (preview.external.size() > 10) details += "\n…";
+		}
+		confirm.SetExtendedMessage(details);
+		confirm.SetYesNoLabels(_("Move"), wxID_CANCEL);
+		if (confirm.ShowModal() != wxID_YES || !CheckEditor(expected.root, true)) return;
+		// Their file pages watch the folders, which on Windows keeps them from moving.
+		auto database = Roots::Resolve(*c->path).database;
+		CloseWorkbenchProjectActivity(database, {expected.id, expected.name, expected.root});
+		for (auto const& episode : preview.episodes) CloseWorkbenchProjectActivity(database, {episode.id, episode.name, episode.root});
+		wxBusyCursor busy;
+		auto outcome = Database().MoveFolder(preview);
+		Select(outcome.moved);
+		auto text = wxString::Format(_("Moved to %s."), to_wx(outcome.moved.root));
+		if (!outcome.left.empty()) {
+			text += "\n" + _("These changed during the move and stayed at the old place:");
+			for (auto const& path : outcome.left) text += "\n" + to_wx(path);
+		}
+		SetStatus(text);
 	}
 	bool RemoveFolder(FolderDisposition mode) {
 		if (!selected_location || !current || current->kind != Kind::Project || !project_files->IsEnabled()) return false;
@@ -680,6 +718,8 @@ public:
 			if (dialog.ShowModal() == wxID_OK) Select(workbench::Rename(expected, from_wx(dialog.GetValue())));
 		});
 		rename->SetName("workbench-rename");
+		move_folder = add(pages, _("Move Folder…"), [this] { MoveFolder(); });
+		move_folder->SetName("workbench-move-folder");
 		edit_metadata = add(pages, _("Project Details"), [this] {
 			if (!current) return;
 			auto expected = *current;

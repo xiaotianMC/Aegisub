@@ -297,6 +297,17 @@ void Project::LoadUnloadFiles(ProjectProperties properties) {
 	auto video     = context->path->MakeAbsolute(properties.video_file, "?script");
 	auto timecodes = context->path->MakeAbsolute(properties.timecodes_file, "?script");
 	auto keyframes = context->path->MakeAbsolute(properties.keyframes_file, "?script");
+	// A subtitle in a project folder the workbench moved may name media as seen from the old place. The file
+	// keeps what it says; a later save writes the path as seen from here.
+	auto moved = [&](agi::fs::path& path, std::string const& stored) {
+		if (path.empty() || context->path->IsDummyPath(path) || agi::fs::Exists(path)) return;
+		auto found = WorkbenchMovedMedia(context->subsController->Filename(), stored);
+		if (!found.empty()) path = found;
+	};
+	moved(audio, properties.audio_file);
+	moved(video, properties.video_file);
+	moved(timecodes, properties.timecodes_file);
+	moved(keyframes, properties.keyframes_file);
 
 	if (video == video_file && audio == audio_file && keyframes == keyframes_file && timecodes == timecodes_file)
 		return;
