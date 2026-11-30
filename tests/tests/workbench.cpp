@@ -91,7 +91,8 @@ public:
 		if (status != SQLITE_OK) throw std::runtime_error("Cannot open test database");
 		Exec("PRAGMA foreign_keys=ON");
 	}
-	void Exec(char const* sql) {
+	void Exec(std::string const& text) {
+		auto sql = text.c_str();
 		if (sqlite3_exec(db.get(), sql, nullptr, nullptr, nullptr) != SQLITE_OK) throw std::runtime_error(sqlite3_errmsg(db.get()));
 	}
 	std::string Query(char const* sql) const {
@@ -383,6 +384,14 @@ TEST_F(workbench_storage, portable_roots_share_one_database_and_keep_library_dat
 #endif
 }
 
+// Takes a current library back to before version 7, for the upgrade tests of older versions.
+std::string const undo_v7 = "DROP TABLE credential_cleanup; DROP TABLE sensitive_files; "
+	"ALTER TABLE account_profiles DROP COLUMN auth_source; ALTER TABLE account_profiles DROP COLUMN persistence; "
+	"ALTER TABLE account_profiles DROP COLUMN browser; ALTER TABLE account_profiles DROP COLUMN state; "
+	"ALTER TABLE account_profiles DROP COLUMN checked_at; ALTER TABLE account_profiles DROP COLUMN binding; "
+	"ALTER TABLE account_profiles DROP COLUMN scope_domains; ALTER TABLE account_profiles DROP COLUMN cookie_count; "
+	"ALTER TABLE account_profiles DROP COLUMN login_cookie; ALTER TABLE account_profiles DROP COLUMN login_expires; ";
+
 TEST_F(workbench_storage, upgrading_a_v1_database_keeps_locations_and_a_readable_preupgrade_copy) {
 	auto file = root / "workbench.sqlite";
 	{
@@ -399,7 +408,7 @@ TEST_F(workbench_storage, upgrading_a_v1_database_keeps_locations_and_a_readable
 	Index migrated(file);
 	SqlFixture current(file);
 	EXPECT_EQ("existing", current.Query("SELECT name FROM locations"));
-	EXPECT_EQ("6", current.Query("PRAGMA user_version"));
+	EXPECT_EQ("7", current.Query("PRAGMA user_version"));
 	EXPECT_EQ("0", current.Query("SELECT count(*) FROM tasks"));
 	EXPECT_EQ("ok", current.Query("PRAGMA quick_check"));
 	int backups = 0;
@@ -432,7 +441,7 @@ TEST_F(workbench_storage, v2_upgrade_preserves_queued_work_and_recent_visits_are
 		index.Remember(project); index.Remember(series);
 		task = index.QueueRegistration(project, {Path("subtitles/sample.srt")});
 	}
-	SqlFixture(database).Exec("DROP TABLE folder_removals; DROP TABLE paused_tasks; DROP TABLE visits; "
+	SqlFixture(database).Exec(undo_v7 + "DROP TABLE folder_removals; DROP TABLE paused_tasks; DROP TABLE visits; "
 	                          "DROP TABLE recent_files; DROP TABLE status_hints; DROP TABLE reviewed_downloads; "
 	                          "ALTER TABLE file_entries DROP COLUMN search_key; ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=2");
 	Index index(database);
@@ -461,7 +470,7 @@ TEST_F(workbench_storage, v4_upgrade_preserves_a_detached_project_and_its_paused
 		task = index.QueueRegistration(project, {subtitle});
 		index.Unmanage(index.RegisteredLocation(project.id));
 	}
-	SqlFixture(database).Exec("DROP TABLE folder_removals; ALTER TABLE file_entries DROP COLUMN search_key; "
+	SqlFixture(database).Exec(undo_v7 + "DROP TABLE folder_removals; ALTER TABLE file_entries DROP COLUMN search_key; "
 	                          "ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=4");
 	Index index(database);
 	EXPECT_TRUE(index.List().empty());
@@ -618,7 +627,7 @@ TEST_F(workbench_storage, only_the_requested_project_index_is_replaced_while_bus
 	auto task = index.QueueRegistration(first, {"subtitles/字幕_100%.srt"});
 	auto output = index.Outputs(task).at(0);
 	SqlFixture actual(file);
-	actual.Exec("INSERT INTO account_profiles VALUES('fixture-account','test.invalid','fixture','opaque-reference',2);"
+	actual.Exec("INSERT INTO account_profiles(account_id,site,name,secret_ref,credential_revision) VALUES('fixture-account','test.invalid','fixture','opaque-reference',2);"
 	            "INSERT INTO tasks(task_id,name,source_kind,auth_mode,account_id,state,created_at,updated_at)"
 	            " VALUES('fixture-web','fixture','web','account','fixture-account','paused',1,1);"
 	            "INSERT INTO attempts VALUES('fixture-attempt','fixture-web','fixture-account',2,'interrupted',1,2)");
@@ -812,7 +821,7 @@ TEST_F(workbench_storage, search_finds_projects_series_tasks_and_file_names_in_o
 	index.RebuildFiles(project); index.RebuildFiles(other);
 	auto task = index.QueueRegistration(project, {"subtitles/第1話.ass"});
 	SqlFixture sql(file);
-	sql.Exec("INSERT INTO account_profiles VALUES('fixture-account','Example-Site','fixture','opaque',1);"
+	sql.Exec("INSERT INTO account_profiles(account_id,site,name,secret_ref,credential_revision) VALUES('fixture-account','Example-Site','fixture','opaque',1);"
 	         "INSERT INTO tasks(task_id,name,source_kind,auth_mode,account_id,state,created_at,updated_at,reason)"
 	         " VALUES('fixture-web','Download 第1話','web','account','fixture-account','failed',1,1,'network_timeout')");
 
@@ -854,9 +863,9 @@ TEST_F(workbench_storage, search_finds_projects_series_tasks_and_file_names_in_o
 	EXPECT_EQ((std::vector<std::string>{"file:subtitles/第2話.ass (offline)"}), Found(index, "第2"));
 
 	// A version 5 library gets its search keys from the names and paths it already has.
-	sql.Exec("ALTER TABLE file_entries DROP COLUMN search_key; ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=5");
+	sql.Exec(undo_v7 + "ALTER TABLE file_entries DROP COLUMN search_key; ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=5");
 	Index upgraded(file);
-	EXPECT_EQ("6", sql.Query("PRAGMA user_version"));
+	EXPECT_EQ("7", sql.Query("PRAGMA user_version"));
 	EXPECT_EQ((std::vector<std::string>{"file:video/Straße.MKV"}), Found(upgraded, "strasse"));
 	EXPECT_EQ((std::vector<std::string>{"series:中文系列"}), Found(upgraded, "中文"));
 }
@@ -1230,6 +1239,190 @@ TEST_F(workbench_storage, the_tools_are_found_on_the_search_path_or_chosen_and_c
 	EXPECT_FALSE(set.Ready());
 	EXPECT_NE(std::string::npos, set.yt_dlp.problem.find("not found")) << set.yt_dlp.problem;
 	EXPECT_NE(std::string::npos, set.runtime.problem.find("No JavaScript runtime")) << set.runtime.problem;
+}
+
+TEST(workbench_cookies, netscape_files_are_checked_line_by_line_and_kept_only_for_the_site) {
+	std::string const file = "\xEF\xBB\xBF# Netscape HTTP Cookie File\r\n"
+		"# comment\r\n\r\n"
+		".bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tsecret-value\r\n"
+		"#HttpOnly_www.bilibili.com\tFALSE\t/video\tFALSE\t0\tsession\t\r\n"
+		".bilibili.com\tTRUE\t/\tFALSE\t1000\told\tgone\r\n"
+		".evilbilibili.com\tTRUE\t/\tFALSE\t0\tSESSDATA\tstolen\r\n"
+		"bilibili.com.example\tFALSE\t/\tFALSE\t0\tSESSDATA\tstolen\r\n"
+		".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tother-site\r\n";
+	auto cookies = ParseCookieFile(file);
+	ASSERT_EQ(6u, cookies.size());
+	EXPECT_TRUE(cookies[1].http_only);
+	EXPECT_EQ("www.bilibili.com", cookies[1].domain);
+	EXPECT_EQ("", cookies[1].value);
+	EXPECT_EQ(0, cookies[1].expires);
+	EXPECT_EQ(cookies, ParseCookieFile(WriteCookieFile(cookies)));
+
+	auto const& bilibili = *FindSite("bilibili");
+	for (auto domain : {"bilibili.com", ".bilibili.com", "www.bilibili.com", "API.BILIBILI.COM"}) EXPECT_TRUE(DomainAllowed(domain, bilibili)) << domain;
+	for (auto domain : {"evilbilibili.com", "bilibili.com.example", "com", ".com", "youtube.com", ""}) EXPECT_FALSE(DomainAllowed(domain, bilibili)) << domain;
+	EXPECT_EQ(nullptr, FindSite("example"));
+
+	CookieScope scope;
+	auto kept = FilterCookies(cookies, bilibili, 2000, &scope);
+	ASSERT_EQ(2u, kept.size());
+	EXPECT_EQ("SESSDATA", kept[0].name);
+	EXPECT_EQ("session", kept[1].name);
+	EXPECT_EQ((std::vector<std::string>{"bilibili.com", "www.bilibili.com"}), scope.domains);
+	EXPECT_EQ(2u, scope.kept);
+	EXPECT_EQ(3u, scope.dropped);
+	EXPECT_EQ(1u, scope.expired);
+	EXPECT_EQ(1u, scope.session);
+	EXPECT_TRUE(scope.login_cookie);
+	EXPECT_EQ(4102444800, scope.login_expires);
+	FilterCookies(cookies, bilibili, 4102444800, &scope);
+	EXPECT_FALSE(scope.login_cookie);
+
+	auto refused = [](std::string const& text, std::string const& says) {
+		try { ParseCookieFile(text); ADD_FAILURE() << "accepted: " << text; }
+		catch (CookieFormatError const& e) { EXPECT_NE(std::string::npos, std::string(e.what()).find(says)) << e.what(); }
+	};
+	std::string const head = "# Netscape HTTP Cookie File\n";
+	refused("", "empty");
+	refused(".a.com\tTRUE\t/\tFALSE\t0\tn\tv\n", "begins with");
+	refused("[{\"domain\": \".bilibili.com\"}]", "JSON");
+	refused(std::string("SQLite format 3") + '\0', "cookie database");
+	refused("Cookie: SESSDATA=1", "request header");
+	refused(head + ".a.com\tTRUE\t/\tFALSE\t0\tn\n", "Line 2 of the cookie file does not have the seven");
+	refused(head + ".a.com\tyes\t/\tFALSE\t0\tn\tv\n", "TRUE or FALSE");
+	refused(head + "a..com\tTRUE\t/\tFALSE\t0\tn\tv\n", "invalid domain");
+	refused(head + "a/b.com\tTRUE\t/\tFALSE\t0\tn\tv\n", "invalid domain");
+	refused(head + ".a.com\tTRUE\tx\tFALSE\t0\tn\tv\n", "path");
+	refused(head + ".a.com\tTRUE\t/\tFALSE\t-1\tn\tv\n", "expiry");
+	refused(head + ".a.com\tTRUE\t/\tFALSE\t1.5\tn\tv\n", "expiry");
+	refused(head + ".a.com\tTRUE\t/\tFALSE\t0\t\tv\n", "without a name");
+	refused(head + ".a.com\tTRUE\t/\tFALSE\t0\tn\tv\x01\n", "control character");
+	refused(head + std::string(max_cookie_line + 1, 'x') + "\n", "longer than 16 KB");
+	refused(head + std::string(max_cookie_file, '#'), "larger than 4 MB");
+	EXPECT_TRUE(ParseCookieFile("# HTTP Cookie File\n").empty());
+}
+
+namespace {
+// A keychain kept in a map, which can be told to fail.
+struct FakeKeychain {
+	std::map<std::string, std::string> items;
+	bool saves = true, forgets = true, corrupts = false;
+	SecretKeeper Keeper() {
+		return {[this](std::string const& key, std::string const& value) {
+			        if (!saves) return false;
+			        items[key] = corrupts ? value.substr(1) : value;
+			        return true;
+		        },
+		        [this](std::string const& key) -> std::optional<std::string> {
+			        auto it = items.find(key);
+			        return it == items.end() ? std::nullopt : std::optional(it->second);
+		        },
+		        [this](std::string const& key) { return forgets && items.erase(key) > 0; }};
+	}
+};
+}
+
+TEST_F(workbench_storage, account_credentials_are_kept_by_revision_and_never_used_elsewhere_or_after_clearing) {
+	auto file = root / "workbench.sqlite";
+	Index index(file);
+	FakeKeychain keychain;
+	auto keeper = keychain.Keeper();
+	EXPECT_ANY_THROW(index.CreateAccount("example", "someone"));
+	auto account = index.CreateAccount("bilibili", "主账号");
+	EXPECT_FALSE(account.has_credential);
+	EXPECT_EQ(AccountState::NeedsReauth, account.state);
+	auto cookies = ParseCookieFile("# Netscape HTTP Cookie File\n"
+		".bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tfirst\n"
+		".youtube.com\tTRUE\t/\tTRUE\t4102444800\tSAPISID\tother-site\n");
+	EXPECT_ANY_THROW(index.StoreCredential(account.id, {cookies[1]}, AuthSource::File, Persistence::Session, "", keeper));
+
+	// A session credential stays in this process, holding only the site's cookies.
+	account = index.StoreCredential(account.id, cookies, AuthSource::File, Persistence::Session, "", keeper);
+	EXPECT_EQ(1, account.revision);
+	EXPECT_EQ(AccountState::Unknown, account.state);
+	EXPECT_EQ((std::vector<std::string>{"bilibili.com"}), account.scope.domains);
+	EXPECT_TRUE(account.scope.login_cookie);
+	EXPECT_TRUE(keychain.items.empty());
+	auto text = index.LoadCredential(account.id, keeper);
+	ASSERT_TRUE(text);
+	EXPECT_EQ(std::string::npos, text->find("other-site"));
+	EXPECT_EQ(1u, ParseCookieFile(*text).size());
+	SqlFixture sql(file);
+	EXPECT_EQ(std::string::npos, sql.Query("SELECT secret_ref FROM account_profiles").find("first"));
+	index.SetAccountState(account.id, 1, AccountState::Validated);
+	EXPECT_EQ(AccountState::Validated, index.GetAccount(account.id).state);
+
+	// The keychain must give a remembered credential back intact, or nothing changes.
+	cookies[0].value = "second";
+	keychain.corrupts = true;
+	EXPECT_ANY_THROW(index.StoreCredential(account.id, cookies, AuthSource::Browser, Persistence::Remembered, "firefox:main", keeper));
+	EXPECT_TRUE(keychain.items.empty());
+	keychain.corrupts = false;
+	keychain.saves = false;
+	EXPECT_ANY_THROW(index.StoreCredential(account.id, cookies, AuthSource::Browser, Persistence::Remembered, "firefox:main", keeper));
+	EXPECT_EQ(1, index.GetAccount(account.id).revision);
+	EXPECT_EQ(AccountState::Validated, index.GetAccount(account.id).state);
+	keychain.saves = true;
+
+	// An attempt still reading revision 1 keeps it until the attempt finishes.
+	sql.Exec("INSERT INTO tasks(task_id,name,source_kind,auth_mode,account_id,state,created_at,updated_at)"
+	         " VALUES('web-task','clip','web','account','" + account.id + "','running',1,1);"
+	         "INSERT INTO attempts(attempt_id,task_id,account_id,credential_revision,state,started_at)"
+	         " VALUES('attempt','web-task','" + account.id + "',1,'running',1)");
+	account = index.StoreCredential(account.id, cookies, AuthSource::Browser, Persistence::Remembered, "firefox:main", keeper);
+	EXPECT_EQ(2, account.revision);
+	EXPECT_EQ(AccountState::Unknown, account.state);
+	EXPECT_EQ("firefox:main", account.browser);
+	EXPECT_TRUE(account.cleanup_pending);
+	EXPECT_EQ(1u, keychain.items.size());
+	EXPECT_NE(std::string::npos, index.LoadCredential(account.id, keeper)->find("second"));
+	index.SetAccountState(account.id, 1, AccountState::Validated);
+	EXPECT_EQ(AccountState::Unknown, index.GetAccount(account.id).state);
+	EXPECT_EQ(1, index.RetryCredentialCleanup(keeper));
+	sql.Exec("UPDATE attempts SET state='failed',finished_at=2");
+	EXPECT_EQ(0, index.RetryCredentialCleanup(keeper));
+	EXPECT_FALSE(index.GetAccount(account.id).cleanup_pending);
+	EXPECT_EQ((std::vector<std::pair<std::string, std::string>>{{"web-task", "clip"}}), index.AccountTasks(account.id));
+
+	// Another machine or user account gets no credential, even when the keychain could give it.
+	sql.Exec("UPDATE account_profiles SET binding='elsewhere'");
+	EXPECT_EQ(AccountState::NeedsReauth, index.GetAccount(account.id).state);
+	EXPECT_FALSE(index.LoadCredential(account.id, keeper));
+	EXPECT_EQ("needs_reauth", sql.Query("SELECT state FROM account_profiles"));
+	account = index.StoreCredential(account.id, cookies, AuthSource::File, Persistence::Session, "", keeper);
+	EXPECT_TRUE(keychain.items.empty());
+	// A session credential is gone after a restart.
+	DropSessionSecret("Aegisub/workbench/account/" + account.id + "/3");
+	EXPECT_EQ(AccountState::NeedsReauth, index.GetAccount(account.id).state);
+	EXPECT_FALSE(index.LoadCredential(account.id, keeper));
+
+	// Clearing stops use at once; a keychain that will not let go is tried again later.
+	account = index.StoreCredential(account.id, cookies, AuthSource::File, Persistence::Remembered, "", keeper);
+	keychain.forgets = false;
+	EXPECT_FALSE(index.ClearCredential(account.id, keeper));
+	account = index.GetAccount(account.id);
+	EXPECT_FALSE(account.has_credential);
+	EXPECT_TRUE(account.cleanup_pending);
+	EXPECT_EQ(AccountState::NeedsReauth, account.state);
+	EXPECT_FALSE(index.LoadCredential(account.id, keeper));
+	EXPECT_ANY_THROW(index.RemoveAccount(account.id, keeper));
+	keychain.forgets = true;
+	EXPECT_EQ(0, index.RetryCredentialCleanup(keeper));
+	EXPECT_TRUE(keychain.items.empty());
+
+	auto spare = index.CreateAccount("youtube", "spare");
+	spare = index.StoreCredential(spare.id, cookies, AuthSource::File, Persistence::Remembered, "", keeper);
+	EXPECT_EQ(2u, index.Accounts().size());
+	EXPECT_EQ(1u, index.Accounts("youtube").size());
+	index.RenameAccount(spare.id, "renamed");
+	EXPECT_EQ("renamed", index.GetAccount(spare.id).name);
+	index.RemoveAccount(spare.id, keeper);
+	EXPECT_TRUE(keychain.items.empty());
+	EXPECT_ANY_THROW(index.GetAccount(spare.id));
+
+	index.MarkSensitiveFile(root / "dl/../cookies.txt");
+	EXPECT_TRUE(index.SensitiveFile(root / "cookies.txt"));
+	EXPECT_FALSE(index.SensitiveFile(root / "other.txt"));
 }
 
 TEST_F(workbench_storage, native_file_scans_and_paged_reads_cover_ten_thousand_paths) {

@@ -206,6 +206,7 @@ aegisub_src = files(
     'workbench_history.cpp',
     'workbench_monitor.cpp',
     'workbench_search.cpp',
+    'workbench_keychain.cpp',
     'visual_feature.cpp',
     'visual_tool.cpp',
     'visual_tool_clip.cpp',
@@ -238,6 +239,8 @@ elif host_machine.system() == 'windows'
         'video_provider_avs.cpp',
         'workbench_trash_win.cpp',
     )
+    # CryptProtectData for credentials too large for a Windows credential entry.
+    deps += cc.find_library('crypt32', required: true)
 
     if cc.has_header('wingdi.h')
         deps += cc.find_library('gdi32', required: true)

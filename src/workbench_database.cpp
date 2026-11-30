@@ -100,7 +100,26 @@ void Detach(sqlite3* db, std::string const& id) {
 	Update(db, "UPDATE locations SET last_root=root,root=NULL,generation=generation+1 WHERE id=?", {id});
 }
 
-constexpr int app_id = 0x41454757, schema_version = 6;
+constexpr int app_id = 0x41454757, schema_version = 7;
+// Accounts keep where their credential came from and how far it was checked; the credential itself is only ever
+// in the keychain or this process. Removals of old credentials that failed are retried from credential_cleanup.
+char const* const add_account_details = R"sql(
+ALTER TABLE account_profiles ADD COLUMN auth_source TEXT NOT NULL DEFAULT 'file' CHECK(auth_source IN ('browser','file'));
+ALTER TABLE account_profiles ADD COLUMN persistence TEXT NOT NULL DEFAULT 'session' CHECK(persistence IN ('session','remembered'));
+ALTER TABLE account_profiles ADD COLUMN browser TEXT NOT NULL DEFAULT '';
+ALTER TABLE account_profiles ADD COLUMN state TEXT NOT NULL DEFAULT 'needs_reauth'
+ CHECK(state IN ('unknown','validated','expired','revoked','needs_reauth'));
+ALTER TABLE account_profiles ADD COLUMN checked_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE account_profiles ADD COLUMN binding TEXT NOT NULL DEFAULT '';
+ALTER TABLE account_profiles ADD COLUMN scope_domains TEXT NOT NULL DEFAULT '';
+ALTER TABLE account_profiles ADD COLUMN cookie_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE account_profiles ADD COLUMN login_cookie INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE account_profiles ADD COLUMN login_expires INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE credential_cleanup(secret_ref TEXT PRIMARY KEY NOT NULL,
+ account_id TEXT NOT NULL REFERENCES account_profiles(account_id), revision INTEGER NOT NULL, since INTEGER NOT NULL);
+CREATE TABLE sensitive_files(path TEXT PRIMARY KEY NOT NULL, added_at INTEGER NOT NULL);
+PRAGMA user_version=7;
+)sql";
 // Search keys are derived: a later version may compute them again from the names and paths they come from.
 char const* const add_search_keys = R"sql(
 ALTER TABLE locations ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
@@ -214,7 +233,9 @@ void ValidateTables(sqlite3* db) {
 	     "SELECT project_id,page,status,updated_at,cover FROM visits LIMIT 0", "SELECT project_id,path FROM recent_files LIMIT 0",
 	     "SELECT project_id,token,revision,status FROM status_hints LIMIT 0",
 	     "SELECT project_id,task_id FROM reviewed_downloads LIMIT 0",
-	     "SELECT account_id,site,name,secret_ref,credential_revision FROM account_profiles LIMIT 0",
+	     "SELECT account_id,site,name,secret_ref,credential_revision,auth_source,persistence,browser,state,checked_at,binding,"
+	     "scope_domains,cookie_count,login_cookie,login_expires FROM account_profiles LIMIT 0",
+	     "SELECT secret_ref,account_id,revision,since FROM credential_cleanup LIMIT 0", "SELECT path,added_at FROM sensitive_files LIMIT 0",
 	     "SELECT task_id,project_id,name,source_kind,auth_mode,account_id,state,cancel_requested,reason,created_at,updated_at FROM tasks LIMIT 0",
 	     "SELECT attempt_id,task_id,account_id,credential_revision,state,started_at,finished_at FROM attempts LIMIT 0",
 	     "SELECT output_id,task_id,asset_id,path,size,sha256,file_id,stage FROM outputs LIMIT 0",
@@ -268,6 +289,7 @@ Index::Index(Path const& database) : file(database) {
 			Sql(raw, add_detached_locations);
 			Sql(raw, add_folder_removals);
 			Sql(raw, add_search_keys);
+			Sql(raw, add_account_details);
 		}
 		else if (identity == app_id && version >= 1 && version < schema_version) {
 			Prepare(raw, "SELECT id,kind,name,root FROM locations LIMIT 0");
@@ -276,7 +298,8 @@ Index::Index(Path const& database) : file(database) {
 			if (version < 3) Sql(raw, add_dashboard_tables);
 			if (version < 4) Sql(raw, add_detached_locations);
 			if (version < 5) Sql(raw, add_folder_removals);
-			Sql(raw, add_search_keys);
+			if (version < 6) Sql(raw, add_search_keys);
+			Sql(raw, add_account_details);
 		}
 		else if (identity != app_id || version != schema_version)
 			throw Error("Unrecognized or damaged workbench database: " + database.string());
@@ -1636,5 +1659,291 @@ void Index::CancelRegistration(std::string const& task) {
 		return;
 	}
 	SetState(db.get(), task, NextOutput(db.get(), task, false) ? "cancelled" : "succeeded");
+}
+
+namespace {
+char const* StateName(AccountState state) {
+	switch (state) {
+	case AccountState::Unknown: return "unknown";
+	case AccountState::Validated: return "validated";
+	case AccountState::Expired: return "expired";
+	case AccountState::Revoked: return "revoked";
+	case AccountState::NeedsReauth: return "needs_reauth";
+	}
+	return "needs_reauth";
+}
+AccountState ParseState(std::string const& name) {
+	for (auto state : {AccountState::Unknown, AccountState::Validated, AccountState::Expired, AccountState::Revoked})
+		if (name == StateName(state)) return state;
+	return AccountState::NeedsReauth;
+}
+constexpr char session_prefix[] = "session:", keychain_prefix[] = "keychain:";
+std::string SecretKey(std::string const& account, int64_t revision) {
+	return "Aegisub/workbench/account/" + account + "/" + std::to_string(revision);
+}
+// Takes a credential out of where it is kept; false when it is still there afterwards.
+bool ForgetSecret(std::string const& ref, SecretKeeper const& keeper) {
+	if (ref.starts_with(session_prefix)) { DropSessionSecret(ref.substr(sizeof session_prefix - 1)); return true; }
+	if (!ref.starts_with(keychain_prefix)) return true;
+	auto key = ref.substr(sizeof keychain_prefix - 1);
+	if (!keeper.forget || !keeper.load) return false;
+	try {
+		keeper.forget(key);
+		return !keeper.load(key);
+	}
+	catch (...) { return false; }
+}
+char const* const account_columns =
+	"SELECT account_id,site,name,auth_source,persistence,browser,state,checked_at,credential_revision,secret_ref IS NOT NULL,"
+	"EXISTS(SELECT 1 FROM credential_cleanup c WHERE c.account_id=a.account_id),scope_domains,cookie_count,login_cookie,login_expires,"
+	"coalesce(secret_ref,''),binding "
+	"FROM account_profiles a ";
+Account ReadAccount(Statement const& rows) {
+	Account account;
+	account.id = Text(rows, 0);
+	account.site = Text(rows, 1);
+	account.name = Text(rows, 2);
+	account.source = Text(rows, 3) == "browser" ? AuthSource::Browser : AuthSource::File;
+	account.persistence = Text(rows, 4) == "remembered" ? Persistence::Remembered : Persistence::Session;
+	account.browser = Text(rows, 5);
+	account.state = ParseState(Text(rows, 6));
+	account.checked_at = Number(rows, 7);
+	account.revision = Number(rows, 8);
+	account.has_credential = Number(rows, 9) != 0;
+	account.cleanup_pending = Number(rows, 10) != 0;
+	std::string domains = Text(rows, 11);
+	for (size_t from = 0; from < domains.size();) {
+		auto space = domains.find(' ', from);
+		account.scope.domains.push_back(domains.substr(from, space == domains.npos ? domains.npos : space - from));
+		from = space == domains.npos ? domains.size() : space + 1;
+	}
+	account.scope.kept = static_cast<size_t>(Number(rows, 12));
+	account.scope.login_cookie = Number(rows, 13) != 0;
+	account.scope.login_expires = Number(rows, 14);
+	// A session credential of an earlier run, or one saved on another machine or user account, cannot be used.
+	auto ref = Text(rows, 15);
+	if (account.has_credential && account.state != AccountState::Revoked &&
+	    (Text(rows, 16) != LocalBinding() || (ref.starts_with(session_prefix) && !HeldSessionSecret(ref.substr(sizeof session_prefix - 1)))))
+		account.state = AccountState::NeedsReauth;
+	return account;
+}
+// Old credentials still read by an attempt that has not finished are removed once it has.
+bool InUse(sqlite3* db, std::string const& account, int64_t revision) {
+	auto stmt = Prepare(db, "SELECT 1 FROM attempts WHERE account_id=? AND credential_revision=? AND finished_at IS NULL");
+	Bind(stmt, 1, account);
+	Bind(stmt, 2, revision);
+	return Row(stmt);
+}
+void Retire(sqlite3* db, std::string const& account, int64_t revision, std::string const& ref) {
+	auto stmt = Prepare(db, "INSERT OR IGNORE INTO credential_cleanup(secret_ref,account_id,revision,since) VALUES(?,?,?,?)");
+	Bind(stmt, 1, ref);
+	Bind(stmt, 2, account);
+	Bind(stmt, 3, revision);
+	Bind(stmt, 4, Now());
+	Done(stmt);
+}
+}
+
+Account Index::CreateAccount(std::string const& site, std::string const& name) {
+	CheckLocation();
+	if (!FindSite(site)) throw Error("Accounts can only be made for a supported site");
+	if (!ValidDisplayName(name)) throw Error("Invalid account name");
+	auto id = NewId();
+	auto stmt = Prepare(db.get(), "INSERT INTO account_profiles(account_id,site,name,secret_ref,credential_revision,binding) VALUES(?,?,?,NULL,0,?)");
+	Bind(stmt, 1, id);
+	Bind(stmt, 2, site);
+	Bind(stmt, 3, name);
+	Bind(stmt, 4, LocalBinding());
+	Done(stmt);
+	return GetAccount(id);
+}
+
+Account Index::GetAccount(std::string const& id) const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), (std::string(account_columns) + "WHERE account_id=?").c_str());
+	Bind(stmt, 1, id);
+	if (!Row(stmt)) throw Error("The account no longer exists");
+	return ReadAccount(stmt);
+}
+
+std::vector<Account> Index::Accounts(std::string const& site) const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), (std::string(account_columns) + "WHERE ?='' OR site=? ORDER BY site,name COLLATE NOCASE,account_id").c_str());
+	Bind(stmt, 1, site);
+	Bind(stmt, 2, site);
+	std::vector<Account> accounts;
+	while (Row(stmt)) accounts.push_back(ReadAccount(stmt));
+	return accounts;
+}
+
+void Index::RenameAccount(std::string const& id, std::string const& name) {
+	CheckLocation();
+	if (!ValidDisplayName(name)) throw Error("Invalid account name");
+	GetAccount(id);
+	Update(db.get(), "UPDATE account_profiles SET name=? WHERE account_id=?", {name, id});
+}
+
+Account Index::StoreCredential(std::string const& id, std::vector<Cookie> const& cookies, AuthSource source,
+                               Persistence persistence, std::string const& browser, SecretKeeper const& keeper) {
+	CheckLocation();
+	auto account = GetAccount(id);
+	auto const* site = FindSite(account.site);
+	if (!site) throw Error("The account's site is not supported");
+	CookieScope scope;
+	// Whatever came in, only the site's own cookies are kept.
+	auto kept = FilterCookies(cookies, *site, Now(), &scope);
+	if (kept.empty()) throw Error("There are no cookies of " + site->name + " to keep");
+	auto text = WriteCookieFile(kept);
+	auto revision = account.revision + 1;
+	auto key = SecretKey(id, revision);
+	std::string ref;
+	if (persistence == Persistence::Session) {
+		HoldSessionSecret(key, text);
+		ref = session_prefix + key;
+	}
+	else {
+		// Saved and read back intact before anything points at it; there is no plain-text fallback.
+		bool saved = false;
+		try { saved = keeper.save && keeper.load && keeper.save(key, text) && keeper.load(key) == text; }
+		catch (...) {}
+		if (!saved) {
+			try { if (keeper.forget) keeper.forget(key); } catch (...) {}
+			throw Error("The credential could not be kept in the system keychain. Use it for this session only, or try again.");
+		}
+		ref = keychain_prefix + key;
+	}
+	std::string old_ref;
+	try {
+		Transaction transaction(db.get());
+		auto current = Prepare(db.get(), "SELECT coalesce(secret_ref,''),credential_revision FROM account_profiles WHERE account_id=?");
+		Bind(current, 1, id);
+		if (!Row(current) || Number(current, 1) != account.revision) throw Error("The account changed meanwhile; try again");
+		old_ref = Text(current, 0);
+		std::string domains;
+		for (auto const& domain : scope.domains) domains += (domains.empty() ? "" : " ") + domain;
+		auto stmt = Prepare(db.get(),
+			"UPDATE account_profiles SET secret_ref=?,credential_revision=?,auth_source=?,persistence=?,browser=?,state='unknown',"
+			"checked_at=0,binding=?,scope_domains=?,cookie_count=?,login_cookie=?,login_expires=? WHERE account_id=?");
+		Bind(stmt, 1, ref);
+		Bind(stmt, 2, revision);
+		Bind(stmt, 3, source == AuthSource::Browser ? "browser" : "file");
+		Bind(stmt, 4, persistence == Persistence::Remembered ? "remembered" : "session");
+		Bind(stmt, 5, browser);
+		Bind(stmt, 6, LocalBinding());
+		Bind(stmt, 7, domains);
+		Bind(stmt, 8, static_cast<int64_t>(scope.kept));
+		Bind(stmt, 9, static_cast<int64_t>(scope.login_cookie));
+		Bind(stmt, 10, scope.login_expires);
+		Bind(stmt, 11, id);
+		Done(stmt);
+		if (!old_ref.empty()) Retire(db.get(), id, account.revision, old_ref);
+		transaction.Commit();
+	}
+	catch (...) {
+		ForgetSecret(ref, keeper);
+		throw;
+	}
+	RetryCredentialCleanup(keeper);
+	return GetAccount(id);
+}
+
+std::optional<std::string> Index::LoadCredential(std::string const& id, SecretKeeper const& keeper) {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT coalesce(secret_ref,''),binding,state FROM account_profiles WHERE account_id=?");
+	Bind(stmt, 1, id);
+	if (!Row(stmt)) throw Error("The account no longer exists");
+	auto ref = Text(stmt, 0), binding = Text(stmt, 1);
+	auto state = ParseState(Text(stmt, 2));
+	std::optional<std::string> found;
+	// A credential saved on another machine or user account is not used, even if it could be read here.
+	if (!ref.empty() && binding == LocalBinding() && state != AccountState::NeedsReauth && state != AccountState::Revoked) {
+		if (ref.starts_with(session_prefix)) found = HeldSessionSecret(ref.substr(sizeof session_prefix - 1));
+		else if (ref.starts_with(keychain_prefix) && keeper.load) {
+			try { found = keeper.load(ref.substr(sizeof keychain_prefix - 1)); } catch (...) {}
+		}
+	}
+	if (!found && !ref.empty() && state != AccountState::Revoked)
+		Update(db.get(), "UPDATE account_profiles SET state='needs_reauth' WHERE account_id=?", {id});
+	return found;
+}
+
+void Index::SetAccountState(std::string const& id, int64_t revision, AccountState state) {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "UPDATE account_profiles SET state=?,checked_at=? WHERE account_id=? AND credential_revision=? AND secret_ref IS NOT NULL");
+	Bind(stmt, 1, StateName(state));
+	Bind(stmt, 2, Now());
+	Bind(stmt, 3, id);
+	Bind(stmt, 4, revision);
+	Done(stmt);
+}
+
+std::vector<std::pair<std::string, std::string>> Index::AccountTasks(std::string const& id) const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT task_id,name FROM tasks WHERE account_id=? AND state NOT IN ('succeeded','cancelled') ORDER BY created_at,task_id");
+	Bind(stmt, 1, id);
+	std::vector<std::pair<std::string, std::string>> tasks;
+	while (Row(stmt)) tasks.emplace_back(Text(stmt, 0), Text(stmt, 1));
+	return tasks;
+}
+
+bool Index::ClearCredential(std::string const& id, SecretKeeper const& keeper) {
+	CheckLocation();
+	{
+		Transaction transaction(db.get());
+		auto stmt = Prepare(db.get(), "SELECT coalesce(secret_ref,''),credential_revision FROM account_profiles WHERE account_id=?");
+		Bind(stmt, 1, id);
+		if (!Row(stmt)) throw Error("The account no longer exists");
+		auto ref = Text(stmt, 0);
+		if (!ref.empty()) Retire(db.get(), id, Number(stmt, 1), ref);
+		// No new attempt can read it from here on, whether or not taking it out of the keychain works.
+		Update(db.get(), "UPDATE account_profiles SET secret_ref=NULL,state='needs_reauth',checked_at=0,scope_domains='',"
+		                 "cookie_count=0,login_cookie=0,login_expires=0 WHERE account_id=?", {id});
+		transaction.Commit();
+	}
+	RetryCredentialCleanup(keeper);
+	return !GetAccount(id).cleanup_pending;
+}
+
+void Index::RemoveAccount(std::string const& id, SecretKeeper const& keeper) {
+	CheckLocation();
+	auto used = Prepare(db.get(), "SELECT EXISTS(SELECT 1 FROM tasks WHERE account_id=?) OR EXISTS(SELECT 1 FROM attempts WHERE account_id=?)");
+	Bind(used, 1, id);
+	Bind(used, 2, id);
+	if (Row(used) && Number(used, 0)) throw Error("Tasks name this account, so it can be cleared but not removed");
+	if (!ClearCredential(id, keeper)) throw Error("The account's credential could not be removed from the system keychain; try again");
+	Transaction transaction(db.get());
+	Update(db.get(), "DELETE FROM credential_cleanup WHERE account_id=?", {id});
+	Update(db.get(), "DELETE FROM account_profiles WHERE account_id=?", {id});
+	transaction.Commit();
+}
+
+int64_t Index::RetryCredentialCleanup(SecretKeeper const& keeper) {
+	CheckLocation();
+	std::vector<std::tuple<std::string, std::string, int64_t>> waiting;
+	{
+		auto stmt = Prepare(db.get(), "SELECT secret_ref,account_id,revision FROM credential_cleanup ORDER BY since,secret_ref");
+		while (Row(stmt)) waiting.emplace_back(Text(stmt, 0), Text(stmt, 1), Number(stmt, 2));
+	}
+	int64_t left = 0;
+	for (auto const& [ref, account, revision] : waiting) {
+		if (InUse(db.get(), account, revision) || !ForgetSecret(ref, keeper)) { ++left; continue; }
+		Update(db.get(), "DELETE FROM credential_cleanup WHERE secret_ref=?", {ref});
+	}
+	return left;
+}
+
+void Index::MarkSensitiveFile(Path const& path) {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "INSERT OR IGNORE INTO sensitive_files(path,added_at) VALUES(?,?)");
+	Bind(stmt, 1, Path(path.lexically_normal()).string());
+	Bind(stmt, 2, Now());
+	Done(stmt);
+}
+
+bool Index::SensitiveFile(Path const& path) const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT 1 FROM sensitive_files WHERE path=?");
+	Bind(stmt, 1, Path(path.lexically_normal()).string());
+	return Row(stmt);
 }
 }

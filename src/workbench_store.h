@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 #pragma once
+#include "workbench_accounts.h"
 
 #include <libaegisub/fs.h>
 
@@ -365,5 +366,34 @@ public:
 	void RunRegistration(std::string const& task_id, std::stop_token stop = {});
 	void CancelRegistration(std::string const& task_id);
 	void RecoverInterrupted();
+
+	// Accounts for the supported sites. A credential is a site's cookies only; a session one lives in this
+	// process, a remembered one in the system keychain, and neither is ever written in plain text.
+	Account CreateAccount(std::string const& site, std::string const& name);
+	Account GetAccount(std::string const& id) const;
+	std::vector<Account> Accounts(std::string const& site = {}) const;
+	void RenameAccount(std::string const& id, std::string const& name);
+	// Keeps the site's cookies as the account's next credential revision, state unknown until checked. The old
+	// revision is removed once no unfinished attempt reads it. Throws when a remembered credential cannot be
+	// saved and read back from the keychain intact, or when there are no cookies of the site.
+	Account StoreCredential(std::string const& id, std::vector<Cookie> const& cookies, AuthSource source,
+	                        Persistence persistence, std::string const& browser, SecretKeeper const& keeper);
+	// The cookie file of the current credential. Nothing, with the account set to needs_reauth, when it was
+	// for an earlier run, another machine or user account, or the keychain no longer has it.
+	std::optional<std::string> LoadCredential(std::string const& id, SecretKeeper const& keeper);
+	// Records a check of that credential revision; ignored when the credential changed meanwhile.
+	void SetAccountState(std::string const& id, int64_t revision, AccountState state);
+	// Unfinished tasks naming the account, shown before it is cleared.
+	std::vector<std::pair<std::string, std::string>> AccountTasks(std::string const& id) const;
+	// Stops the credential being used at once and removes it; false when removing it from the keychain failed,
+	// which is tried again later. Clearing here does not sign the account out on the site.
+	bool ClearCredential(std::string const& id, SecretKeeper const& keeper);
+	// Refused while a task names the account.
+	void RemoveAccount(std::string const& id, SecretKeeper const& keeper);
+	// Removes old and cleared credentials no unfinished attempt reads; returns how many are still waiting.
+	int64_t RetryCredentialCleanup(SecretKeeper const& keeper);
+	// Cookie files the user imported from: never registered, listed or backed up by the workbench.
+	void MarkSensitiveFile(Path const& path);
+	bool SensitiveFile(Path const& path) const;
 };
 }

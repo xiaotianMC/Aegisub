@@ -357,6 +357,50 @@ Windows 回收接口已用 Clang 与 MinGW 交叉编译为 x64 目标文件，�
 
 在 `dacb8c99a` 加工作区改动的构建上，Linux 全量回归通过 5/5 组，共 1010 项通过，另有 5 项因模型样本或网络条件跳过。记录见 `build-ci/meson-logs/workbench-s6-tools.txt`。libc++ 语法检查和 windows.h 宏检查通过。Windows 分支另用 clang 以 `x86_64-w64-mingw32` 为目标、开启 `-Wall -Wextra` 做了语法检查，没有报错或警告；它还没有在 Windows 上编译或运行，Job Object 的整树结束需在目标机实测。本机未装 yt-dlp，真实 yt-dlp 的检测和下载留到下载步骤核验。
 
+### S6 Cookie 校验、账号与凭据保存
+
+**站点策略。** 首版只为 Bilibili 和 YouTube 两个站点建立账号，每个站点写死允许的 Cookie 域及其子域，以及登录 Cookie 名：
+
+| 站点 | 允许域 | 登录 Cookie（任一存在即视为“可能已登录”） |
+| --- | --- | --- |
+| Bilibili | `bilibili.com` | `SESSDATA`、`DedeUserID` |
+| YouTube | `youtube.com` | `SAPISID`、`__Secure-3PAPISID`、`LOGIN_INFO` |
+
+域匹配按标签边界进行：必须等于允许域，或以 “.允许域” 结尾。因此 `evilbilibili.com`、`bilibili.com.example`、`com` 都不算。登录 Cookie 只是线索，不能证明已登录；账号状态在与站点核验之前一直是 unknown。两站的登录 Cookie 名尚待用真实账号核对（R26.f.3）。
+
+**Netscape Cookie 文件校验（R26.b）。**
+
+- 文件不超过 4 MB，每行不超过 16 KB，Cookie 不超过 20000 条。允许 BOM 和 CRLF。
+- 首行必须是 `# Netscape HTTP Cookie File` 或 `# HTTP Cookie File`。浏览器的 SQLite 数据库、JSON 导出和复制来的 `Cookie:` 请求头会被识别出来，并分别提示应导出的格式。
+- 每条 Cookie 必须是 7 个制表符分隔的字段：
+  - 域名只允许字母、数字、`-`、`_`、`.`，不能有连续的点；
+  - 两个布尔字段只接受 TRUE 或 FALSE；
+  - 路径以 `/` 开头；
+  - 到期时间为非负整数，0 表示会话 Cookie，不会因此判为无效；
+  - 名称不能为空。
+- 出现控制字符即拒绝，错误信息指明行号。
+- `#HttpOnly_` 前缀会被识别并保留，不当作注释丢掉。
+- 过滤后只保留所选站点、尚未过期的 Cookie，并统计保留数、丢弃的其他站点数、已过期数和会话 Cookie 数。显示时只给域名和计数，不显示值。
+
+**账号与凭据（R26.c/R26.d）。** 数据库升级到 v7。账号表新增以下列：
+
+- 来源（浏览器或文件）、保存方式（session 或 remembered）、浏览器与 profile 说明（不含秘密）；
+- 状态（unknown、validated、expired、revoked、needs_reauth）及核验时间；
+- 本机绑定摘要；
+- 当前凭据覆盖的域、Cookie 数、是否有登录 Cookie 及其到期时间。
+
+另新增两张表：`credential_cleanup` 记录待删除的旧凭据，`sensitive_files` 记录用户导入过的 Cookie 源文件路径，以便之后的备份和登记排除它们。v1–v6 的库都能升级；现有的升级用例先撤掉 v7 的列和表，再验证升级。
+
+- 每次保存凭据，修订号加一，状态回到 unknown，引用指向新修订。旧修订若仍被未结束的尝试使用，就留到该尝试结束后再删；删除失败也会留待重试。对旧修订的核验结果不会写到新修订上。
+- **session** 凭据只存在本进程的内存中，重启后账号显示 needs_reauth。
+- **remembered** 凭据写入系统钥匙串后必须原样读回，才会让引用指向它；读不回或内容不符就删掉这次写入并报错，绝不改用明文保存。Windows 的系统凭据条目最多 2560 字节，超出的部分用 DPAPI 按当前用户加密，文件写在库旁的 `credentials/` 目录，钥匙串里只放指向该文件的标记。这要求库位于本用户的 Local AppData；便携版遇到超大凭据会直接拒绝。
+- 本机绑定是主机名、用户和主目录的 SHA-256 摘要。换了机器或 Windows 用户后，即使钥匙串碰巧还能读出内容，也不会使用，账号显示 needs_reauth。
+- 清除授权时，先在数据库里解除引用，新的尝试立即无法再读到凭据，然后才删除钥匙串条目。删除失败会标记“清理待完成”并稍后重试，不会显示“已清除”。仍有任务引用的账号只能清除授权，不能删除。本地清除并不会让网站上的登录会话失效。
+
+存储用例用内存中的假钥匙串覆盖：钥匙串写入失败或读回内容不符时，账号保持原样；新旧修订的切换与延迟回收；其他机器上的账号和重启后的 session 凭据都显示 needs_reauth；清除失败后的重试；有任务的账号不能删除；敏感文件路径按规范化后的形式匹配。另有 Cookie 文件的格式和过滤用例。
+
+在 `e4e643679` 加工作区改动的构建上，Linux 全量回归通过 5/5 组，共 1012 项通过，另有 5 项因模型样本或网络条件跳过。记录见 `build-ci/meson-logs/workbench-s6-accounts.txt`。libc++ 语法检查和 windows.h 宏检查通过。钥匙串适配的 Windows 分支（DPAPI）用 clang 以 mingw 为目标做了语法检查，尚未在 Windows 上运行。真实系统钥匙串（Windows 凭据管理器、macOS 钥匙串、Linux Secret Service）的写入、读回和删除都还没有实测。界面、浏览器读取和站点核验在下一步。
+
 ### 尚待验收的范围
 
 跨系列复用及多台电脑同时写入列在 Q05。S4 剩下的是桌面探针复测和 Windows、macOS 上的回收与恢复验收。S5 各步均已实现：目录监测与增量索引、普通搜索、外部移动与换机登记、应用内移动项目与系列及媒体路径映射。尚缺 Windows、macOS 与真实跨卷挂载上的实测。在线下载和实际账号接入归 S6。当前下载状态建议可用本机库里的已完成任务验收，使用网络服务的端到端下载仍须在 S6 复测。
