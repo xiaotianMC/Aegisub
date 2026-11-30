@@ -2,6 +2,8 @@
 #include "../../src/workbench_store.h"
 #include "../../src/workbench_internal.h"
 #include "../../src/workbench_monitor.h"
+#include "../../src/workbench_process.h"
+#include "../../src/workbench_tools.h"
 #include "../../src/auto4_base.h"
 #include "../../src/compat.h"
 #include "../../src/frame_main.h"
@@ -1079,6 +1081,155 @@ TEST_F(workbench_storage, a_series_moves_with_its_episodes_and_an_episode_alone_
 	EXPECT_EQ(Path(outcome.moved.root / two.root.lexically_relative(series.root)), index.RegisteredLocation(two.id).root);
 	EXPECT_EQ(2u, InspectSeries(outcome.moved).states.size());
 	EXPECT_EQ(Placement::Registered, index.CheckPlacement(Open(moved_one)).state);
+}
+
+namespace {
+ProcessOptions Shell(std::string script, Path folder) {
+	ProcessOptions options;
+	options.argv = {"/bin/sh", "-c", std::move(script)};
+	options.folder = std::move(folder);
+	return options;
+}
+bool Running(std::string const& pid) { return !pid.empty() && kill(std::stoi(pid), 0) == 0; }
+}
+
+TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separate_bounded_outputs) {
+	auto relative = Shell("true", root);
+	relative.argv[0] = "sh";
+	EXPECT_ANY_THROW(RunProcess(relative));
+	auto missing = Shell("", root);
+	missing.argv = {(root / "missing").string()};
+	EXPECT_ANY_THROW(RunProcess(missing));
+
+	setenv("AEGISUB_TEST_SECRET", "leaked", 1);
+	auto options = Shell("printf 'one\\r\\ntwo\\rthree\\n'; echo err >&2; cat; echo \"[$AEGISUB_TEST_SECRET][$GIVEN]\"; pwd; "
+	                     "ls /proc/$$/fd; exit 3", root);
+	options.environment = {{"GIVEN", "yes"}};
+	options.input = "from stdin\nlast";
+	std::vector<std::string> seen;
+	options.on_line = [&](bool error, std::string_view line) { seen.push_back((error ? "E:" : "O:") + std::string(line)); };
+	auto result = RunProcess(options);
+	unsetenv("AEGISUB_TEST_SECRET");
+	EXPECT_EQ(3, result.exit_code);
+	EXPECT_FALSE(result.Succeeded());
+	EXPECT_EQ((std::vector<std::string>{"err"}), result.errors);
+	ASSERT_GE(result.output.size(), 7u);
+	EXPECT_EQ((std::vector<std::string>(result.output.begin(), result.output.begin() + 7)),
+	          (std::vector<std::string>{"one", "two", "three", "from stdin", "last[][yes]", fs::canonical(root).string(), "0"}));
+	// Only the three standard streams reach the tool.
+	EXPECT_EQ((std::vector<std::string>{"1", "2"}), std::vector<std::string>(result.output.begin() + 7, result.output.end()));
+	EXPECT_NE(std::find(seen.begin(), seen.end(), "E:err"), seen.end());
+	EXPECT_NE(std::find(seen.begin(), seen.end(), "O:three"), seen.end());
+
+	auto many = Shell("i=0; while [ $i -lt 500 ]; do echo $i; i=$((i+1)); done; head -c 100000 /dev/zero | tr '\\0' x", root);
+	many.keep_lines = 3;
+	many.max_line = 10;
+	result = RunProcess(many);
+	EXPECT_TRUE(result.Succeeded());
+	EXPECT_TRUE(result.truncated);
+	EXPECT_EQ((std::vector<std::string>{"498", "499", "xxxxxxxxxx"}), result.output);
+}
+
+TEST_F(workbench_storage, a_tool_and_what_it_started_end_on_cancel_timeout_and_when_it_exits_first) {
+	auto pid_file = root / "child.pid";
+	auto child = [&] { std::ifstream in(pid_file); std::string pid; in >> pid; return pid; };
+	auto starts = [&](std::string const& tail) {
+		return Shell("sleep 30 & echo $! > " + pid_file.string() + "; echo started; " + tail, root);
+	};
+
+	auto timed = starts("wait");
+	timed.timeout = std::chrono::milliseconds(300);
+	auto began = std::chrono::steady_clock::now();
+	auto result = RunProcess(timed);
+	EXPECT_TRUE(result.timed_out);
+	EXPECT_FALSE(result.Succeeded());
+	EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(10));
+	EXPECT_FALSE(Running(child()));
+
+	std::stop_source stop;
+	auto cancelled = starts("wait");
+	cancelled.on_line = [&](bool, std::string_view line) { if (line == "started") stop.request_stop(); };
+	result = RunProcess(cancelled, stop.get_token());
+	EXPECT_TRUE(result.cancelled);
+	EXPECT_FALSE(Running(child()));
+
+	// A tool that exits while what it started still holds its output does not leave that running.
+	began = std::chrono::steady_clock::now();
+	result = RunProcess(starts("exit 0"));
+	EXPECT_EQ(0, result.exit_code);
+	EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(10));
+	EXPECT_FALSE(Running(child()));
+
+	auto quiet = Shell("exec >/dev/null 2>&1; sleep 30", root);
+	quiet.timeout = std::chrono::milliseconds(300);
+	began = std::chrono::steady_clock::now();
+	EXPECT_TRUE(RunProcess(quiet).timed_out);
+	EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(10));
+}
+
+TEST_F(workbench_storage, the_tools_are_found_on_the_search_path_or_chosen_and_checked_for_their_versions) {
+	auto tool = [&](Path folder, std::string name, std::string script) {
+		fs::create_directories(folder);
+		auto path = folder / name;
+		Put(path, "#!/bin/sh\n" + script + "\n");
+		fs::permissions(path, fs::perms::owner_all);
+		return Path(path);
+	};
+	auto bin = root / "bin", other = root / "other";
+	tool(bin, "yt-dlp", "echo 2026.08.19");
+	tool(bin, "ffmpeg", "echo 'ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025'");
+	tool(bin, "ffprobe", "echo 'ffprobe version 8.0.1 Copyright'");
+	tool(bin, "deno", "echo 'deno 2.1.0 (stable, release, x86_64)'");
+	tool(bin, "node", "echo v22.22.1");
+	Put(bin / "qjs", "not executable");
+	auto old_path = std::string(std::getenv("PATH"));
+	setenv("PATH", (":" + bin.string() + ":relative").c_str(), 1);
+
+	EXPECT_EQ(Path(bin / "node"), FindOnPath("node"));
+	EXPECT_EQ(Path(), FindOnPath("qjs"));
+	auto set = CheckTools();
+	EXPECT_TRUE(set.Ready());
+	EXPECT_EQ("2026.08.19", set.yt_dlp.version);
+	EXPECT_EQ("8.0.1-3ubuntu2", set.ffmpeg.version);
+	// Deno is preferred but too old here, so Node is used.
+	EXPECT_EQ(Tool::Node, set.runtime.tool);
+	EXPECT_EQ("22.22.1", set.runtime.version);
+	EXPECT_EQ((std::vector<std::string>{"--no-remote-components", "--no-js-runtimes", "--js-runtimes", "node:" + (bin / "node").string(),
+	                                    "--ffmpeg-location", bin.string()}), set.Arguments());
+	auto deno = CheckTool(Tool::Deno);
+	EXPECT_FALSE(deno.Usable());
+	EXPECT_NE(std::string::npos, deno.problem.find("older than 2.3.0")) << deno.problem;
+
+	// A chosen path wins, also for the runtime, which is then the only one tried.
+	auto new_deno = tool(other, "deno", "echo 'deno 2.5.1 (stable)'");
+	auto qjs = tool(other, "qjs", "echo 'QuickJS version 2024-01-13'; exit 1");
+	set = CheckTools({{Tool::Deno, new_deno}});
+	EXPECT_EQ(new_deno, set.runtime.path);
+	EXPECT_TRUE(set.runtime.chosen);
+	EXPECT_EQ(Tool::QuickJs, CheckTools({{Tool::QuickJs, qjs}}).runtime.tool);
+	EXPECT_EQ("2024-01-13", CheckTool(Tool::QuickJs, qjs).version);
+	EXPECT_FALSE(CheckTool(Tool::QuickJs, tool(other, "old-qjs", "echo 'QuickJS version 2021-03-27'")).Usable());
+	EXPECT_TRUE(CheckTool(Tool::QuickJs, tool(other, "ng", "echo 'QuickJS-ng version 0.10.1'")).Usable());
+
+	// What cannot be used says why.
+	EXPECT_NE(std::string::npos, CheckTool(Tool::YtDlp, tool(other, "old", "echo 2024.12.23")).problem.find("older than 2025.11.12"));
+	EXPECT_NE(std::string::npos, CheckTool(Tool::YtDlp, tool(other, "broken", "echo 2026.01.01; exit 2")).problem.find("exit code 2"));
+	EXPECT_NE(std::string::npos, CheckTool(Tool::Ffmpeg, tool(other, "fake", "echo hello")).problem.find("does not report"));
+	EXPECT_NE(std::string::npos, CheckTool(Tool::Ffmpeg, Path("ffmpeg")).problem.find("not a program that can be run"));
+	set = CheckTools({{Tool::Ffprobe, tool(other, "ffprobe", "echo 'ffprobe version 7.1'")}});
+	EXPECT_FALSE(set.Ready());
+	EXPECT_NE(std::string::npos, set.ffprobe.problem.find("same folder")) << set.ffprobe.problem;
+	set = CheckTools({{Tool::Node, other / "missing"}});
+	EXPECT_FALSE(set.runtime.Usable());
+	EXPECT_TRUE(set.Ready());
+	EXPECT_EQ((std::vector<std::string>{"--no-remote-components", "--no-js-runtimes", "--ffmpeg-location", bin.string()}), set.Arguments());
+
+	setenv("PATH", (root / "empty").c_str(), 1);
+	set = CheckTools();
+	setenv("PATH", old_path.c_str(), 1);
+	EXPECT_FALSE(set.Ready());
+	EXPECT_NE(std::string::npos, set.yt_dlp.problem.find("not found")) << set.yt_dlp.problem;
+	EXPECT_NE(std::string::npos, set.runtime.problem.find("No JavaScript runtime")) << set.runtime.problem;
 }
 
 TEST_F(workbench_storage, native_file_scans_and_paged_reads_cover_ten_thousand_paths) {

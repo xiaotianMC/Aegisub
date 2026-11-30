@@ -659,7 +659,7 @@ if host_machine.system() == 'windows'
     # SHGetKnownFolderPath, FOLDERID_LocalAppData and CoTaskMemFree.
     workbench_deps += [cc.find_library('shell32'), cc.find_library('uuid'), cc.find_library('ole32')]
 endif
-workbench_store = static_library('workbench-store', 'src/workbench_store.cpp', 'src/workbench_database.cpp', 'src/workbench_files.cpp', 'src/workbench_fileops.cpp',
+workbench_store = static_library('workbench-store', 'src/workbench_store.cpp', 'src/workbench_database.cpp', 'src/workbench_files.cpp', 'src/workbench_fileops.cpp', 'src/workbench_process.cpp', 'src/workbench_tools.cpp',
     include_directories: libaegisub_inc, dependencies: workbench_deps)
 subdir('packages')
 subdir('po')
