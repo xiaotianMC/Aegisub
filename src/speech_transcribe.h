@@ -106,6 +106,11 @@ std::string NoProxyFromSystem(std::string const& bypass);
 /// Whether anything can be sent: not when built without libcurl
 bool CanUpload();
 
+/// Sets up a curl handle (a CURL*) as every request of the application is:
+/// its address, who is asking, how long to wait to connect and, on Windows,
+/// the system's proxy. Only with libcurl. @return The proxy it goes through
+std::string PrepareRequest(void *curl, std::string const& url, char *error);
+
 /// ElevenLabs did not accept the key: it is asked for again
 DEFINE_EXCEPTION(KeyRefused, agi::Exception);
 

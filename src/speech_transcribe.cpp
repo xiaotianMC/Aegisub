@@ -508,6 +508,10 @@ void Download(std::string const& url, agi::fs::path const& part, int64_t size, a
 	if (ec || (size > 0 && got != size))
 		throw agi::EnvironmentError(agi::format(from_wx(_("The download from %s stopped short; try again to go on from where it stopped.")), Host(url)));
 }
+
+std::string PrepareRequest(void *curl, std::string const& url, char *error) {
+	return Prepare(static_cast<CURL *>(curl), url, error);
+}
 #else
 bool CanUpload() { return false; }
 void Download(std::string const&, agi::fs::path const&, int64_t, agi::ProgressSink *) {

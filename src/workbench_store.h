@@ -140,6 +140,8 @@ Path CreateFolder(Manifest const& project, Path const& parent, std::string const
 // records under it. The entry is left where it was when in_use reports it open or the manifest cannot be saved.
 Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string const& name,
                      std::function<bool(Path const&)> const& in_use = {});
+// How far a copy between volumes is: files copied, of how many. Called before each file.
+using CopyProgress = std::function<void(int64_t done, int64_t total)>;
 // What to do when the destination folder already has an entry of the same name. Replace applies to a file
 // over a file only; the old file is set aside until the new one is in place.
 enum class NameConflict { Skip, KeepBoth, Replace };
@@ -165,7 +167,8 @@ struct MoveOutcome {
 // RenameEntry does. A move to another volume copies and verifies the entry first, then removes from the old place
 // only what is still as it was copied. Replace is for moves on one volume.
 MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
-                      std::function<bool(Path const&)> const& in_use = {});
+                      std::function<bool(Path const&)> const& in_use = {}, std::stop_token stop = {},
+                      CopyProgress const& progress = {});
 // Unregister keeps the files and removes only the asset records under the entry, so later scans list them as
 // ordinary files. Trash and Permanent hand the entry to dispose, then drop the records of assets that are gone.
 enum class EntryRemoval { Unregister, Trash, Permanent };
@@ -285,7 +288,7 @@ struct FolderMoveOutcome {
 // `registered` moves the local registration to the moved folder; between volumes the old place is cleaned only
 // after it succeeds, and when it fails the copy is removed instead.
 FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::function<void(Manifest const&)> const& registered = {},
-                             std::stop_token stop = {});
+                             std::stop_token stop = {}, CopyProgress const& progress = {});
 // Where media a subtitle names is now, for a subtitle whose project folder moved: the stored path read from the
 // subtitle's old place. Empty when the project has no record of a move or nothing is there.
 Path MovedMedia(Path const& subtitle, std::string const& stored);
@@ -300,6 +303,47 @@ struct BrowserConsentEntry {
 	int64_t granted_at = 0;
 };
 
+// A download from the web. Without a project it waits in the Inbox, after downloading, for one to be chosen.
+struct DownloadRequest {
+	std::string project_id; // empty for the Inbox
+	std::string url;
+	std::string account_id; // empty for an anonymous download, which the user chose
+	std::string rule = "platform";
+	std::string name_template = "E{episode} - {title} [{site}-{id}]";
+};
+struct DownloadTask {
+	std::string id, project_id, project_name, name, account_id, url, site, rule, name_template;
+	// queued, resolving, running, postprocessing, verifying, awaiting_assignment, archiving, registering,
+	// succeeded, needs_attention, failed, cancelled, interrupted, paused_project
+	std::string state, reason;
+	std::string problem;              // DownloadProblemId of the last failure
+	std::string extractor, source_id, title, ext;
+	std::string stage = "none";       // none, partial, downloaded, archived, registered
+	Path staged;                      // the downloaded file while it waits to be archived
+	Path archived;                    // where it went in the project
+	int64_t attempts = 0, retries = 0, retry_at = 0, downloaded = -1, total = -1, created_at = 0, updated_at = 0;
+	bool cancel_requested = false;
+	bool Active() const;              // a process or file step of it may be running
+	bool Finished() const { return state == "succeeded" || state == "cancelled"; }
+};
+// The attempt a download runs as, with the credential revision it is fixed to.
+struct DownloadClaim {
+	DownloadTask task;
+	std::string attempt;
+	int64_t revision = -1; // -1 for an anonymous download
+};
+// How an attempt ended. A network problem is retried by itself up to `retries` times, with growing waits.
+struct DownloadEnd {
+	std::string problem;  // DownloadProblemId, empty when a file was downloaded
+	std::string reason;
+	Path file;            // the downloaded file, when there is one
+	bool cancelled = false;
+	int max_retries = 3;
+};
+
+struct LibraryBackup;
+struct BackupInfo;
+enum class RestoreIdentity;
 class Index {
 	struct CloseDatabase { void operator()(sqlite3 *db) const; };
 	std::unique_ptr<sqlite3, CloseDatabase> db;
@@ -330,7 +374,7 @@ public:
 	EpisodePlacement PlaceEpisodes(Manifest const& series);
 	// Moves a project or series folder after PreviewFolderMove and moves the registrations of the folder and its
 	// episodes along. Refused while one of their tasks runs or a folder removal is pending.
-	FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::stop_token stop = {});
+	FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::stop_token stop = {}, CopyProgress const& progress = {});
 	Manifest AddEpisode(Manifest const& series, Manifest const& child, std::string const& label);
 	void Visit(Manifest const& project, std::string const& page);
 	std::vector<Location> List(int offset = 0, int count = 50, LibraryView view = LibraryView::All, std::string const& search = {}) const;
@@ -348,7 +392,8 @@ public:
 	EntryResult CopyEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
 	                      std::stop_token stop = {});
 	MoveOutcome MoveEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
-	                      std::function<bool(Path const&)> const& in_use = {});
+	                      std::function<bool(Path const&)> const& in_use = {}, std::stop_token stop = {},
+	                      CopyProgress const& progress = {});
 	RemovalOutcome RemoveEntry(Manifest const& project, Path const& relative, EntryRemoval mode,
 	                           std::function<void(Path const&)> const& dispose = {},
 	                           std::function<bool(Path const&)> const& in_use = {});
@@ -408,5 +453,55 @@ public:
 	void RememberBrowserConsent(std::string const& browser, Path const& profile, std::string const& container);
 	std::vector<BrowserConsentEntry> BrowserConsents() const;
 	void RevokeBrowserConsent(std::string const& browser, Path const& profile, std::string const& container);
+
+	// Downloads. Each runs as attempts that a scheduler claims; the file then goes to the project or the Inbox,
+	// and is registered as the project's asset.
+	std::string QueueDownload(DownloadRequest const& request);
+	std::vector<DownloadTask> Downloads(int offset = 0, int count = 50, std::string const& project_id = {}) const;
+	DownloadTask GetDownload(std::string const& id) const;
+	// Queued downloads whose wait has passed, oldest first, and those to archive.
+	std::vector<std::string> ReadyDownloads(int64_t now) const;
+	// Takes a queued download for an attempt; nothing when it was taken, cancelled or is still waiting.
+	std::optional<DownloadClaim> ClaimDownload(std::string const& id, int64_t now);
+	void SetDownloadPhase(DownloadClaim const& claim, std::string const& state);
+	void RecordDownloadInfo(std::string const& id, std::string const& extractor, std::string const& source_id,
+	                        std::string const& title, std::string const& ext);
+	void RecordDownloadProgress(std::string const& id, int64_t downloaded, int64_t total);
+	// Ends the attempt. A file goes on to archiving, or to the Inbox when there is no project.
+	DownloadTask FinishDownload(DownloadClaim const& claim, DownloadEnd const& end);
+	// Puts the downloaded file in the project by the task's rule and registers it. Safe to run again after an
+	// interruption: a file already archived is checked and registered, not copied twice.
+	DownloadTask ArchiveDownload(std::string const& id, std::stop_token stop = {});
+	// Gives a download waiting in the Inbox its project and rule.
+	void AssignDownload(std::string const& id, std::string const& project_id, std::string const& rule);
+	// A queued or waiting download is cancelled at once; a running one when its attempt ends. Files already in a
+	// project stay. A downloaded file in the Inbox is removed with the cancellation.
+	DownloadTask CancelDownload(std::string const& id);
+	// Starts a failed, cancelled or interrupted download again; a downloaded file is archived, not downloaded again.
+	void RetryDownload(std::string const& id);
+	// After a crash: attempts that were running become interrupted; archiving continues. Needs no other instance
+	// to be running downloads.
+	void RecoverDownloads();
+	// Removes the download folders of downloads that finished or no longer exist; returns how many.
+	int64_t CleanDownloadFolders();
+	Path DownloadFolder(std::string const& id) const; // where an attempt downloads to
+	Path InboxFolder(std::string const& id) const;    // where a download without a project waits
+
+	// ---- Backups (workbench_backup.h) ----
+	// A consistent copy of the library in backups/ beside it, with tokens taken out of download addresses. The
+	// library holds no credential, only references to them.
+	LibraryBackup BackupLibrary(std::string const& kind = "manual");
+	// The first start of a day makes a backup; the newest 7 of them are kept. Empty when there is one for today
+	// already, or another instance is making it.
+	std::optional<LibraryBackup> DailyBackup();
+	std::vector<LibraryBackup> LibraryBackups() const;
+	// Replaces the library with a backup after backing the current one up. Accounts must be checked or authorized
+	// again afterwards. The downloads of this library must not be running.
+	void RestoreLibrary(Path const& backup);
+	// Why a backup cannot be restored with its own IDs: a folder with one of them is still registered and present.
+	std::string OriginalIdentityBlocker(BackupInfo const& info) const;
+	// Restores a project or series backup into a new folder and registers it.
+	Manifest RestoreBackup(Path const& package, Path const& parent, std::string const& folder_name, RestoreIdentity identity,
+	                       std::stop_token stop = {}, CopyProgress const& progress = {});
 };
 }

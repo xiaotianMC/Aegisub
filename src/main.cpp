@@ -32,6 +32,7 @@
 /// @ingroup main
 ///
 
+#include "workbench_downloads_page.h"
 #include "main.h"
 #include <boost/scope_exit.hpp>
 #include "theme.h"
@@ -372,6 +373,8 @@ bool AegisubApp::OnInit() {
 }
 
 int AegisubApp::OnExit() {
+	// Running downloads end their tools and record the cancellation before anything they read goes away.
+	WorkbenchDownloadQueue::ShutdownAll();
 	while (!frames.empty()) {
 		auto frame = frames.back();
 		frames.pop_back(); // The destroy event also removes the frame from this collection.

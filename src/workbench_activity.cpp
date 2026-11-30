@@ -36,6 +36,7 @@
 #include <wx/wrapsizer.h>
 #include <wx/utils.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -51,6 +52,13 @@ wxString StateLabel(std::string const& value) {
 	if (value == "queued") return _("Queued");
 	if (value == "paused_project") return _("Paused until the project is registered again");
 	if (value == "registering") return _("Registering");
+	if (value == "resolving") return _("Checking");
+	if (value == "running") return _("Downloading");
+	if (value == "postprocessing") return _("Processing");
+	if (value == "verifying") return _("Verifying");
+	if (value == "awaiting_assignment") return _("Downloaded, waiting for a project");
+	if (value == "archiving") return _("Putting into the project");
+	if (value == "failed") return _("Failed");
 	if (value == "interrupted") return _("Interrupted");
 	if (value == "needs_attention") return _("Needs attention");
 	if (value == "cancelled") return _("Cancelled");
@@ -117,6 +125,7 @@ class Activity final : public wxDialog {
 	int sort_column = 0;
 	bool descending = false;
 	std::function<void()> on_done;
+	std::function<wxString()> live; // what the running operation shows while it runs
 	std::vector<RegistrationTask> task_rows;
 	std::string selected;
 	bool closing = false, destroying = false;
@@ -412,22 +421,50 @@ class Activity final : public wxDialog {
 		}
 		auto choices = AskConflicts(_("Move Conflict"), _("Cancel Move"), ProjectDirectory(*project, *target), sources);
 		if (!choices) { message->SetLabelText(_("Move cancelled. Nothing was moved.")); return; }
-		wxBusyCursor wait;
+		// Whether an item is open in an editor is asked here, before the move goes to the background.
+		std::vector<size_t> ready;
 		for (size_t i = 0; i < moving.size(); ++i) {
-			results.push_back(Attempt(moving[i], [&](EntryResult& result) {
-				auto outcome = reader.MoveEntry(*project, moving[i], *target, (*choices)[i], InEditor);
-				project = std::move(outcome.project);
-				result.outcome = outcome.moved ? EntryResult::Done : EntryResult::Skipped;
-				if (outcome.moved) result.relative = *outcome.moved;
-				if (!outcome.left.empty()) {
-					result.error = from_wx(_("Changed while it was copied, so it stays at the old place too:"));
-					for (auto const& left : outcome.left) result.error += " " + left.generic_string();
-				}
-			}));
+			if (InEditor(project->root / moving[i]))
+				results.push_back({moving[i], moving[i], EntryResult::Failed, from_wx(_("Close it in the editor before moving it.")), {}});
+			else ready.push_back(i);
 		}
-		RefreshFiles();
-		ShowResults(Operation::Move, results);
-		notify_home();
+		auto shared = std::make_shared<std::vector<EntryResult>>(std::move(results));
+		auto done = std::make_shared<std::atomic<int64_t>>(0), total = std::make_shared<std::atomic<int64_t>>(0);
+		auto item = std::make_shared<std::atomic<size_t>>(0);
+		auto count = ready.size();
+		Start(_("Moving files…"), [p=*project, at=*target, moving, ready, choices=*choices, shared, done, total, item](Index& index, std::stop_token token) {
+			auto current = p;
+			for (auto i : ready) {
+				*item += 1;
+				EntryResult result{moving[i], moving[i], EntryResult::Failed, {}, {}};
+				try {
+					CheckStop(token);
+					auto outcome = index.MoveEntry(current, moving[i], at, choices[i], {}, token, [&](int64_t d, int64_t t) { *done = d; *total = t; });
+					current = std::move(outcome.project);
+					result.outcome = outcome.moved ? EntryResult::Done : EntryResult::Skipped;
+					if (outcome.moved) result.relative = *outcome.moved;
+					if (!outcome.left.empty()) {
+						result.error = from_wx(_("Changed while it was copied, so it stays at the old place too:"));
+						for (auto const& left : outcome.left) result.error += " " + left.generic_string();
+					}
+				}
+				catch (agi::UserCancelException const&) { result.error = from_wx(_("Cancelled. Nothing of it was moved.")); }
+				catch (agi::Exception const& e) { result.error = e.GetMessage(); }
+				catch (std::exception const& e) { result.error = e.what(); }
+				shared->push_back(std::move(result));
+				*done = 0; *total = 0;
+				if (token.stop_requested()) break;
+			}
+			return std::string();
+		}, [this, shared] {
+			project = Open(project->root);
+			ShowResults(Operation::Move, *shared);
+		}, [done, total, item, count] {
+			auto text = wxString::Format(_("Moving item %zu of %zu…"), static_cast<size_t>(*item), count);
+			if (*total > 0) text += " " + wxString::Format(_("(%lld of %lld files copied to the other drive)"),
+			                                            static_cast<long long>(done->load()), static_cast<long long>(total->load()));
+			return text;
+		});
 	}
 	void RemoveSelected() {
 		auto paths = SelectedPaths();
@@ -556,9 +593,11 @@ class Activity final : public wxDialog {
 		RefreshOutputs();
 		if (task_rows.empty() && task_view->GetSelection() == 1) task_status->SetLabelText(_("No download tasks."));
 	}
-	void Start(wxString label, std::function<std::string(Index&, std::stop_token)> action, std::function<void()> done = {}) {
+	void Start(wxString label, std::function<std::string(Index&, std::stop_token)> action, std::function<void()> done = {},
+	           std::function<wxString()> progress = {}) {
 		if (Busy()) return;
 		on_done = std::move(done);
+		live = std::move(progress);
 		std::packaged_task<std::string(std::stop_token)> work([path=database, action=std::move(action)](std::stop_token token) {
 			Index writer(path);
 			return action(writer, token);
@@ -571,8 +610,12 @@ class Activity final : public wxDialog {
 		timer.Start(75);
 	}
 	void Poll() {
-		if (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+		if (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+			if (live) message->SetLabelText(live());
+			return;
+		}
 		timer.Stop();
+		live = {};
 		worker.join();
 		stop->Disable();
 		message->SetLabelText({});

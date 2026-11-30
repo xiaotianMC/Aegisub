@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_internal.h"
 #include "workbench_trash.h"
+#include "workbench_backup.h"
 
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/io.h>
@@ -760,6 +761,7 @@ std::unique_ptr<agi::io::Save> PrepareChange(Manifest const& current, json::Obje
 		agi::io::Save out(backup, true);
 		out.Get() << current.bytes;
 		out.Commit();
+		PruneConfigSnapshots(backups, now);
 	}
 	auto file = ManifestPath(current.root, current.kind);
 	auto out = std::make_unique<agi::io::Save>(file, true);
@@ -1424,7 +1426,8 @@ std::vector<Path> CleanSource(Manifest const& project, Path const& source, std::
 	return left;
 }
 
-MoveOutcome MoveAcross(Entry const& entry, Path const& relative, Path const& to, std::function<bool(Path const&)> const& in_use) {
+MoveOutcome MoveAcross(Entry const& entry, Path const& relative, Path const& to, std::function<bool(Path const&)> const& in_use,
+                       std::stop_token stop, CopyProgress const& progress) {
 	auto const& current = entry.current;
 	auto destination = ProjectDirectory(current, to.parent_path());
 	auto target = destination / to.filename();
@@ -1457,7 +1460,9 @@ MoveOutcome MoveAcross(Entry const& entry, Path const& relative, Path const& to,
 		ClearPending(current, id);
 	};
 	try {
+		int64_t done = 0, total = static_cast<int64_t>(std::count_if(items.begin(), items.end(), [](auto const& i) { return !i.directory; }));
 		for (auto const& item : items) {
+			CheckStop(stop);
 			auto copy = ItemPath(temp, item);
 			if (item.directory) {
 				if (!fs::create_directory(copy)) throw Error("Unexpected entry in the new folder: " + copy.string());
@@ -1465,7 +1470,9 @@ MoveOutcome MoveAcross(Entry const& entry, Path const& relative, Path const& to,
 			}
 			if (PathOccupied(copy)) throw Error("Unexpected entry in the new folder: " + copy.string());
 			auto original = ItemPath(entry.source, item);
-			CopyContents(original, copy, {});
+			if (progress) progress(done, total);
+			CopyContents(original, copy, stop);
+			++done;
 			if (FileSha256(original) != FileSha256(copy)) throw Error("The copy of " + original.string() + " does not match it.");
 		}
 		if (Snapshot(entry.source) != items) throw Error(from + " changed during the move. Nothing was moved.");
@@ -1670,7 +1677,7 @@ Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string
 }
 
 MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
-                      std::function<bool(Path const&)> const& in_use) {
+                      std::function<bool(Path const&)> const& in_use, std::stop_token stop, CopyProgress const& progress) {
 	WriteLock lock(LockPath(expected.root));
 	auto entry = Inspect(expected, relative);
 	auto destination = ProjectDirectory(entry.current, folder);
@@ -1691,7 +1698,7 @@ MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const
 	auto to = folder / name;
 	if (across) {
 		if (entry.directory && ContainsPath(entry.source, destination)) throw Error("A folder cannot be moved into itself");
-		return MoveAcross(entry, relative, to, in_use);
+		return MoveAcross(entry, relative, to, in_use, stop, progress);
 	}
 	json::Object history;
 	history["operation"] = "move_entry";
@@ -1909,7 +1916,7 @@ FolderMovePreview PreviewFolderMove(Manifest const& expected, Path const& parent
 }
 
 FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::function<void(Manifest const&)> const& registered,
-                             std::stop_token stop) {
+                             std::stop_token stop, CopyProgress const& progress) {
 	auto const& folder = preview.folder;
 	auto current = Open(folder.root);
 	if (current.bytes != folder.bytes) throw Error("The folder changed. Open it again.");
@@ -1941,6 +1948,7 @@ FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::function<voi
 	auto temp = parent / (".aegisub-move-" + id + ".tmp");
 	auto discard = [&](Path const& copy) { std::error_code ignored; fs::remove_all(copy, ignored); };
 	try {
+		int64_t done = 0, total = static_cast<int64_t>(std::count_if(items.begin(), items.end(), [](auto const& i) { return !i.directory; }));
 		for (auto const& item : items) {
 			CheckStop(stop);
 			auto copy = ItemPath(temp, item);
@@ -1949,7 +1957,9 @@ FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::function<voi
 				continue;
 			}
 			auto original = ItemPath(folder.root, item);
+			if (progress) progress(done, total);
 			CopyContents(original, copy, stop);
+			++done;
 			if (FileSha256(original) != FileSha256(copy)) throw Error("The copy of " + original.string() + " does not match it.");
 		}
 		if (Snapshot(folder.root) != items) throw Error(folder.name + " changed during the move. Nothing was moved.");

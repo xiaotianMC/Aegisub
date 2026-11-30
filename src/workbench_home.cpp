@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_home.h"
 #include "workbench_activity.h"
+#include "workbench_backup.h"
+#include "workbench_internal.h"
 #include "workbench_accounts_page.h"
 #include "workbench_browser.h"
+#include "workbench_downloads_page.h"
 #include "workbench_tool_settings.h"
 #include "workbench_search.h"
 #include "workbench_metadata.h"
@@ -19,7 +22,12 @@
 
 #include <libaegisub/exception.h>
 #include <libaegisub/path.h>
+#include <wx/app.h>
 #include <wx/artprov.h>
+#include <wx/checkbox.h>
+#include <wx/filename.h>
+#include <wx/listctrl.h>
+#include <wx/radiobut.h>
 #include <wx/button.h>
 #include <wx/choicdlg.h>
 #include <wx/dirdlg.h>
@@ -42,6 +50,8 @@
 #include <wx/wrapsizer.h>
 #include <wx/weakref.h>
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <array>
 #include <optional>
 #include <stdexcept>
@@ -71,6 +81,8 @@ class WorkbenchHome final : public wxPanel {
 	wxStaticBitmap *cover;
 	wxButton *previous, *next, *rename, *move_folder, *choose_cover, *edit_metadata, *project_files, *registration_tasks;
 	wxButton *episodes, *back;
+	wxButton *cancel_background = nullptr, *backup = nullptr;
+	std::jthread background; // a folder move, backup or restore running
 	int offset = 0;
 
 	Path TemplateDirectory() const {
@@ -83,6 +95,9 @@ class WorkbenchHome final : public wxPanel {
 		if (!index) {
 			auto opened = std::make_unique<Index>(Roots::Resolve(*c->path).database);
 			opened->RecoverInterrupted();
+			// The first start of a day backs the library up (Q04); a failure must not keep the workbench from opening.
+			try { opened->DailyBackup(); }
+			catch (std::exception const&) {}
 			// Cookie exports a crashed read or download left behind go before anything else runs.
 			try { SweepPrivateArea(PrivateArea(Roots::Resolve(*c->path).database)); }
 			catch (std::exception const&) {}
@@ -245,7 +260,8 @@ class WorkbenchHome final : public wxPanel {
 	}
 	void EnableSelectionActions(bool enabled) {
 		rename->Enable(enabled);
-		move_folder->Enable(enabled);
+		move_folder->Enable(enabled && !background.joinable());
+		backup->Enable(enabled);
 		choose_cover->Enable(enabled);
 		edit_metadata->Enable(enabled);
 		project_files->Enable(enabled && current && current->kind == Kind::Project);
@@ -428,6 +444,7 @@ class WorkbenchHome final : public wxPanel {
 		return false;
 	}
 	void MoveFolder() {
+		if (BackgroundBusy()) return;
 		if (!current || !edit_metadata->IsEnabled() || !CheckEditor(current->root, true)) return;
 		auto expected = *current;
 		wxDirDialog picker(this, wxString::Format(_("Move %s into"), to_wx(expected.name)), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
@@ -452,17 +469,271 @@ class WorkbenchHome final : public wxPanel {
 		auto database = Roots::Resolve(*c->path).database;
 		CloseWorkbenchProjectActivity(database, {expected.id, expected.name, expected.root});
 		for (auto const& episode : preview.episodes) CloseWorkbenchProjectActivity(database, {episode.id, episode.name, episode.root});
-		wxBusyCursor busy;
-		auto outcome = Database().MoveFolder(preview);
-		Select(outcome.moved);
-		auto text = wxString::Format(_("Moved to %s."), to_wx(outcome.moved.root));
-		if (!outcome.left.empty()) {
-			text += "\n" + _("These changed during the move and stayed at the old place:");
-			for (auto const& path : outcome.left) text += "\n" + to_wx(path);
+		// The move runs in the background: copying between drives can take long, and it can be cancelled.
+		Background(wxString::Format(_("Moving %s…"), to_wx(expected.name)), _("Move cancelled. The folder stays where it was."),
+		           [database, preview](std::stop_token stop, Say const& say) -> Finish {
+			auto outcome = Index(database).MoveFolder(preview, stop, [&](int64_t done, int64_t total) {
+				say(wxString::Format(_("Moving: %lld of %lld files copied to the other drive…"),
+				                     static_cast<long long>(done), static_cast<long long>(total)));
+			});
+			return [outcome](WorkbenchHome& home) {
+				home.index.reset(); // the move went through another connection
+				home.Select(outcome.moved);
+				auto text = wxString::Format(_("Moved to %s."), to_wx(outcome.moved.root));
+				if (!outcome.left.empty()) {
+					text += "\n" + _("These changed during the move and stayed at the old place:");
+					for (auto const& path : outcome.left) text += "\n" + to_wx(path);
+				}
+				home.SetStatus(text);
+			};
+		});
+	}
+	// ---- Work that runs in the background: moving a folder, backing up and restoring ----
+	using Say = std::function<void(wxString const&)>;
+	using Finish = std::function<void(WorkbenchHome&)>;
+	bool BackgroundBusy() {
+		if (!background.joinable()) return false;
+		SetStatus(_("Wait for the running move, backup or restore to finish, or cancel it."));
+		return true;
+	}
+	void Background(wxString const& starting, wxString const& cancelled, std::function<Finish(std::stop_token, Say const&)> work) {
+		if (BackgroundBusy()) return;
+		move_folder->Disable();
+		cancel_background->Show();
+		Layout();
+		SetStatus(starting);
+		background = std::jthread([work = std::move(work), cancelled, ref = wxWeakRef<WorkbenchHome>(this)](std::stop_token stop) {
+			auto last = std::chrono::steady_clock::time_point{};
+			Say say = [&](wxString const& text) {
+				auto now = std::chrono::steady_clock::now();
+				if (now - last < std::chrono::milliseconds(200)) return;
+				last = now;
+				wxTheApp->CallAfter([ref, text] { if (ref) ref->SetStatus(text); });
+			};
+			Finish finish;
+			auto report = [](wxString text) { return Finish([text](WorkbenchHome& home) { home.SetStatus(text); }); };
+			try { finish = work(stop, say); }
+			catch (agi::UserCancelException const&) { finish = report(cancelled); }
+			catch (agi::Exception const& e) { finish = report(to_wx(e.GetMessage())); }
+			catch (std::exception const& e) { finish = report(to_wx(std::string(e.what()))); }
+			wxTheApp->CallAfter([ref, finish] { if (ref) ref->BackgroundEnded(finish); });
+		});
+	}
+	void BackgroundEnded(Finish const& finish) {
+		if (background.joinable()) background.join();
+		cancel_background->Hide();
+		move_folder->Enable(edit_metadata->IsEnabled());
+		Layout();
+		Run([&] { finish(*this); });
+	}
+
+	// ---- Backups ----
+	static wxString Size(int64_t bytes) { return wxFileName::GetHumanReadableSize(wxULongLong(static_cast<wxULongLong_t>(bytes))); }
+	void BackUp() {
+		if (!current || BackgroundBusy()) return;
+		auto expected = *current;
+		wxDialog dialog(this, wxID_ANY, wxString::Format(_("Back Up %s"), to_wx(expected.name)), wxDefaultPosition, wxDefaultSize,
+		                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER, "workbench-backup");
+		auto sizer = new wxBoxSizer(wxVERTICAL);
+		auto full = new wxRadioButton(&dialog, wxID_ANY, _("Full backup: the project's files, its settings, history and covers"),
+		                              wxDefaultPosition, wxDefaultSize, wxRB_GROUP, wxDefaultValidator, "workbench-backup-full");
+		auto video = new wxCheckBox(&dialog, wxID_ANY, _("Include video files"), wxDefaultPosition, wxDefaultSize, 0,
+		                            wxDefaultValidator, "workbench-backup-video");
+		auto light = new wxRadioButton(&dialog, wxID_ANY, _("Light backup: settings, covers, subtitles and text only"),
+		                               wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-backup-light");
+		auto summary = new wxStaticText(&dialog, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, 0, "workbench-backup-summary");
+		full->SetValue(true);
+		sizer->Add(full, wxSizerFlags().Border());
+		sizer->Add(video, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(24)));
+		sizer->Add(light, wxSizerFlags().Border());
+		sizer->Add(summary, wxSizerFlags(1).Expand().Border());
+		auto buttons = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
+		buttons->GetAffirmativeButton()->SetLabel(_("Back Up…"));
+		sizer->Add(buttons, wxSizerFlags().Expand().Border());
+		bool open = wxGetApp().HasOpenFilesIn(expected.root);
+		auto update = [&] {
+			video->Enable(full->GetValue());
+			BackupOptions options{light->GetValue(), full->GetValue() && video->GetValue()};
+			wxString text;
+			try {
+				auto plan = PlanBackup(expected, options);
+				text = wxString::Format(_("%zu files, %s, go into the backup."), plan.files.size(), Size(plan.bytes));
+				std::map<std::string, std::pair<int, int64_t>> left;
+				for (auto const& item : plan.excluded) { ++left[item.reason].first; left[item.reason].second += item.size; }
+				auto reason = [](std::string const& id) {
+					if (id == "video") return _("video files");
+					if (id == "light") return _("files a light backup leaves out");
+					if (id == "snapshots") return _("automatic settings snapshots");
+					if (id == "unfinished") return _("unfinished downloads and copies");
+					if (id == "link") return _("links, which are not followed");
+					if (id == "other_project") return _("other projects inside the folder");
+					return _("other workbench files");
+				};
+				if (!left.empty()) text += "\n\n" + _("Left out:");
+				for (auto const& [id, count] : left)
+					text += "\n" + wxString::Format(_("%s: %d, %s"), reason(id), count.first, Size(count.second));
+				text += "\n\n" + _("Media outside the project folder is not copied; the backup keeps only the reference to it. "
+				                     "Account credentials are never in a backup.");
+				if (open) text += "\n\n" + _("Subtitles open in the editor go in as last saved. Save them first to include your changes.");
+				buttons->GetAffirmativeButton()->Enable();
+			}
+			catch (std::exception const& e) {
+				text = to_wx(std::string(e.what()));
+				buttons->GetAffirmativeButton()->Disable();
+			}
+			summary->SetLabelText(text);
+			summary->Wrap(FromDIP(420));
+			dialog.Fit();
+		};
+		for (auto radio : {full, light}) radio->Bind(wxEVT_RADIOBUTTON, [&](wxCommandEvent&) { update(); });
+		video->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) { update(); });
+		update();
+		dialog.SetSizerAndFit(sizer);
+		if (dialog.ShowModal() != wxID_OK) return;
+		BackupOptions options{light->GetValue(), full->GetValue() && video->GetValue()};
+		wxDirDialog picker(this, _("Save the backup in"), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+		if (picker.ShowModal() != wxID_OK) return;
+		Path destination(from_wx(picker.GetPath()));
+		Background(wxString::Format(_("Backing up %s…"), to_wx(expected.name)), _("Backup cancelled. Nothing was saved."),
+		           [expected, options, destination](std::stop_token stop, Say const& say) -> Finish {
+			auto result = WriteBackup(expected, options, destination, stop, [&](int64_t done, int64_t total) {
+				say(wxString::Format(_("Backing up: %s of %s…"), Size(done), Size(total)));
+			});
+			return [result](WorkbenchHome& home) {
+				home.SetStatus(wxString::Format(_("Backed up %lld files, %s, to %s. Every file was read back and checked."),
+					static_cast<long long>(result.files), Size(result.bytes), to_wx(result.package)));
+			};
+		});
+	}
+	void RestoreFromBackup() {
+		if (BackgroundBusy()) return;
+		wxFileDialog picker(this, _("Restore Backup"), {}, {}, _("Workbench backups (*.zip)|*.zip"), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+		if (picker.ShowModal() != wxID_OK) return;
+		Path package(from_wx(picker.GetPath()));
+		auto info = InspectBackup(package);
+		auto blocker = Database().OriginalIdentityBlocker(info);
+		auto when = wxDateTime(static_cast<time_t>(info.created_at)).Format("%Y-%m-%d %H:%M");
+		wxMessageDialog ask(this, wxString::Format(_("Restore %s from its backup of %s?"), to_wx(info.name), when), _("Restore Backup"),
+		                    (blocker.empty() ? wxYES_NO | wxCANCEL : wxOK | wxCANCEL) | wxICON_QUESTION);
+		auto details = wxString::Format(_("%lld files, %s"), static_cast<long long>(info.files), Size(info.bytes));
+		if (info.light) details += "\n" + _("A light backup: media and other files are not in it.");
+		else if (!info.video) details += "\n" + _("Video files are not in it.");
+		details += "\n\n" + _("It is restored into a new folder you choose; nothing existing is replaced.") + "\n";
+		if (blocker.empty()) {
+			details += _("Restoring with its own ID brings the project back as it was registered, for a folder that is gone. "
+			             "A separate copy gets a new ID and starts without tasks.");
+			ask.SetYesNoCancelLabels(_("Restore with Its Own ID"), _("Restore as a Separate Copy"), wxID_CANCEL);
 		}
-		SetStatus(text);
+		else {
+			details += to_wx(blocker);
+			ask.SetOKCancelLabels(_("Restore as a Separate Copy"), wxID_CANCEL);
+		}
+		ask.SetExtendedMessage(details);
+		auto answer = ask.ShowModal();
+		if (answer == wxID_CANCEL) return;
+		auto identity = blocker.empty() && answer == wxID_YES ? RestoreIdentity::Original : RestoreIdentity::NewCopy;
+		wxDirDialog where(this, _("Restore into"), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+		if (where.ShowModal() != wxID_OK) return;
+		Path parent(from_wx(where.GetPath()));
+		std::string folder;
+		for (int n = 1; n < 1000 && folder.empty(); ++n) {
+			auto name = detail::Numbered(info.folder_name, true, n);
+			if (!detail::PathOccupied(parent / name)) folder = name;
+		}
+		auto database = Roots::Resolve(*c->path).database;
+		Background(wxString::Format(_("Restoring %s…"), to_wx(info.name)), _("Restore cancelled. Nothing was restored."),
+		           [database, package, parent, folder, identity](std::stop_token stop, Say const& say) -> Finish {
+			auto restored = Index(database).RestoreBackup(package, parent, folder, identity, stop, [&](int64_t done, int64_t total) {
+				say(wxString::Format(_("Restoring: %s of %s…"), Size(done), Size(total)));
+			});
+			return [restored](WorkbenchHome& home) {
+				home.index.reset();
+				home.Select(restored);
+				home.SetStatus(wxString::Format(_("Restored to %s. Every file was checked against the backup."), to_wx(restored.root)));
+			};
+		});
+	}
+	void LibraryBackups() {
+		wxDialog dialog(this, wxID_ANY, _("Library Backups"), wxDefaultPosition, wxDefaultSize,
+		                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER, "workbench-library-backups");
+		auto sizer = new wxBoxSizer(wxVERTICAL);
+		auto about = new wxStaticText(&dialog, wxID_ANY, _("The library records where projects are, their tasks, downloads and accounts. "
+			"It is backed up at the first start of each day, and the newest 7 of those are kept. Credentials are never in a backup: "
+			"after a restore, accounts are checked or authorized again."));
+		about->Wrap(FromDIP(480));
+		sizer->Add(about, wxSizerFlags().Expand().Border());
+		auto list = new wxListView(&dialog, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(480, 220)), wxLC_REPORT | wxLC_SINGLE_SEL);
+		list->SetName("workbench-library-backup-list");
+		list->AppendColumn(_("Made"), wxLIST_FORMAT_LEFT, FromDIP(170));
+		list->AppendColumn(_("Kind"), wxLIST_FORMAT_LEFT, FromDIP(170));
+		list->AppendColumn(_("Size"), wxLIST_FORMAT_RIGHT, FromDIP(100));
+		sizer->Add(list, wxSizerFlags(1).Expand().Border());
+		auto message = new wxStaticText(&dialog, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, 0, "workbench-library-backup-status");
+		sizer->Add(message, wxSizerFlags().Expand().Border());
+		auto row = new wxBoxSizer(wxHORIZONTAL);
+		auto now = new wxButton(&dialog, wxID_ANY, _("Back Up Now"), wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-library-backup-now");
+		auto restore = new wxButton(&dialog, wxID_ANY, _("Restore Selected…"), wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-library-restore");
+		row->Add(now, wxSizerFlags().Border(wxRIGHT));
+		row->Add(restore);
+		row->AddStretchSpacer();
+		row->Add(new wxButton(&dialog, wxID_CLOSE, _("Close")));
+		sizer->Add(row, wxSizerFlags().Expand().Border());
+		std::vector<workbench::LibraryBackup> backups;
+		auto fill = [&] {
+			list->DeleteAllItems();
+			backups = Database().LibraryBackups();
+			for (size_t i = 0; i < backups.size(); ++i) {
+				auto const& b = backups[i];
+				auto kind = b.kind == "daily" ? _("Daily") : b.kind == "manual" ? _("Made by hand")
+				          : b.kind == "before-restore" ? _("Before a restore") : _("Before an upgrade");
+				long item = list->InsertItem(static_cast<long>(i), wxDateTime(static_cast<time_t>(b.created_at)).Format("%Y-%m-%d %H:%M:%S"));
+				list->SetItem(item, 1, kind);
+				list->SetItem(item, 2, Size(b.bytes));
+			}
+			restore->Enable(list->GetFirstSelected() != -1);
+		};
+		auto attempt = [&](auto action) {
+			try { action(); }
+			catch (agi::Exception const& e) { message->SetLabelText(to_wx(e.GetMessage())); }
+			catch (std::exception const& e) { message->SetLabelText(to_wx(std::string(e.what()))); }
+		};
+		list->Bind(wxEVT_LIST_ITEM_SELECTED, [&](wxListEvent&) { restore->Enable(); });
+		list->Bind(wxEVT_LIST_ITEM_DESELECTED, [&](wxListEvent&) { restore->Disable(); });
+		now->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+			attempt([&] {
+				auto made = Database().BackupLibrary("manual");
+				fill();
+				message->SetLabelText(wxString::Format(_("Backed up to %s."), to_wx(made.file.parent_path())));
+			});
+		});
+		restore->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+			auto selected = list->GetFirstSelected();
+			if (selected < 0 || static_cast<size_t>(selected) >= backups.size()) return;
+			auto chosen = backups[static_cast<size_t>(selected)];
+			wxMessageDialog ask(&dialog, wxString::Format(_("Replace the library with its backup of %s?"), list->GetItemText(selected)),
+			                    _("Restore Library"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+			ask.SetExtendedMessage(_("The library as it is now is backed up first. Downloads stop; projects registered since the "
+			                         "backup are no longer listed until they are registered again; accounts must be checked again."));
+			ask.SetYesNoLabels(_("Restore"), wxID_CANCEL);
+			if (ask.ShowModal() != wxID_YES) return;
+			attempt([&] {
+				if (auto center = wxWindow::FindWindowByName("workbench-downloads")) center->Close(true);
+				WorkbenchDownloadQueue::ShutdownAll();
+				Database().RestoreLibrary(chosen.file);
+				index.reset();
+				offset = 0;
+				RefreshList();
+				fill();
+				message->SetLabelText(_("The library was restored. Check the accounts before downloading with them."));
+			});
+		});
+		dialog.Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { dialog.EndModal(wxID_CLOSE); }, wxID_CLOSE);
+		attempt(fill);
+		dialog.SetSizerAndFit(sizer);
+		dialog.ShowModal();
 	}
 	bool RemoveFolder(FolderDisposition mode) {
+		if (BackgroundBusy()) return false;
 		if (!selected_location || !current || current->kind != Kind::Project || !project_files->IsEnabled()) return false;
 		if (!CheckEditor(selected_location->root)) return false;
 		auto preview = Database().PreviewFolderRemoval(*selected_location);
@@ -657,10 +928,12 @@ public:
 		add(sidebar, _("All Projects"), [this] { Browse(LibraryView::All, false, _("All Projects")); })->SetName("workbench-nav-all");
 		add(sidebar, _("Series Projects"), [this] { Browse(LibraryView::Series, false, _("Series Projects")); })->SetName("workbench-nav-series");
 		add(sidebar, _("Recently Opened"), [this] { Browse(LibraryView::Recent, false, _("Recently Opened")); })->SetName("workbench-nav-recent");
-		add(sidebar, _("Download Center"), [this] { ShowActivity(WorkbenchActivityPage::Downloads); })->SetName("workbench-nav-downloads");
+		add(sidebar, _("Download Center"), [this] { ShowWorkbenchDownloads(this, c, Roots::Resolve(*c->path).database); })->SetName("workbench-nav-downloads");
 		add(sidebar, _("Accounts"), [this] { ShowWorkbenchAccounts(this, Roots::Resolve(*c->path).database); })->SetName("workbench-nav-accounts");
 		add(sidebar, _("Download Tools"), [this] { ShowWorkbenchTools(this); })->SetName("workbench-nav-tools");
 		add(sidebar, _("Search…"), [this] { SearchEverything(); })->SetName("workbench-nav-search");
+		add(sidebar, _("Restore Backup…"), [this] { RestoreFromBackup(); })->SetName("workbench-nav-restore");
+		add(sidebar, _("Library Backups"), [this] { LibraryBackups(); })->SetName("workbench-nav-library-backups");
 		add(sidebar, _("Settings"), [this] { cmd::call("app/options", c); });
 		add(projects, _("New Project"), [this] { CreateNew(Kind::Project); })->SetName("workbench-create-project");
 		add(projects, _("New Series"), [this] { CreateNew(Kind::Series); })->SetName("workbench-create-series");
@@ -728,6 +1001,11 @@ public:
 		rename->SetName("workbench-rename");
 		move_folder = add(pages, _("Move Folder…"), [this] { MoveFolder(); });
 		move_folder->SetName("workbench-move-folder");
+		backup = add(pages, _("Back Up…"), [this] { BackUp(); });
+		backup->SetName("workbench-backup");
+		cancel_background = add(pages, _("Cancel"), [this] { background.request_stop(); SetStatus(_("Cancelling…")); });
+		cancel_background->SetName("workbench-cancel-background");
+		cancel_background->Hide();
 		edit_metadata = add(pages, _("Project Details"), [this] {
 			if (!current) return;
 			auto expected = *current;

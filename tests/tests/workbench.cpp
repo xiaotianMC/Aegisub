@@ -5,6 +5,9 @@
 #include "../../src/workbench_process.h"
 #include "../../src/workbench_tools.h"
 #include "../../src/workbench_browser.h"
+#include "../../src/workbench_download.h"
+#include "../../src/workbench_backup.h"
+#include "../../src/workbench_downloads_page.h"
 #include "../../src/auto4_base.h"
 #include "../../src/compat.h"
 #include "../../src/frame_main.h"
@@ -42,6 +45,7 @@
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
 #include <wx/image.h>
+#include <wx/infobar.h>
 #include <wx/listbox.h>
 #include <wx/listctrl.h>
 #include <wx/dnd.h>
@@ -270,7 +274,7 @@ TEST_F(workbench_storage, database_with_unknown_version_or_damaged_contents_is_p
 	{ Index db(file); db.Remember(project); }
 	auto future = Bytes(file);
 	ASSERT_GT(future.size(), 64u);
-	future[63] = 9; // SQLite database header bytes 60–63 contain the big-endian user_version.
+	future[63] = 99; // SQLite database header bytes 60–63 contain the big-endian user_version.
 	for (auto const& bytes : {future, std::string("damaged library"), std::string{}}) {
 		Put(file, bytes);
 		EXPECT_ANY_THROW({ Index index(file); });
@@ -388,8 +392,9 @@ TEST_F(workbench_storage, portable_roots_share_one_database_and_keep_library_dat
 
 // The library version this build writes, and how to take a current library back to an earlier one for the upgrade
 // tests of older versions.
-std::string const current_version = "8";
-std::string const undo_v8 = "DROP TABLE browser_consents; ";
+std::string const current_version = "9";
+std::string const undo_v9 = "DROP TABLE downloads; ";
+std::string const undo_v8 = undo_v9 + "DROP TABLE browser_consents; ";
 std::string const undo_v7 = undo_v8 + "DROP TABLE credential_cleanup; DROP TABLE sensitive_files; "
 	"ALTER TABLE account_profiles DROP COLUMN auth_source; ALTER TABLE account_profiles DROP COLUMN persistence; "
 	"ALTER TABLE account_profiles DROP COLUMN browser; ALTER TABLE account_profiles DROP COLUMN state; "
@@ -2810,6 +2815,8 @@ protected:
 		return frame;
 	}
 	void TearDown() override {
+		// Downloads a failed test left running end before their windows go.
+		WorkbenchDownloadQueue::ShutdownAll();
 		for (auto& frame : frames) if (frame && !frame->IsClosing()) frame->Destroy();
 		wxTheApp->ProcessPendingEvents();
 		wxTheApp->ProcessIdle();
@@ -2876,6 +2883,7 @@ protected:
 
 struct InputDialogs : wxModalDialogHook {
 	Path directory;
+	Path file; // for file pickers, when it differs from the directory
 	wxString name;
 	int answer = wxID_OK;
 	int directory_count = 0, name_count = 0;
@@ -2902,16 +2910,28 @@ struct InputDialogs : wxModalDialogHook {
 	std::vector<wxString> undo_questions;
 	// The accounts page and the browser choice, driven by the test; the item picked in each single choice; the answer
 	// to the Q07 question, whether to tick "do not ask again", and each question and failure shown.
-	std::function<int(wxDialog*)> accounts, browser_source;
+	std::function<int(wxDialog*)> accounts, browser_source, download_new;
 	std::vector<int> single_choices;
 	int consent_answer = wxID_YES;
 	bool consent_remember = false;
 	std::vector<wxString> consents, browser_failures;
 	std::function<void(wxArrayInt&)> multi_choice;
+	// The backup options and library backups dialogs, driven by the test; the answers to the restore questions.
+	std::function<int(wxDialog*)> backup_options, library_backups;
+	int restore_answer = wxID_CANCEL, library_restore_answer = wxID_YES;
+	std::vector<wxString> restores;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
+		if (dialog->GetName() == "workbench-backup" && backup_options) return backup_options(dialog);
+		if (dialog->GetName() == "workbench-library-backups" && library_backups) return library_backups(dialog);
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog);
+		    message && (message->GetCaption() == "Restore Backup" || message->GetCaption() == "Restore Library")) {
+			restores.push_back(message->GetMessage() + "\n" + message->GetExtendedMessage());
+			return message->GetCaption() == "Restore Library" ? library_restore_answer : restore_answer;
+		}
 		if (dialog->GetName() == "workbench-accounts" && accounts) return accounts(dialog);
 		if (dialog->GetName() == "workbench-browser-source" && browser_source) return browser_source(dialog);
+		if (dialog->GetName() == "workbench-download-new" && download_new) return download_new(dialog);
 		if (auto ask = dynamic_cast<wxRichMessageDialog*>(dialog); ask && ask->GetCaption() == "Read Browser Cookies") {
 			consents.push_back(ask->GetMessage() + "\n" + ask->GetExtendedMessage());
 			ask->ShowCheckBox(ask->GetCheckBoxText(), consent_remember);
@@ -2983,7 +3003,7 @@ struct InputDialogs : wxModalDialogHook {
 			return answer;
 		}
 		if (auto picker = dynamic_cast<wxFileDialog*>(dialog)) {
-			picker->SetPath(to_wx(directory));
+			picker->SetPath(to_wx(file.empty() ? directory : file));
 			for (int i = 0; i < 250 && picker->GetPath().empty(); ++i) { wxYield(); wxMilliSleep(10); }
 			return answer;
 		}
@@ -3684,6 +3704,7 @@ TEST_F(workbench_home, removal_defaults_for_projects_and_files_persist_separatel
 	Click(page, "workbench-move-files");
 	ASSERT_EQ(1u, dialogs.conflicts.size()) << status->GetLabelText();
 	EXPECT_TRUE(dialogs.conflicts[0].StartsWith("Move Conflict"));
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Moved"); })) << status->GetLabelText();
 	EXPECT_TRUE(Names(list).empty());
 	EXPECT_EQ("new b", Bytes(project.root / "video/b.srt"));
 	EXPECT_EQ("a", Bytes(project.root / "video/a.srt"));
@@ -3931,11 +3952,14 @@ TEST_F(workbench_home, move_folder_lists_outside_media_and_moves_the_project_aft
 	EXPECT_TRUE(fs::exists(project.root));
 	dialogs.move_answer = wxID_YES;
 	Click(frame, "workbench-move-folder");
+	auto status = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-status"));
+	// The move runs in the background; the window stays usable and the move can be cancelled meanwhile.
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Moved to"); })) << status->GetLabelText();
 	EXPECT_FALSE(fs::exists(project.root));
 	EXPECT_EQ(project.id, Open(root / "dest/Alpha").id);
 	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(root / "dest/Alpha"))) << details->GetLabelText();
-	auto status = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-status"));
-	EXPECT_TRUE(status->GetLabelText().StartsWith("Moved to")) << status->GetLabelText();
+	EXPECT_FALSE(frame->FindWindow("workbench-cancel-background")->IsShown());
+	EXPECT_TRUE(frame->FindWindow("workbench-move-folder")->IsEnabled());
 }
 
 TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {
@@ -4116,4 +4140,852 @@ TEST_F(workbench_home, accounts_are_authorized_from_a_cookie_file_or_a_browser_p
 	EXPECT_EQ("1 browser profile will ask again.", status);
 	Index index(database);
 	EXPECT_FALSE(index.BrowserConsent("firefox", profile, ""));
+}
+
+TEST(workbench_downloads, progress_details_and_errors_are_read_from_yt_dlp_output) {
+	auto p = ParseDownloadLine("[wb-progress] 1048576 4194304 NA 524288.5 6");
+	ASSERT_TRUE(p.progress);
+	EXPECT_EQ(1048576, p.progress->downloaded);
+	EXPECT_EQ(4194304, p.progress->total);
+	EXPECT_FALSE(p.progress->estimated);
+	EXPECT_DOUBLE_EQ(524288.5, p.progress->speed);
+	EXPECT_EQ(6, p.progress->eta);
+	auto estimate = ParseDownloadLine("[wb-progress] 10 NA 2000.0 NA NA");
+	EXPECT_EQ(2000, estimate.progress->total);
+	EXPECT_TRUE(estimate.progress->estimated);
+	EXPECT_EQ(-1, estimate.progress->eta);
+	auto post = ParseDownloadLine("[wb-process] started FFmpegMerger");
+	EXPECT_EQ(DownloadProgress::Processing, post.progress->phase);
+	EXPECT_EQ("FFmpegMerger", post.progress->processor);
+	auto info = ParseDownloadLine("[wb-info] BiliBili\tBV1xx411c7mD\tmp4\t标题 with\ttab");
+	ASSERT_TRUE(info.info);
+	EXPECT_EQ("BV1xx411c7mD", info.info->id);
+	EXPECT_EQ("标题 with\ttab", info.info->title);
+	EXPECT_EQ("/s/media.mp4", *ParseDownloadLine("[wb-file] /s/media.mp4").file);
+	EXPECT_FALSE(ParseDownloadLine("[download] 10% of 1MiB").progress);
+
+	using P = DownloadProblem;
+	auto classify = [](std::string line) { return ClassifyDownloadErrors({"WARNING: x", line}); };
+	EXPECT_EQ(P::None, ClassifyDownloadErrors({"WARNING: only a warning"}));
+	EXPECT_EQ(P::Network, classify("ERROR: [youtube] abc: Unable to download webpage: <urlopen error timed out>"));
+	EXPECT_EQ(P::Network, classify("ERROR: unable to download video data: HTTP Error 503: Service Unavailable"));
+	EXPECT_EQ(P::SignIn, classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser"));
+	EXPECT_EQ(P::SignIn, classify("ERROR: [BiliBili] 1: This video is for members only"));
+	EXPECT_EQ(P::Unavailable, classify("ERROR: [youtube] abc: Private video"));
+	EXPECT_EQ(P::Unsupported, classify("ERROR: Unsupported URL: https://example.org/"));
+	EXPECT_EQ(P::Space, classify("ERROR: unable to write data: [Errno 28] No space left on device"));
+	EXPECT_EQ(P::Tool, classify("ERROR: Postprocessing: ffprobe and ffmpeg not found"));
+	EXPECT_EQ(P::Failed, classify("ERROR: something new"));
+	EXPECT_EQ(P::SignIn, ClassifyDownloadErrors({"ERROR: timed out", "ERROR: Sign in to confirm your age"}));
+	EXPECT_EQ("network", DownloadProblemId(P::Network));
+	EXPECT_EQ(P::SignIn, ParseDownloadProblem("sign_in"));
+	EXPECT_EQ("ERROR: https://example.org/a?… failed", RedactLine("ERROR: https://example.org/a?token=SECRET failed"));
+}
+
+TEST(workbench_downloads, addresses_archive_names_and_folders_are_checked) {
+	EXPECT_EQ("bilibili", CheckAddress(" https://www.bilibili.com/video/BV1xx?p=2 ").site);
+	EXPECT_EQ("youtube", CheckAddress("https://youtu.be/abc").site);
+	EXPECT_EQ("niconico", CheckAddress("https://www.nicovideo.jp/watch/sm9").site);
+	EXPECT_EQ("", CheckAddress("http://example.org/v").site);
+	EXPECT_EQ("", CheckAddress("https://evilbilibili.com/v").site);
+	for (auto bad : {"", "ftp://x/y", "file:///etc/passwd", "https://a b/", "https://x/\nhttps://y/", "https://user:pw@bilibili.com/",
+	                 "javascript:alert(1)", "https:///nohost"})
+		EXPECT_THROW(CheckAddress(bad), std::runtime_error) << bad;
+
+	ArchiveFields f{"02", "片名: 第二话?", "Bilibili", "BV1xx", "系列甲"};
+	auto const pattern = std::string("E{episode} - {title} [{site}-{id}]");
+	EXPECT_EQ("E02 - 片名_ 第二话_ [Bilibili-BV1xx].mp4", ArchiveName(pattern, f, "mp4"));
+	auto single = f; single.episode.clear(); single.series.clear();
+	EXPECT_EQ("片名_ 第二话_ [Bilibili-BV1xx].mkv", ArchiveName(pattern, single, "mkv"));
+	auto bare = single; bare.title.clear();
+	EXPECT_EQ("[Bilibili-BV1xx].webm", ArchiveName(pattern, bare, "webm"));
+	EXPECT_EQ("_CON.mp4", ArchiveName("{title}", {"", "CON", "", "", ""}, "mp4"));
+	auto long_name = ArchiveName("{title}", {"", std::string(100, 'x') + std::string(100, '\xE5') , "", "", ""}, "mp4");
+	EXPECT_LE(long_name.size(), 184u);
+	EXPECT_EQ(Path("video/Bilibili"), ArchiveFolder(Path("video"), ArchiveRule::Platform, f));
+	EXPECT_EQ(Path("video/系列甲"), ArchiveFolder(Path("video"), ArchiveRule::Series, f));
+	EXPECT_EQ(Path("video/系列甲/02"), ArchiveFolder(Path("video"), ArchiveRule::Episode, f));
+	EXPECT_THROW(ArchiveFolder(Path("video"), ArchiveRule::Episode, single), std::runtime_error);
+
+	auto cookies = ParseCookieFile("# Netscape HTTP Cookie File\n"
+		".bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\ts1\n"
+		"www.bilibili.com\tFALSE\t/\tFALSE\t0\thostonly\th\n"
+		".bilibili.com\tTRUE\t/x/\tFALSE\t0\tpathed\tp\n");
+	EXPECT_EQ("SESSDATA=s1; pathed=p", CookieHeader(cookies, "https://api.bilibili.com/x/web-interface/nav"));
+	EXPECT_EQ("hostonly=h", CookieHeader(cookies, "http://www.bilibili.com/"));
+	EXPECT_EQ("", CookieHeader(cookies, "https://bilibili.com.example/"));
+}
+
+TEST(workbench_downloads, each_site_is_checked_for_a_sign_in_without_following_redirects) {
+	auto bili = *FindSite("bilibili"), yt = *FindSite("youtube"), nico = *FindSite("niconico");
+	auto cookies = ParseCookieFile("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\ts1\n");
+	std::vector<WebRequest> sent;
+	auto answer = [&](WebResponse response) {
+		return [&, response](WebRequest const& r, std::stop_token) { sent.push_back(r); return response; };
+	};
+	EXPECT_EQ(SignIn::SignedIn, CheckSignIn(bili, cookies, answer({200, "{\"code\":0,\"data\":{\"isLogin\":true}}", "", ""})).result);
+	ASSERT_EQ(1u, sent.size());
+	EXPECT_EQ("https://api.bilibili.com/x/web-interface/nav", sent[0].url);
+	EXPECT_EQ("SESSDATA=s1", sent[0].cookie_header);
+	EXPECT_EQ(SignIn::SignedOut, CheckSignIn(bili, cookies, answer({200, "{\"code\":-101,\"data\":{\"isLogin\":false}}", "", ""})).result);
+	auto offline = CheckSignIn(bili, cookies, answer({0, "", "", "Could not resolve host"}));
+	EXPECT_EQ(SignIn::Unknown, offline.result);
+	EXPECT_FALSE(offline.answered);
+	EXPECT_EQ(SignIn::Unknown, CheckSignIn(bili, cookies, answer({412, "blocked", "", ""})).result);
+	// Cookies of another site are never sent: the check does not even ask.
+	auto before = sent.size();
+	EXPECT_EQ(SignIn::SignedOut, CheckSignIn(yt, cookies, answer({200, "", "", ""})).result);
+	EXPECT_EQ(before, sent.size());
+
+	EXPECT_EQ(SignIn::SignedOut, ReadSignIn(yt, {303, "", "https://accounts.google.com/ServiceLogin?continue=x", ""}).result);
+	EXPECT_EQ(SignIn::SignedIn, ReadSignIn(yt, {200, "ytcfg.set({\"LOGGED_IN\":true})", "", ""}).result);
+	EXPECT_EQ(SignIn::SignedIn, ReadSignIn(nico, {200, "{\"meta\":{\"status\":200},\"data\":{\"user\":{\"id\":1}}}", "", ""}).result);
+	EXPECT_EQ(SignIn::SignedOut, ReadSignIn(nico, {401, "{\"meta\":{\"status\":401}}", "", ""}).result);
+	EXPECT_EQ("6", SignInRequest(nico, {}).headers.at(0).second);
+}
+
+namespace {
+// A stand-in yt-dlp for downloads: it records its arguments, input and cookie file, then behaves as told. The
+// staging folder is the first --paths value; the file it writes there is media.<ext>.
+ToolSet FakeDownloader(Path const& folder, std::string const& behaviour) {
+	fs::create_directories(folder);
+	auto path = folder / "yt-dlp";
+	Put(path, "#!/bin/sh\n"
+		"[ \"$1\" = --version ] && { echo 2026.08.19; exit 0; }\n"
+		"log=\"" + (folder / "runs.log").string() + "\"\n"
+		"echo \"ARGS $*\" >> \"$log\"\n"
+		"read url; echo \"URL $url\" >> \"$log\"\n"
+		"stage=''; cookies=''; prev=''\n"
+		"for a in \"$@\"; do\n"
+		"  [ \"$prev\" = --paths ] && [ -z \"$stage\" ] && stage=$a\n"
+		"  [ \"$prev\" = --cookies ] && cookies=$a\n"
+		"  prev=$a\n"
+		"done\n"
+		"[ -n \"$cookies\" ] && { echo \"COOKIES $(cut -f6 \"$cookies\" | grep -v '^#' | tr '\\n' ' ')\" >> \"$log\"; echo \"COOKIEFILE $cookies\" >> \"$log\"; }\n"
+		+ behaviour + "\n");
+	fs::permissions(path, fs::perms::owner_all);
+	ToolSet tools;
+	tools.yt_dlp.tool = Tool::YtDlp;
+	tools.yt_dlp.path = path;
+	tools.yt_dlp.version = "2026.08.19";
+	return tools;
+}
+std::string const downloads_ok =
+	"printf '[wb-info] BiliBili\\tBV1ab\\tmp4\\t第二话\\n'\n"
+	"printf '[wb-progress] 512 1024 NA 100.0 5\\n'\n"
+	"printf '[wb-process] started FFmpegMerger\\n'\n"
+	"printf 'video bytes' > \"$stage/media.mp4\"\n"
+	"echo \"[wb-file] $stage/media.mp4\"\n";
+}
+
+TEST_F(workbench_storage, a_download_is_run_archived_by_its_rule_and_registered_in_its_project) {
+	auto series = Create(root, "系列甲", Kind::Series, DefaultFolders(Kind::Series));
+	auto project = CreateEpisodeProject(series, "第二集", folders);
+	Index index(root / "machine" / "workbench.sqlite");
+	index.Remember(series);
+	index.Remember(project);
+	series = index.AddEpisode(series, project, "02");
+	DownloadEnvironment env;
+	env.tools = FakeDownloader(root / "bin", downloads_ok);
+	env.private_area = PrivateArea(root / "machine" / "workbench.sqlite");
+	DownloadRequest request;
+	request.project_id = project.id;
+	request.url = "https://www.bilibili.com/video/BV1ab?token=SECRET";
+	request.rule = "episode";
+	auto id = index.QueueDownload(request);
+	EXPECT_EQ((std::vector<std::string>{id}), index.ReadyDownloads(0));
+	auto claim = index.ClaimDownload(id, 0);
+	ASSERT_TRUE(claim);
+	EXPECT_FALSE(index.ClaimDownload(id, 0)) << "an attempt is claimed once";
+	std::vector<DownloadProgress> seen;
+	auto ended = RunDownload(index, *claim, env, [&](std::string const&, DownloadProgress const& p) { seen.push_back(p); });
+	EXPECT_EQ("archiving", ended.state) << ended.reason;
+	EXPECT_EQ("downloaded", ended.stage);
+	EXPECT_EQ("第二话", ended.title);
+	EXPECT_EQ("BV1ab", ended.source_id);
+	ASSERT_EQ(2u, seen.size());
+	EXPECT_EQ(512, seen[0].downloaded);
+	EXPECT_EQ(DownloadProgress::Processing, seen[1].phase);
+	auto log = detail::ReadBytes(root / "bin" / "runs.log");
+	EXPECT_NE(std::string::npos, log.find("URL https://www.bilibili.com/video/BV1ab?token=SECRET")) << "the address goes by stdin";
+	EXPECT_EQ(std::string::npos, log.substr(0, log.find('\n')).find("SECRET")) << "and never in the arguments";
+	EXPECT_NE(std::string::npos, log.find("--ignore-config --no-plugin-dirs --no-cache-dir --batch-file -"));
+	EXPECT_EQ(std::string::npos, log.find("COOKIES")) << "an anonymous download has no cookies";
+
+	EXPECT_EQ((std::vector<std::string>{id}), index.ReadyDownloads(0));
+	auto done = index.ArchiveDownload(id);
+	EXPECT_EQ("succeeded", done.state) << done.reason;
+	EXPECT_EQ("registered", done.stage);
+	EXPECT_EQ(Path("video/系列甲/02/E02 - 第二话 [Bilibili-BV1ab].mp4"), done.archived);
+	EXPECT_EQ("video bytes", Bytes(project.root / done.archived));
+	EXPECT_FALSE(fs::exists(index.DownloadFolder(id)));
+	auto outputs = index.Outputs(id);
+	ASSERT_EQ(1u, outputs.size());
+	EXPECT_EQ("registered", outputs[0].stage);
+	EXPECT_TRUE(detail::RegisteredPath(Open(project.root), done.archived));
+	EXPECT_TRUE(index.ReadyDownloads(0).empty());
+
+	// A second download of the same item keeps both files.
+	auto again = index.QueueDownload(request);
+	RunDownload(index, *index.ClaimDownload(again, 0), env);
+	EXPECT_EQ(Path("video/系列甲/02/E02 - 第二话 [Bilibili-BV1ab] (2).mp4"), index.ArchiveDownload(again).archived);
+
+	// Rules a project without a series cannot use stop at archiving and say why; the file stays downloaded.
+	auto single = Create(root, "单独项目", Kind::Project, folders);
+	index.Remember(single);
+	request.project_id = single.id;
+	auto lone = index.QueueDownload(request);
+	RunDownload(index, *index.ClaimDownload(lone, 0), env);
+	EXPECT_THROW(index.ArchiveDownload(lone), std::runtime_error);
+	auto waiting = index.GetDownload(lone);
+	EXPECT_EQ("needs_attention", waiting.state);
+	EXPECT_NE(std::string::npos, waiting.reason.find("not an episode")) << waiting.reason;
+	EXPECT_TRUE(fs::exists(waiting.staged));
+}
+
+TEST_F(workbench_storage, a_download_without_a_project_waits_in_the_inbox_until_one_is_chosen) {
+	Index index(root / "machine" / "workbench.sqlite");
+	DownloadEnvironment env;
+	env.tools = FakeDownloader(root / "bin", downloads_ok);
+	env.private_area = PrivateArea(root / "machine" / "workbench.sqlite");
+	auto id = index.QueueDownload({"", "https://www.bilibili.com/video/BV1ab"});
+	auto ended = RunDownload(index, *index.ClaimDownload(id, 0), env);
+	EXPECT_EQ("awaiting_assignment", ended.state);
+	EXPECT_TRUE(detail::ContainsPath(index.InboxFolder(id), ended.staged)) << ended.staged;
+	EXPECT_FALSE(fs::exists(index.DownloadFolder(id)));
+	EXPECT_TRUE(index.ReadyDownloads(0).empty()) << "nothing to do until a project is chosen";
+	auto project = Create(root, "项目", Kind::Project, folders);
+	index.Remember(project);
+	EXPECT_THROW(index.AssignDownload(id, project.id, "nonsense"), std::runtime_error);
+	index.AssignDownload(id, project.id, "platform");
+	auto done = index.ArchiveDownload(id);
+	EXPECT_EQ("succeeded", done.state) << done.reason;
+	EXPECT_EQ(Path("video/Bilibili/第二话 [Bilibili-BV1ab].mp4"), done.archived);
+	EXPECT_FALSE(fs::exists(index.InboxFolder(id)));
+	EXPECT_EQ(project.id, done.project_id);
+}
+
+TEST_F(workbench_storage, a_download_with_an_account_is_checked_with_the_site_first_and_never_falls_back) {
+	auto file = root / "machine" / "workbench.sqlite";
+	Index index(file);
+	FakeKeychain keychain;
+	auto account = index.CreateAccount("bilibili", "主账号");
+	auto cookies = ParseCookieFile("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tsecret-value\n");
+	index.StoreCredential(account.id, cookies, AuthSource::File, Persistence::Session, "", keychain.Keeper());
+	DownloadEnvironment env;
+	env.tools = FakeDownloader(root / "bin", downloads_ok);
+	env.private_area = PrivateArea(file);
+	env.keeper = keychain.Keeper();
+	bool signed_in = false;
+	std::vector<std::string> headers;
+	env.fetch = [&](WebRequest const& r, std::stop_token) {
+		headers.push_back(r.cookie_header);
+		return WebResponse{200, signed_in ? "{\"isLogin\":true}" : "{\"isLogin\":false}", "", ""};
+	};
+	// An account's cookies only go to its own site.
+	EXPECT_THROW(index.QueueDownload({"", "https://www.youtube.com/watch?v=x", account.id}), std::runtime_error);
+	auto id = index.QueueDownload({"", "https://www.bilibili.com/video/BV1ab", account.id});
+
+	auto ended = RunDownload(index, *index.ClaimDownload(id, 0), env);
+	EXPECT_EQ("needs_attention", ended.state);
+	EXPECT_EQ("sign_in", ended.problem);
+	EXPECT_NE(std::string::npos, ended.reason.find("not signed in")) << ended.reason;
+	EXPECT_FALSE(fs::exists(root / "bin" / "runs.log")) << "nothing is downloaded, with or without the account";
+	EXPECT_EQ(AccountState::Expired, index.GetAccount(account.id).state);
+	EXPECT_EQ((std::vector<std::string>{"SESSDATA=secret-value"}), headers);
+
+	signed_in = true;
+	index.RetryDownload(id);
+	ended = RunDownload(index, *index.ClaimDownload(id, 0), env);
+	EXPECT_EQ("awaiting_assignment", ended.state) << ended.reason;
+	EXPECT_EQ(AccountState::Validated, index.GetAccount(account.id).state);
+	auto log = detail::ReadBytes(root / "bin" / "runs.log");
+	EXPECT_NE(std::string::npos, log.find("COOKIES SESSDATA ")) << log;
+	auto at = log.find("COOKIEFILE ") + 11;
+	auto copy = Path(log.substr(at, log.find('\n', at) - at));
+	EXPECT_TRUE(detail::ContainsPath(env.private_area, copy));
+	EXPECT_FALSE(fs::exists(copy)) << "the private copy is gone once the attempt ends";
+	EXPECT_TRUE(fs::is_empty(env.private_area));
+	EXPECT_EQ(std::string::npos, log.find("secret-value"));
+
+	// Unreachable site: a network problem, retried later rather than run without the account.
+	auto second = index.QueueDownload({"", "https://www.bilibili.com/video/BV2", account.id});
+	env.fetch = [](WebRequest const&, std::stop_token) { return WebResponse{0, "", "", "Could not resolve host"}; };
+	ended = RunDownload(index, *index.ClaimDownload(second, 0), env);
+	EXPECT_EQ("queued", ended.state);
+	EXPECT_EQ("network", ended.problem);
+	EXPECT_EQ(1, ended.retries);
+
+	// A cleared account stops its downloads before anything runs.
+	index.ClearCredential(account.id, keychain.Keeper());
+	auto third = index.QueueDownload({"", "https://www.bilibili.com/video/BV3", account.id});
+	ended = RunDownload(index, *index.ClaimDownload(third, 0), env);
+	EXPECT_EQ("needs_attention", ended.state);
+	EXPECT_EQ("sign_in", ended.problem);
+}
+
+TEST_F(workbench_storage, download_failures_are_retried_only_for_the_network_and_cancelling_ends_the_tool) {
+	auto file = root / "machine" / "workbench.sqlite";
+	Index index(file);
+	DownloadEnvironment env;
+	env.private_area = PrivateArea(file);
+	auto run = [&](std::string const& name, std::string const& behaviour, std::string const& id) {
+		env.tools = FakeDownloader(root / name, behaviour);
+		auto claim = index.ClaimDownload(id, 1LL << 40);
+		EXPECT_TRUE(claim) << name;
+		return claim ? RunDownload(index, *claim, env) : DownloadTask{};
+	};
+	auto id = index.QueueDownload({"", "https://www.youtube.com/watch?v=abc"});
+	std::string const offline = "echo 'ERROR: [youtube] abc: Unable to download webpage: timed out' >&2; exit 1";
+	for (int i = 1; i <= 3; ++i) {
+		auto ended = run("net" + std::to_string(i), offline, id);
+		EXPECT_EQ("queued", ended.state);
+		EXPECT_EQ(i, ended.retries);
+		EXPECT_GT(ended.retry_at, detail::Now());
+		EXPECT_TRUE(index.ReadyDownloads(detail::Now()).empty()) << "it waits before trying again";
+	}
+	auto ended = run("net4", offline, id);
+	EXPECT_EQ("failed", ended.state);
+	EXPECT_EQ("network", ended.problem);
+	EXPECT_EQ("ERROR: [youtube] abc: Unable to download webpage: timed out", ended.reason);
+	EXPECT_EQ(4, ended.attempts);
+	index.RetryDownload(id);
+	EXPECT_EQ("queued", index.GetDownload(id).state);
+	EXPECT_EQ(0, index.GetDownload(id).retries);
+
+	ended = run("bot", "echo \"ERROR: [youtube] abc: Sign in to confirm you're not a bot\" >&2; exit 1", id);
+	EXPECT_EQ("needs_attention", ended.state);
+	EXPECT_EQ("sign_in", ended.problem);
+	index.RetryDownload(id);
+	ended = run("gone", "echo 'ERROR: [youtube] abc: Private video' >&2; exit 1", id);
+	EXPECT_EQ("failed", ended.state);
+	EXPECT_EQ("unavailable", ended.problem);
+	index.RetryDownload(id);
+	ended = run("nofile", "exit 0", id);
+	EXPECT_EQ("failed", ended.state);
+	EXPECT_NE(std::string::npos, ended.reason.find("did not name")) << ended.reason;
+	index.RetryDownload(id);
+	ended = run("outside", "printf x > " + (root / "elsewhere.mp4").string() + "; echo '[wb-file] " + (root / "elsewhere.mp4").string() + "'", id);
+	EXPECT_EQ("failed", ended.state) << "a file outside the download folder is not taken";
+
+	// Cancelling a running download ends the tool and removes its partial files; it is not retried.
+	index.RetryDownload(id);
+	env.tools = FakeDownloader(root / "slow", "printf '[wb-progress] 1 100 NA 1 1\\n'; printf part > \"$stage/media.mp4.part\"; sleep 30");
+	auto claim = index.ClaimDownload(id, 0);
+	std::stop_source stop;
+	std::thread later([&] { std::this_thread::sleep_for(std::chrono::milliseconds(500)); index.CancelDownload(id); stop.request_stop(); });
+	auto started = std::chrono::steady_clock::now();
+	ended = RunDownload(index, *claim, env, {}, stop.get_token());
+	later.join();
+	EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(10));
+	EXPECT_EQ("cancelled", ended.state);
+	EXPECT_FALSE(fs::exists(index.DownloadFolder(id)));
+	EXPECT_TRUE(index.ReadyDownloads(0).empty());
+
+	// A queued one is cancelled at once; a crash leaves running attempts interrupted, to be started again.
+	auto queued = index.QueueDownload({"", "https://www.youtube.com/watch?v=q"});
+	EXPECT_EQ("cancelled", index.CancelDownload(queued).state);
+	auto crashed = index.QueueDownload({"", "https://www.youtube.com/watch?v=c"});
+	auto lost = index.ClaimDownload(crashed, 0);
+	index.SetDownloadPhase(*lost, "running");
+	index.RecoverDownloads();
+	EXPECT_EQ("interrupted", index.GetDownload(crashed).state);
+	index.RetryDownload(crashed);
+	EXPECT_EQ("queued", index.GetDownload(crashed).state);
+}
+
+TEST_F(workbench_home, the_download_center_downloads_into_a_project_or_the_inbox_and_offers_the_editor) {
+	auto config_file = root / "config.json";
+	options = std::make_unique<agi::Options>(config_file, GET_DEFAULT_CONFIG(default_config), agi::Options::FLUSH_SKIP);
+	options->Get("App/Auto/Save")->SetBool(false);
+	config::opt = options.get();
+	auto tools = FakeDownloader(root / "bin", downloads_ok);
+	options->Get("Workbench/Tools/yt-dlp")->SetString(tools.yt_dlp.path.string());
+	auto project = Create(root, "下载项目", Kind::Project, folders);
+	auto database = Roots::Resolve(paths).database;
+	auto frame = Launch();
+	InputDialogs dialogs;
+	dialogs.directory = project.root;
+	Click(frame, "workbench-open-project");
+	Click(frame, "workbench-nav-downloads");
+	auto center = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("workbench-downloads"));
+	ASSERT_NE(nullptr, center);
+	auto list = dynamic_cast<wxListView*>(center->FindWindow("workbench-download-list"));
+	auto add = [&](wxString const& urls, wxString const& target) {
+		dialogs.download_new = [&, urls, target](wxDialog* dialog) {
+			dynamic_cast<wxTextCtrl*>(dialog->FindWindow("workbench-download-urls"))->SetValue(urls);
+			auto choice = dynamic_cast<wxChoice*>(dialog->FindWindow("workbench-download-target"));
+			EXPECT_NE(wxNOT_FOUND, choice->FindString(target)) << target;
+			choice->SetSelection(choice->FindString(target));
+			return wxID_OK;
+		};
+		Click(center, "workbench-download-add");
+	};
+	auto state = [&](long row) { return list->GetItemText(row, 2); };
+
+	add("https://www.bilibili.com/video/BV1ab\nnot an address", "下载项目");
+	EXPECT_TRUE(dynamic_cast<wxStaticText*>(center->FindWindow("workbench-download-status"))->GetLabelText().StartsWith("1 download added."));
+	auto all = [&] { return Index(database).Downloads(); };
+	ASSERT_EQ(1u, all().size());
+	auto first = all()[0].id;
+	ASSERT_TRUE(WaitFor([&] { return Index(database).GetDownload(first).state == "succeeded"; })) << Index(database).GetDownload(first).reason;
+	auto done = Index(database).GetDownload(first);
+	EXPECT_EQ(Path("video/Bilibili/第二话 [Bilibili-BV1ab].mp4"), done.archived);
+	EXPECT_TRUE(fs::exists(project.root / done.archived));
+	ASSERT_TRUE(WaitFor([&] { return list->GetItemCount() == 1 && state(0) == "Completed"; }));
+	EXPECT_EQ("第二话", list->GetItemText(0, 0));
+	EXPECT_EQ("下载项目", list->GetItemText(0, 1));
+	auto info = dynamic_cast<wxInfoBar*>(center->FindWindow("workbench-download-info"));
+	ASSERT_TRUE(WaitFor([&] { return info->IsShown(); }));
+	SelectItem(list, 0);
+	EXPECT_TRUE(center->FindWindow("workbench-download-editor")->IsEnabled());
+	EXPECT_FALSE(center->FindWindow("workbench-download-cancel")->IsEnabled());
+
+	// Without a project the file waits in the Inbox until one is chosen.
+	add("https://www.bilibili.com/video/BV2cd", "Inbox (choose a project later)");
+	std::string second;
+	for (auto const& t : all()) if (t.id != first) second = t.id;
+	ASSERT_TRUE(WaitFor([&] { return Index(database).GetDownload(second).state == "awaiting_assignment"; }));
+	ASSERT_TRUE(WaitFor([&] { return list->GetItemCount() == 2 && state(0) == "Downloaded, waiting for a project"; }));
+	EXPECT_EQ("Inbox", list->GetItemText(0, 1));
+	SelectItem(list, 0);
+	EXPECT_TRUE(center->FindWindow("workbench-download-assign")->IsEnabled());
+	dialogs.single_choices = {0, 0};
+	Click(center, "workbench-download-assign");
+	ASSERT_TRUE(WaitFor([&] { return Index(database).GetDownload(second).state == "succeeded"; })) << Index(database).GetDownload(second).reason;
+	EXPECT_EQ(Path("video/Bilibili/第二话 [Bilibili-BV1ab] (2).mp4"), Index(database).GetDownload(second).archived);
+	EXPECT_EQ(project.id, Index(database).GetDownload(second).project_id);
+	center->Close();
+	WorkbenchDownloadQueue::ShutdownAll();
+}
+
+TEST_F(workbench_storage, an_interrupted_archive_takes_up_the_file_it_moved_and_a_restart_cleans_what_finished) {
+	auto project = Create(root, "项目", Kind::Project, folders);
+	auto file = root / "machine" / "workbench.sqlite";
+	Index index(file);
+	index.Remember(project);
+	DownloadEnvironment env;
+	env.tools = FakeDownloader(root / "bin", downloads_ok);
+	env.private_area = PrivateArea(file);
+	auto id = index.QueueDownload({project.id, "https://www.bilibili.com/video/BV1ab"});
+	RunDownload(index, *index.ClaimDownload(id, 0), env);
+	// The file reaches the project, then the run stops before the library records it.
+	{
+		FileHooks hooks;
+		hooks.hooks.step = [](std::string_view step) { if (step == "download_moved") throw std::runtime_error("power cut"); };
+		EXPECT_THROW(index.ArchiveDownload(id), std::runtime_error);
+	}
+	auto moved = Path("video/Bilibili/第二话 [Bilibili-BV1ab].mp4");
+	EXPECT_TRUE(fs::exists(project.root / moved));
+	EXPECT_EQ("needs_attention", index.GetDownload(id).state);
+	index.RetryDownload(id);
+	EXPECT_EQ("archiving", index.GetDownload(id).state) << "the downloaded file is not fetched again";
+	auto done = index.ArchiveDownload(id);
+	EXPECT_EQ("succeeded", done.state) << done.reason;
+	EXPECT_EQ(moved, done.archived) << "the file already there is taken, not copied a second time";
+	size_t files = 0;
+	for (auto const& entry : fs::recursive_directory_iterator(project.root / "video")) files += entry.is_regular_file();
+	EXPECT_EQ(1u, files);
+
+	// Folders of finished downloads go at the next start; those of a download that can go on stay.
+	fs::create_directories(index.DownloadFolder(id) / "parts");
+	auto waiting = index.QueueDownload({project.id, "https://www.bilibili.com/video/BV2"});
+	fs::create_directories(index.DownloadFolder(waiting));
+	Put(index.DownloadFolder(waiting) / "media.mp4.part", "half");
+	fs::create_directories(root / "machine" / "downloads" / detail::NewId());
+	EXPECT_EQ(2, index.CleanDownloadFolders());
+	EXPECT_FALSE(fs::exists(index.DownloadFolder(id)));
+	EXPECT_TRUE(fs::exists(index.DownloadFolder(waiting) / "media.mp4.part"));
+}
+
+TEST_F(workbench_storage, moves_between_drives_report_progress_and_a_cancelled_one_leaves_everything_in_place) {
+	FileHooks hooks;
+	hooks.hooks.same_volume = [](Path const&, Path const&) { return false; };
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "video/a.mkv", "a");
+	Put(project.root / "video/b.mkv", "b");
+	fs::create_directories(root / "dest");
+	Index index(root / "workbench.sqlite");
+	index.Remember(project);
+	auto preview = PreviewFolderMove(project, root / "dest");
+	ASSERT_TRUE(preview.across_volumes);
+	std::stop_source stop;
+	std::vector<std::pair<int64_t, int64_t>> seen;
+	// Stopped after the first file: nothing moves, and no copy is left behind.
+	EXPECT_THROW(index.MoveFolder(preview, stop.get_token(), [&](int64_t done, int64_t total) {
+		seen.emplace_back(done, total);
+		if (done == 1) stop.request_stop();
+	}), agi::UserCancelException);
+	EXPECT_TRUE(fs::exists(project.root / "video/a.mkv"));
+	EXPECT_TRUE(fs::is_empty(root / "dest"));
+	EXPECT_EQ(project.root, index.RegisteredLocation(project.id).root);
+	ASSERT_FALSE(seen.empty());
+	EXPECT_EQ(0, seen.front().first);
+	EXPECT_LE(3, seen.front().second);
+
+	seen.clear();
+	auto moved = index.MoveFolder(preview, {}, [&](int64_t done, int64_t total) { seen.emplace_back(done, total); });
+	EXPECT_EQ(Path(root / "dest/Alpha"), moved.moved.root);
+	EXPECT_EQ(seen.back().second, static_cast<int64_t>(seen.size()));
+
+	// A move of files inside a project between drives stops the same way.
+	auto current = Open(moved.moved.root);
+	std::stop_source halt;
+	halt.request_stop();
+	EXPECT_THROW(index.MoveEntry(current, "video", "audio", NameConflict::Skip, {}, halt.get_token()), agi::UserCancelException);
+	EXPECT_TRUE(fs::exists(current.root / "video/b.mkv"));
+	EXPECT_FALSE(fs::exists(current.root / "audio/video"));
+}
+
+namespace {
+std::set<std::string> ExcludedPaths(BackupPlan const& plan, std::string const& reason) {
+	std::set<std::string> paths;
+	for (auto const& item : plan.excluded) if (item.reason == reason) paths.insert(item.path);
+	return paths;
+}
+std::set<std::string> PlannedPaths(BackupPlan const& plan) {
+	std::set<std::string> paths;
+	for (auto const& file : plan.files) paths.insert(file.path);
+	return paths;
+}
+}
+
+TEST_F(workbench_storage, a_full_backup_leaves_video_out_unless_asked_and_restores_as_a_separate_registered_copy) {
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "subtitles/ep.ass", "[Script Info]\n");
+	Put(project.root / "video/ep.mkv", std::string(1000, 'v'));
+	Put(project.root / "audio/ep.flac", "flac");
+	Put(project.root / "video/.aegisub-1234.tmp", "half");
+	Put(project.root / "video/clip.mp4.part", "half");
+	project = Rename(project, "Alpha 2");
+	fs::create_directories(project.root / "elsewhere/.aeg");
+	Put(project.root / "elsewhere/.aeg/project.json", "{}");
+	fs::create_directories(root / "out");
+	Index index(root / "machine/workbench.sqlite");
+	index.Remember(project);
+
+	auto plan = PlanBackup(project, {});
+	EXPECT_EQ((std::set<std::string>{".aeg/project.json", "audio/ep.flac", "subtitles/ep.ass"}), PlannedPaths(plan));
+	EXPECT_EQ((std::set<std::string>{"video/ep.mkv"}), ExcludedPaths(plan, "video"));
+	EXPECT_EQ((std::set<std::string>{"video/.aegisub-1234.tmp", "video/clip.mp4.part"}), ExcludedPaths(plan, "unfinished"));
+	EXPECT_EQ((std::set<std::string>{".aeg/backups"}), ExcludedPaths(plan, "snapshots"));
+	EXPECT_EQ((std::set<std::string>{"elsewhere"}), ExcludedPaths(plan, "other_project"));
+	EXPECT_EQ(1000 + 4 + 4, plan.excluded_bytes - static_cast<int64_t>(fs::file_size(project.root / ".aeg/backups/config/project-r1.json")) - 2);
+	auto light = PlanBackup(project, {true, false});
+	EXPECT_EQ((std::set<std::string>{".aeg/project.json", "subtitles/ep.ass"}), PlannedPaths(light));
+	auto with_video = PlanBackup(project, {false, true});
+	EXPECT_TRUE(PlannedPaths(with_video).count("video/ep.mkv"));
+
+	// Inside the project is not a place for its backup.
+	EXPECT_ANY_THROW(WriteBackup(project, {}, project.root / "subtitles"));
+	std::vector<std::pair<int64_t, int64_t>> seen;
+	auto written = WriteBackup(project, {}, root / "out", {}, [&](int64_t done, int64_t total) { seen.emplace_back(done, total); });
+	EXPECT_EQ(root / "out", written.package.parent_path());
+	EXPECT_TRUE(written.package.filename().string().starts_with("Alpha-")) << written.package;
+	EXPECT_EQ(3, written.files);
+	ASSERT_FALSE(seen.empty());
+	EXPECT_EQ(seen.back().first, seen.back().second);
+	auto info = InspectBackup(written.package);
+	EXPECT_EQ(project.id, info.id);
+	EXPECT_EQ("Alpha 2", info.name);
+	EXPECT_EQ(project.revision, info.revision);
+	EXPECT_FALSE(info.video);
+	EXPECT_EQ(3, info.files);
+	EXPECT_EQ(5u, info.excluded.size());
+
+	// Restoring beside the original makes a separate copy: new ID, registered, same files, the source untouched.
+	EXPECT_NE("", index.OriginalIdentityBlocker(info));
+	EXPECT_ANY_THROW(index.RestoreBackup(written.package, root / "work", "Alpha copy", RestoreIdentity::Original));
+	EXPECT_ANY_THROW(index.RestoreBackup(written.package, root / "work", "Alpha", RestoreIdentity::NewCopy));
+	auto copy = index.RestoreBackup(written.package, root / "work", "Alpha copy", RestoreIdentity::NewCopy);
+	EXPECT_NE(project.id, copy.id);
+	EXPECT_EQ("Alpha 2", copy.name);
+	EXPECT_EQ(copy.root, index.RegisteredLocation(copy.id).root);
+	EXPECT_EQ(project.root, index.RegisteredLocation(project.id).root);
+	EXPECT_EQ("[Script Info]\n", Bytes(copy.root / "subtitles/ep.ass"));
+	EXPECT_EQ("flac", Bytes(copy.root / "audio/ep.flac"));
+	EXPECT_FALSE(fs::exists(copy.root / "video/ep.mkv"));
+	EXPECT_TRUE(fs::is_directory(copy.root / "video"));
+	EXPECT_TRUE(fs::is_directory(copy.root / "exports"));
+	EXPECT_TRUE(fs::is_directory(copy.root / ".aeg/backups/config"));
+	EXPECT_EQ("restore_backup", HistoryOperation(copy));
+	for (auto const& item : fs::directory_iterator(root / "work"))
+		EXPECT_FALSE(item.path().filename().string().starts_with(".aegisub-")) << item.path();
+}
+
+TEST_F(workbench_storage, a_backup_with_its_own_ids_only_comes_back_for_a_folder_that_is_gone) {
+	fs::create_directories(root / "work");
+	fs::create_directories(root / "restored");
+	auto series = Create(root / "work", "Show", Kind::Series, DefaultFolders(Kind::Series));
+	auto one = CreateEpisodeProject(series, "一", folders);
+	auto two = CreateEpisodeProject(series, "二", folders);
+	Put(one.root / "subtitles/1.ass", "one");
+	Put(two.root / "subtitles/2.ass", "two");
+	Index index(root / "machine/workbench.sqlite");
+	index.Remember(series);
+	series = index.AddEpisode(series, one, "01");
+	series = index.AddEpisode(series, two, "02");
+	fs::create_directories(root / "out");
+	auto written = WriteBackup(series, {}, root / "out");
+	auto info = InspectBackup(written.package);
+	EXPECT_EQ(Kind::Series, info.kind);
+	EXPECT_EQ(2u, info.episode_ids.size());
+
+	// A separate copy of the series gives it and both episodes new IDs that still belong together.
+	auto copy = index.RestoreBackup(written.package, root / "work", "Show copy", RestoreIdentity::NewCopy);
+	EXPECT_NE(series.id, copy.id);
+	ASSERT_EQ(2u, copy.episodes.size());
+	for (auto const& episode : copy.episodes) {
+		EXPECT_NE(one.id, episode.project_id);
+		EXPECT_NE(two.id, episode.project_id);
+		auto child = Open(copy.root / episode.relative);
+		EXPECT_EQ(episode.project_id, child.id);
+		EXPECT_EQ(child.root, index.RegisteredLocation(child.id).root);
+	}
+	EXPECT_EQ(one.root, index.RegisteredLocation(one.id).root);
+
+	// Once the original folder is gone, its own IDs come back with it at the new place.
+	fs::remove_all(series.root);
+	EXPECT_EQ("", index.OriginalIdentityBlocker(info));
+	auto back = index.RestoreBackup(written.package, root / "restored", "Show", RestoreIdentity::Original);
+	EXPECT_EQ(series.id, back.id);
+	EXPECT_EQ(back.root, index.RegisteredLocation(series.id).root);
+	EXPECT_EQ(back.root / one.root.lexically_relative(series.root), index.RegisteredLocation(one.id).root);
+	EXPECT_EQ("two", Bytes(index.RegisteredLocation(two.id).root / "subtitles/2.ass"));
+}
+
+TEST_F(workbench_storage, damaged_or_escaping_backups_are_refused_and_leave_nothing_behind) {
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "subtitles/ab.ass", "subtitle");
+	fs::create_directories(root / "out");
+	fs::create_directories(root / "to");
+	auto written = WriteBackup(project, {}, root / "out");
+	auto bytes = Bytes(written.package);
+	auto variant = [&](std::string const& name, auto change) {
+		auto copy = bytes;
+		change(copy);
+		auto path = root / "out" / name;
+		std::ofstream(path.string(), std::ios::binary) << copy;
+		return path;
+	};
+	// The file's contents changed after the backup was made.
+	auto damaged = variant("damaged.zip", [](std::string& b) { b[b.find("subtitlePK")] = 'S'; });
+	// Its name changed in the entry's own header only.
+	auto renamed = variant("renamed.zip", [](std::string& b) { b[b.find("subtitles/ab.ass")] = 'S'; });
+	EXPECT_ANY_THROW(InspectBackup(renamed));
+	EXPECT_ANY_THROW(RestoreBackup(damaged, root / "to", "x", RestoreIdentity::NewCopy));
+	// An entry renamed to climb out of the folder, in both its headers.
+	auto escaping = variant("escaping.zip", [](std::string& b) {
+		for (size_t at = 0; (at = b.find("subtitles/ab.ass", at)) != std::string::npos; ++at) b.replace(at, 16, "../../../ab.ass_");
+	});
+	EXPECT_ANY_THROW(InspectBackup(escaping));
+	auto truncated = variant("truncated.zip", [](std::string& b) { b.resize(b.size() / 2); });
+	EXPECT_ANY_THROW(InspectBackup(truncated));
+	auto other = variant("other.zip", [](std::string& b) { b = "PK\x03\x04 not a backup"; });
+	EXPECT_ANY_THROW(InspectBackup(other));
+	EXPECT_TRUE(fs::is_empty(root / "to"));
+	EXPECT_FALSE(fs::exists(root / "ab.ass_"));
+}
+
+TEST_F(workbench_storage, a_backup_starts_over_once_when_a_file_changes_and_keeps_nothing_when_it_changes_again) {
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "subtitles/a.ass", "a");
+	Put(project.root / "subtitles/b.ass", "b");
+	fs::create_directories(root / "out");
+	int calls = 0, changes = 1;
+	auto touch = [&](int64_t done, int64_t) {
+		if (done == 0 && calls++ < changes * 10 && changes-- > 0) Put(project.root / "subtitles/b.ass", "changed " + std::to_string(calls));
+	};
+	auto written = WriteBackup(project, {}, root / "out", {}, touch);
+	EXPECT_TRUE(fs::exists(written.package));
+	EXPECT_EQ(1u, std::distance(fs::directory_iterator(root / "out"), fs::directory_iterator{}));
+
+	// Changing on every attempt: nothing is kept, the earlier package stays.
+	auto always = [&](int64_t done, int64_t) { if (done == 0) Put(project.root / "subtitles/b.ass", "again " + std::to_string(++calls)); };
+	EXPECT_ANY_THROW(WriteBackup(project, {}, root / "out", {}, always));
+	EXPECT_EQ(1u, std::distance(fs::directory_iterator(root / "out"), fs::directory_iterator{}));
+	std::stop_source stop;
+	stop.request_stop();
+	EXPECT_THROW(WriteBackup(project, {}, root / "out", stop.get_token()), agi::UserCancelException);
+	EXPECT_EQ(1u, std::distance(fs::directory_iterator(root / "out"), fs::directory_iterator{}));
+}
+
+TEST_F(workbench_storage, configuration_snapshots_keep_the_newest_twenty_and_one_a_day_for_thirty_days) {
+	auto project = Create(root, "Alpha", Kind::Project, folders);
+	auto snapshots = project.root / ".aeg/backups/config";
+	for (int i = 0; i < 25; ++i) project = Rename(project, "Alpha " + std::to_string(i));
+	// Those beyond the newest twenty, all of today, are gone already; older ones are put back with older times.
+	EXPECT_FALSE(fs::exists(snapshots / "project-r5.json"));
+	auto now = std::chrono::file_clock::now();
+	auto age = [&](int revision, std::chrono::hours ago) {
+		auto path = snapshots / ("project-r" + std::to_string(revision) + ".json");
+		Put(path, "{}");
+		fs::last_write_time(path, now - ago);
+	};
+	age(1, std::chrono::hours(24 * 40)); // older than thirty days
+	age(2, std::chrono::hours(24 * 10)); // two on one day: the newer stays
+	age(3, std::chrono::hours(24 * 10));
+	age(4, std::chrono::hours(24 * 5));  // alone on its day
+	project = Rename(project, "Alpha last");
+	std::set<int> kept;
+	for (auto const& item : fs::directory_iterator(snapshots)) {
+		auto name = item.path().filename().string();
+		kept.insert(std::stoi(name.substr(9, name.size() - 14)));
+	}
+	// r7..r26 are the newest twenty; r5 and r6 are from today, which those already cover.
+	std::set<int> expected{3, 4};
+	for (int r = 7; r <= 26; ++r) expected.insert(r);
+	EXPECT_EQ(expected, kept);
+}
+
+TEST_F(workbench_storage, library_backups_are_daily_kept_seven_redact_addresses_and_restore_with_accounts_to_check) {
+	auto file = root / "machine/workbench.sqlite";
+	Index index(file);
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	index.Remember(project);
+	DownloadRequest request;
+	request.project_id = project.id;
+	request.url = "https://www.bilibili.com/video/BV1ab?p=2&token=SECRET&sig=abc";
+	request.rule = "platform";
+	auto task = index.QueueDownload(request);
+	FakeKeychain keychain;
+	auto keeper = keychain.Keeper();
+	auto account = index.CreateAccount("bilibili", "主账号");
+	account = index.StoreCredential(account.id, ParseCookieFile("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tv\n"),
+	                                AuthSource::File, Persistence::Remembered, "", keeper);
+	index.SetAccountState(account.id, account.revision, AccountState::Validated);
+
+	auto manual = index.BackupLibrary();
+	EXPECT_EQ("manual", manual.kind);
+	EXPECT_EQ(file.parent_path() / "backups", manual.file.parent_path().parent_path());
+	auto raw = Bytes(manual.file);
+	EXPECT_EQ(std::string::npos, raw.find("SECRET"));
+	EXPECT_NE(std::string::npos, raw.find("p=2&token=&sig="));
+
+	// The first start of a day makes one; later starts that day do not.
+	ASSERT_TRUE(index.DailyBackup());
+	EXPECT_FALSE(index.DailyBackup());
+	// Of eight daily backups the oldest goes.
+	auto backups = file.parent_path() / "backups";
+	for (int day = 1; day <= 7; ++day) {
+		auto folder = backups / ("daily-2026010" + std::to_string(day) + "-000000-x");
+		fs::create_directories(folder);
+		fs::copy_file(manual.file, folder / "workbench.sqlite3");
+		fs::last_write_time(folder / "workbench.sqlite3", std::chrono::file_clock::now() - std::chrono::hours(24 * (day + 1)));
+	}
+	for (auto const& backup : index.LibraryBackups())
+		if (backup.kind == "daily" && backup.created_at > detail::Now() - 3600) fs::remove_all(backup.file.parent_path()); // today's
+
+	ASSERT_TRUE(index.DailyBackup());
+	int daily = 0;
+	for (auto const& backup : index.LibraryBackups()) daily += backup.kind == "daily";
+	EXPECT_EQ(7, daily);
+	EXPECT_FALSE(fs::exists(backups / "daily-20260107-000000-x"));
+
+	// Restoring brings back what the backup held; accounts must be checked again.
+	auto later = Create(root / "work", "Beta", Kind::Project, folders);
+	index.Remember(later);
+	index.RestoreLibrary(manual.file);
+	EXPECT_ANY_THROW(index.RegisteredLocation(later.id));
+	EXPECT_EQ(project.root, index.RegisteredLocation(project.id).root);
+	EXPECT_EQ(AccountState::NeedsReauth, index.GetAccount(account.id).state);
+	EXPECT_EQ(task, index.GetDownload(task).id);
+	bool before_restore = false;
+	for (auto const& backup : index.LibraryBackups()) before_restore |= backup.kind == "before-restore";
+	EXPECT_TRUE(before_restore);
+	Put(root / "not-a-library", "text");
+	EXPECT_ANY_THROW(index.RestoreLibrary(root / "not-a-library"));
+}
+
+TEST(workbench_backup, sensitive_query_values_are_removed_and_the_rest_kept) {
+	EXPECT_EQ("https://a.example/v?id=1", detail::RedactSensitiveQuery("https://a.example/v?id=1"));
+	EXPECT_EQ("https://a.example/v?id=1&Token=&x=2#t=3", detail::RedactSensitiveQuery("https://a.example/v?id=1&Token=abc&x=2#t=3"));
+	EXPECT_EQ("https://a.example/v", detail::RedactSensitiveQuery("https://a.example/v"));
+	EXPECT_EQ("https://a.example/v?sig", detail::RedactSensitiveQuery("https://a.example/v?sig"));
+}
+
+TEST_F(workbench_home, a_project_is_backed_up_in_the_background_restored_as_a_copy_and_the_library_backed_up_daily) {
+	fs::create_directories(root / "work");
+	fs::create_directories(root / "out");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "subtitles/ep.ass", "[Script Info]\n");
+	Put(project.root / "video/ep.mkv", std::string(2048, 'v'));
+	auto frame = Launch();
+	{
+		InputDialogs dialogs;
+		dialogs.directory = project.root;
+		Click(frame, "workbench-open-project");
+	}
+	auto status = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-status"));
+	InputDialogs dialogs;
+	wxString summary, light_summary;
+	dialogs.backup_options = [&](wxDialog* dialog) {
+		summary = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-backup-summary"))->GetLabelText();
+		auto light = dynamic_cast<wxRadioButton*>(dialog->FindWindow("workbench-backup-light"));
+		light->SetValue(true);
+		wxCommandEvent event(wxEVT_RADIOBUTTON, light->GetId());
+		event.SetEventObject(light);
+		light->ProcessWindowEvent(event);
+		light_summary = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-backup-summary"))->GetLabelText();
+		EXPECT_FALSE(dialog->FindWindow("workbench-backup-video")->IsEnabled());
+		dynamic_cast<wxRadioButton*>(dialog->FindWindow("workbench-backup-full"))->SetValue(true);
+		return wxID_OK;
+	};
+	dialogs.directory = root / "out";
+	Click(frame, "workbench-backup");
+	EXPECT_TRUE(summary.StartsWith("2 files")) << summary;
+	EXPECT_TRUE(summary.Contains("video files: 1")) << summary;
+	EXPECT_TRUE(light_summary.StartsWith("2 files")) << light_summary;
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Backed up"); })) << status->GetLabelText();
+	EXPECT_TRUE(status->GetLabelText().StartsWith("Backed up 2 files")) << status->GetLabelText();
+	Path package;
+	for (auto const& item : fs::directory_iterator(root / "out")) package = Path(item.path());
+	ASSERT_FALSE(package.empty());
+	EXPECT_FALSE(frame->FindWindow("workbench-cancel-background")->IsShown());
+
+	// A library backup from before the copy, made a minute earlier so it is the oldest.
+	auto database = Roots::Resolve(paths).database;
+	auto before_copy = Index(database).BackupLibrary();
+	fs::last_write_time(before_copy.file, std::chrono::file_clock::now() - std::chrono::minutes(1));
+
+	// The original is still there, so only a separate copy is offered; it lands beside, under a free name.
+	dialogs.file = package;
+	dialogs.directory = root / "work";
+	dialogs.restore_answer = wxID_OK;
+	Click(frame, "workbench-nav-restore");
+	ASSERT_EQ(1u, dialogs.restores.size());
+	EXPECT_TRUE(dialogs.restores[0].StartsWith("Restore Alpha from its backup of ")) << dialogs.restores[0];
+	EXPECT_TRUE(dialogs.restores[0].Contains("Video files are not in it.")) << dialogs.restores[0];
+	EXPECT_TRUE(dialogs.restores[0].Contains("is still at")) << dialogs.restores[0];
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Restored to"); })) << status->GetLabelText();
+	auto copy = Open(root / "work/Alpha (2)");
+	EXPECT_NE(project.id, copy.id);
+	EXPECT_EQ("[Script Info]\n", Bytes(copy.root / "subtitles/ep.ass"));
+	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
+	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(copy.root))) << details->GetLabelText();
+
+	// Opening the workbench backed the library up; one more by hand, then the one from before the copy is restored.
+	std::vector<wxString> kinds;
+	dialogs.library_backups = [&](wxDialog* dialog) {
+		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-library-backup-list"));
+		for (long i = 0; i < list->GetItemCount(); ++i) kinds.push_back(list->GetItemText(i, 1));
+		EXPECT_FALSE(dialog->FindWindow("workbench-library-restore")->IsEnabled());
+		Click(dialog, "workbench-library-backup-now");
+		EXPECT_EQ(static_cast<int>(kinds.size()) + 1, list->GetItemCount());
+		SelectItem(list, list->GetItemCount() - 1); // the oldest
+		Click(dialog, "workbench-library-restore");
+		EXPECT_TRUE(dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-library-backup-status"))->GetLabelText().StartsWith("The library was restored"));
+		return wxID_CLOSE;
+	};
+	Click(frame, "workbench-nav-library-backups");
+	EXPECT_EQ((std::vector<wxString>{"Daily", "Made by hand"}), kinds);
+	EXPECT_ANY_THROW(Index(database).RegisteredLocation(copy.id));
+	EXPECT_EQ(project.root, Index(database).RegisteredLocation(project.id).root);
+	ASSERT_EQ(2u, dialogs.restores.size());
+	EXPECT_TRUE(dialogs.restores[1].StartsWith("Replace the library")) << dialogs.restores[1];
 }

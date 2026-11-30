@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_accounts_page.h"
 #include "workbench_browser.h"
+#include "workbench_download.h"
+#include "workbench_web.h"
 #include "workbench_keychain.h"
 #include "workbench_tool_settings.h"
 #include "compat.h"
@@ -295,6 +297,29 @@ class Accounts final : public wxDialog {
 		Reload();
 		Say(_("Account deleted."));
 	}
+	// Asks the site whether the authorization is signed in, and records the answer.
+	void CheckSite() {
+		auto a = Selected();
+		if (!a || !a->has_credential) { Say(_("Choose an authorized account first.")); return; }
+		auto id = a->id;
+		auto fetch = WorkbenchWebFetch();
+		Say(_("Checking with the site…"));
+		auto running = std::async(std::launch::async, [this, id, fetch] {
+			Index own(database);
+			return CheckAccount(own, id, keeper, fetch);
+		});
+		{
+			wxWindowDisabler disable;
+			while (running.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) wxYield();
+		}
+		auto check = running.get();
+		Reload(id);
+		switch (check.result) {
+		case SignIn::SignedIn: Say(_("The site confirms the sign-in.") + " " + to_wx(check.detail)); break;
+		case SignIn::SignedOut: Say(_("The site says this authorization is not signed in. Authorize the account again.") + " " + to_wx(check.detail)); break;
+		case SignIn::Unknown: Say(_("The sign-in could not be confirmed.") + " " + to_wx(check.detail)); break;
+		}
+	}
 	void Permissions() {
 		auto consents = index.BrowserConsents();
 		if (consents.empty()) {
@@ -350,6 +375,7 @@ public:
 		button(_("Rename…"), "workbench-account-rename", &Accounts::Rename);
 		button(_("Import Cookie File…"), "workbench-account-import-file", &Accounts::ImportFile);
 		button(_("Read from Browser…"), "workbench-account-read-browser", &Accounts::ReadBrowser);
+		button(_("Check Sign-in"), "workbench-account-check", &Accounts::CheckSite);
 		button(_("Clear Authorization…"), "workbench-account-clear", &Accounts::Clear);
 		button(_("Delete…"), "workbench-account-delete", &Accounts::Remove);
 		retry = new wxButton(this, wxID_ANY, _("Retry Cleanup"));

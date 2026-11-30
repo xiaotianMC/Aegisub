@@ -209,6 +209,8 @@ aegisub_src = files(
     'workbench_keychain.cpp',
     'workbench_accounts_page.cpp',
     'workbench_tool_settings.cpp',
+    'workbench_downloads_page.cpp',
+    'workbench_web.cpp',
     'visual_feature.cpp',
     'visual_tool.cpp',
     'visual_tool_clip.cpp',

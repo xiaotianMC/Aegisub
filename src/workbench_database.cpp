@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_internal.h"
+#include "workbench_download.h"
+#include "workbench_backup.h"
 #include <libaegisub/exception.h>
 #include <libaegisub/io.h>
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <fstream>
 #include <array>
 #include <limits>
 #include <map>
@@ -85,7 +88,7 @@ void CheckReserved(sqlite3* db, std::string const& id, Path const& root = {}) {
 }
 
 void CheckInactive(sqlite3* db, std::string const& id) {
-	auto active = Prepare(db, "SELECT 1 FROM tasks WHERE project_id=? AND state IN ('registering','running','downloading','archiving') LIMIT 1");
+	auto active = Prepare(db, "SELECT 1 FROM tasks WHERE project_id=? AND state IN ('registering','resolving','running','postprocessing','verifying','archiving') LIMIT 1");
 	Bind(active, 1, id);
 	if (Row(active)) throw Error("Stop the active task before removing this project.");
 }
@@ -100,7 +103,19 @@ void Detach(sqlite3* db, std::string const& id) {
 	Update(db, "UPDATE locations SET last_root=root,root=NULL,generation=generation+1 WHERE id=?", {id});
 }
 
-constexpr int app_id = 0x41454757, schema_version = 8;
+constexpr int app_id = 0x41454757, schema_version = 9;
+// What a download needs beyond its task: the address, the archive rule and name, what the site said the item is,
+// how far it got and why it last stopped.
+char const* const add_downloads = R"sql(
+CREATE TABLE downloads(task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(task_id),
+ url TEXT NOT NULL, site TEXT NOT NULL, rule TEXT NOT NULL CHECK(rule IN ('platform','series','episode')), name_template TEXT NOT NULL,
+ extractor TEXT NOT NULL DEFAULT '', source_id TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '',
+ stage TEXT NOT NULL DEFAULT 'none' CHECK(stage IN ('none','partial','downloaded','archived','registered')),
+ staged TEXT NOT NULL DEFAULT '', archived TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '',
+ attempts INTEGER NOT NULL DEFAULT 0, retries INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+ downloaded INTEGER NOT NULL DEFAULT -1, total INTEGER NOT NULL DEFAULT -1);
+PRAGMA user_version=9;
+)sql";
 // Browser profiles the user allowed to be read without asking each time (Q07); removing a row takes it back.
 char const* const add_browser_consents = R"sql(
 CREATE TABLE browser_consents(browser TEXT NOT NULL, profile TEXT NOT NULL, container TEXT NOT NULL,
@@ -242,7 +257,9 @@ void ValidateTables(sqlite3* db) {
 	     "SELECT account_id,site,name,secret_ref,credential_revision,auth_source,persistence,browser,state,checked_at,binding,"
 	     "scope_domains,cookie_count,login_cookie,login_expires FROM account_profiles LIMIT 0",
 	     "SELECT secret_ref,account_id,revision,since FROM credential_cleanup LIMIT 0",
-	     "SELECT browser,profile,container,granted_at FROM browser_consents LIMIT 0", "SELECT path,added_at FROM sensitive_files LIMIT 0",
+	     "SELECT browser,profile,container,granted_at FROM browser_consents LIMIT 0",
+	     "SELECT task_id,url,site,rule,name_template,extractor,source_id,title,ext,stage,staged,archived,problem,attempts,retries,"
+	     "retry_at,downloaded,total FROM downloads LIMIT 0", "SELECT path,added_at FROM sensitive_files LIMIT 0",
 	     "SELECT task_id,project_id,name,source_kind,auth_mode,account_id,state,cancel_requested,reason,created_at,updated_at FROM tasks LIMIT 0",
 	     "SELECT attempt_id,task_id,account_id,credential_revision,state,started_at,finished_at FROM attempts LIMIT 0",
 	     "SELECT output_id,task_id,asset_id,path,size,sha256,file_id,stage FROM outputs LIMIT 0",
@@ -298,6 +315,7 @@ Index::Index(Path const& database) : file(database) {
 			Sql(raw, add_search_keys);
 			Sql(raw, add_account_details);
 			Sql(raw, add_browser_consents);
+			Sql(raw, add_downloads);
 		}
 		else if (identity == app_id && version >= 1 && version < schema_version) {
 			Prepare(raw, "SELECT id,kind,name,root FROM locations LIMIT 0");
@@ -308,7 +326,8 @@ Index::Index(Path const& database) : file(database) {
 			if (version < 5) Sql(raw, add_folder_removals);
 			if (version < 6) Sql(raw, add_search_keys);
 			if (version < 7) Sql(raw, add_account_details);
-			Sql(raw, add_browser_consents);
+			if (version < 8) Sql(raw, add_browser_consents);
+			Sql(raw, add_downloads);
 		}
 		else if (identity != app_id || version != schema_version)
 			throw Error("Unrecognized or damaged workbench database: " + database.string());
@@ -773,7 +792,7 @@ void Index::Relocate(Manifest const& found, Location const& expected) {
 	write.Commit();
 }
 
-FolderMoveOutcome Index::MoveFolder(FolderMovePreview const& preview, std::stop_token stop) {
+FolderMoveOutcome Index::MoveFolder(FolderMovePreview const& preview, std::stop_token stop, CopyProgress const& progress) {
 	CheckLocation();
 	auto const& folder = preview.folder;
 	if (CheckPlacement(folder).state != Placement::Registered) throw Error("Register this folder here before moving it.");
@@ -799,7 +818,7 @@ FolderMoveOutcome Index::MoveFolder(FolderMovePreview const& preview, std::stop_
 			Update(db.get(), "UPDATE locations SET root=?,generation=generation+1 WHERE id=?", {root.string(), id});
 		Remember(moved);
 		write.Commit();
-	}, stop);
+	}, stop, progress);
 }
 
 EpisodePlacement Index::PlaceEpisodes(Manifest const& series) {
@@ -1143,14 +1162,14 @@ Manifest Index::RenameEntry(Manifest const& project, Path const& relative, std::
 }
 
 MoveOutcome Index::MoveEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
-                             std::function<bool(Path const&)> const& in_use) {
+                             std::function<bool(Path const&)> const& in_use, std::stop_token stop, CopyProgress const& progress) {
 	CheckLocation();
 	ConfirmLocation(db.get(), project);
 	CheckReserved(db.get(), project.id, project.root);
 	ResumeFileOperations(project);
 	CheckUnfinishedOutputs(db.get(), project.id, relative);
 	if (conflict == NameConflict::Replace) CheckUnfinishedOutputs(db.get(), project.id, folder / relative.filename());
-	auto result = workbench::MoveEntry(project, relative, folder, conflict, in_use);
+	auto result = workbench::MoveEntry(project, relative, folder, conflict, in_use, stop, progress);
 	if (result.moved) {
 		MoveIndexed(db.get(), project, relative, *result.moved);
 		RecordLeft(project, result.left);
@@ -1982,5 +2001,630 @@ std::vector<BrowserConsentEntry> Index::BrowserConsents() const {
 void Index::RevokeBrowserConsent(std::string const& browser, Path const& profile, std::string const& container) {
 	CheckLocation();
 	Update(db.get(), "DELETE FROM browser_consents WHERE browser=? AND profile=? AND container=?", {browser, profile.string(), container});
+}
+
+// ---- Downloads --------------------------------------------------------------------------------------------------------
+
+bool DownloadTask::Active() const {
+	return state == "resolving" || state == "running" || state == "postprocessing" || state == "verifying" ||
+	       state == "archiving" || state == "registering";
+}
+
+namespace {
+constexpr char download_columns[] =
+	"SELECT t.task_id,coalesce(t.project_id,''),coalesce(l.name,''),t.name,coalesce(t.account_id,''),d.url,d.site,d.rule,"
+	"d.name_template,t.state,t.reason,d.problem,d.extractor,d.source_id,d.title,d.ext,d.stage,d.staged,d.archived,"
+	"d.attempts,d.retries,d.retry_at,d.downloaded,d.total,t.created_at,t.updated_at,t.cancel_requested "
+	"FROM tasks t JOIN downloads d ON d.task_id=t.task_id LEFT JOIN locations l ON l.id=t.project_id ";
+DownloadTask ReadDownload(Statement const& row) {
+	DownloadTask t;
+	t.id = Text(row, 0); t.project_id = Text(row, 1); t.project_name = Text(row, 2); t.name = Text(row, 3);
+	t.account_id = Text(row, 4); t.url = Text(row, 5); t.site = Text(row, 6); t.rule = Text(row, 7);
+	t.name_template = Text(row, 8); t.state = Text(row, 9); t.reason = Text(row, 10); t.problem = Text(row, 11);
+	t.extractor = Text(row, 12); t.source_id = Text(row, 13); t.title = Text(row, 14); t.ext = Text(row, 15);
+	t.stage = Text(row, 16); t.staged = Path(Text(row, 17)); t.archived = Path(Text(row, 18));
+	t.attempts = Number(row, 19); t.retries = Number(row, 20); t.retry_at = Number(row, 21);
+	t.downloaded = Number(row, 22); t.total = Number(row, 23); t.created_at = Number(row, 24); t.updated_at = Number(row, 25);
+	t.cancel_requested = Number(row, 26) != 0;
+	return t;
+}
+DownloadTask LoadDownload(sqlite3* db, std::string const& id) {
+	auto stmt = Prepare(db, (std::string(download_columns) + "WHERE t.task_id=?").c_str());
+	Bind(stmt, 1, id);
+	if (!Row(stmt)) throw Error("The download no longer exists");
+	return ReadDownload(stmt);
+}
+void SetTask(sqlite3* db, std::string const& id, std::string const& state, std::string const& reason) {
+	auto set = Prepare(db, "UPDATE tasks SET state=?,reason=?,updated_at=? WHERE task_id=?");
+	Bind(set, 1, state); Bind(set, 2, reason); Bind(set, 3, Now()); Bind(set, 4, id);
+	Done(set);
+}
+void EndAttempt(sqlite3* db, std::string const& attempt, std::string const& state) {
+	auto end = Prepare(db, "UPDATE attempts SET state=?,finished_at=? WHERE attempt_id=? AND finished_at IS NULL");
+	Bind(end, 1, state); Bind(end, 2, Now()); Bind(end, 3, attempt);
+	Done(end);
+}
+// The waits before automatic retries of a network failure: one, five, then fifteen minutes.
+int64_t RetryWait(int64_t retry) { return retry <= 1 ? 60 : retry == 2 ? 300 : 900; }
+}
+
+Path Index::DownloadFolder(std::string const& id) const {
+	if (!ValidId(id)) throw Error("Invalid download");
+	return file.parent_path() / "downloads" / id;
+}
+Path Index::InboxFolder(std::string const& id) const {
+	if (!ValidId(id)) throw Error("Invalid download");
+	return file.parent_path() / "inbox" / id;
+}
+
+std::string Index::QueueDownload(DownloadRequest const& request) {
+	CheckLocation();
+	auto address = CheckAddress(request.url);
+	if (!ParseArchiveRule(request.rule)) throw Error("Unknown archive rule");
+	if (request.name_template.empty() || request.name_template.find_first_of("/\\") != std::string::npos)
+		throw Error("The file name pattern cannot be empty or contain folders.");
+	Transaction write(db.get());
+	if (!request.project_id.empty()) {
+		auto project = CurrentProject(db.get(), request.project_id);
+		CheckReserved(db.get(), project.id);
+	}
+	std::string auth = "anonymous";
+	if (!request.account_id.empty()) {
+		auto account = GetAccount(request.account_id);
+		auto site = FindSite(account.site);
+		// An account's cookies only ever go to its own site.
+		if (!site || address.site != account.site)
+			throw Error("This address is not on " + (site ? site->name : account.site) + ", the account's site. Choose another account or download without one.");
+		auth = "account";
+	}
+	auto id = NewId();
+	auto name = address.url.size() > 120 ? address.url.substr(0, 120) + "…" : address.url;
+	auto task = Prepare(db.get(), "INSERT INTO tasks(task_id,project_id,name,source_kind,auth_mode,account_id,state,created_at,updated_at) "
+	                    "VALUES(?1,nullif(?2,''),?3,'web',?4,nullif(?5,''),'queued',?6,?6)");
+	Bind(task, 1, id); Bind(task, 2, request.project_id); Bind(task, 3, name); Bind(task, 4, auth);
+	Bind(task, 5, request.account_id); Bind(task, 6, Now());
+	Done(task);
+	auto details = Prepare(db.get(), "INSERT INTO downloads(task_id,url,site,rule,name_template) VALUES(?,?,?,?,?)");
+	Bind(details, 1, id); Bind(details, 2, address.url); Bind(details, 3, address.site); Bind(details, 4, request.rule);
+	Bind(details, 5, request.name_template);
+	Done(details);
+	write.Commit();
+	return id;
+}
+
+std::vector<DownloadTask> Index::Downloads(int offset, int count, std::string const& project_id) const {
+	CheckLocation();
+	Page(offset, count);
+	auto stmt = Prepare(db.get(), (std::string(download_columns) +
+		"WHERE (?3='' OR t.project_id=?3) ORDER BY (t.state IN ('succeeded','cancelled')),t.created_at DESC,t.rowid DESC LIMIT ?1 OFFSET ?2").c_str());
+	Bind(stmt, 1, count); Bind(stmt, 2, offset); Bind(stmt, 3, project_id);
+	std::vector<DownloadTask> result;
+	while (Row(stmt)) result.push_back(ReadDownload(stmt));
+	return result;
+}
+
+DownloadTask Index::GetDownload(std::string const& id) const {
+	CheckLocation();
+	return LoadDownload(db.get(), id);
+}
+
+std::vector<std::string> Index::ReadyDownloads(int64_t now) const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT t.task_id FROM tasks t JOIN downloads d ON d.task_id=t.task_id "
+	                    "WHERE t.cancel_requested=0 AND ((t.state='queued' AND d.retry_at<=?) OR t.state IN ('archiving','registering')) "
+	                    "ORDER BY t.state='queued',t.created_at,t.rowid");
+	Bind(stmt, 1, now);
+	std::vector<std::string> ids;
+	while (Row(stmt)) ids.push_back(Text(stmt, 0));
+	return ids;
+}
+
+std::optional<DownloadClaim> Index::ClaimDownload(std::string const& id, int64_t now) {
+	CheckLocation();
+	Transaction write(db.get());
+	auto task = LoadDownload(db.get(), id);
+	if (task.state != "queued" || task.cancel_requested || task.retry_at > now) return std::nullopt;
+	if (!task.project_id.empty()) CheckReserved(db.get(), task.project_id);
+	DownloadClaim claim{task, NewId(), -1};
+	if (!task.account_id.empty()) claim.revision = GetAccount(task.account_id).revision;
+	auto attempt = Prepare(db.get(), "INSERT INTO attempts(attempt_id,task_id,account_id,credential_revision,state,started_at) "
+	                       "VALUES(?,?,nullif(?,''),?,'resolving',?)");
+	Bind(attempt, 1, claim.attempt); Bind(attempt, 2, id); Bind(attempt, 3, task.account_id);
+	if (claim.revision >= 0) Bind(attempt, 4, claim.revision);
+	else sqlite3_bind_null(attempt.get(), 4);
+	Bind(attempt, 5, Now());
+	Done(attempt);
+	SetTask(db.get(), id, "resolving", "");
+	Update(db.get(), "UPDATE downloads SET attempts=attempts+1,problem='',downloaded=-1,total=-1 WHERE task_id=?", {id});
+	write.Commit();
+	claim.task.state = "resolving";
+	++claim.task.attempts;
+	return claim;
+}
+
+void Index::SetDownloadPhase(DownloadClaim const& claim, std::string const& state) {
+	CheckLocation();
+	if (state != "running" && state != "postprocessing" && state != "verifying") throw Error("Unknown download phase");
+	Transaction write(db.get());
+	Update(db.get(), "UPDATE tasks SET state=?,updated_at=CAST(strftime('%s','now') AS INTEGER) "
+	                 "WHERE task_id=? AND state IN ('resolving','running','postprocessing','verifying')", {state, claim.task.id});
+	Update(db.get(), "UPDATE attempts SET state=? WHERE attempt_id=? AND finished_at IS NULL", {state, claim.attempt});
+	write.Commit();
+}
+
+void Index::RecordDownloadInfo(std::string const& id, std::string const& extractor, std::string const& source_id,
+                               std::string const& title, std::string const& ext) {
+	CheckLocation();
+	auto clip = [](std::string const& text, size_t limit) {
+		if (text.size() <= limit) return text;
+		size_t cut = limit;
+		while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
+		return text.substr(0, cut);
+	};
+	Transaction write(db.get());
+	Update(db.get(), "UPDATE downloads SET extractor=?,source_id=?,title=?,ext=? WHERE task_id=?",
+	       {clip(extractor, 100), clip(source_id, 200), clip(title, 500), clip(ext, 16), id});
+	if (!title.empty()) Update(db.get(), "UPDATE tasks SET name=? WHERE task_id=?", {clip(title, 200), id});
+	write.Commit();
+}
+
+void Index::RecordDownloadProgress(std::string const& id, int64_t downloaded, int64_t total) {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "UPDATE downloads SET downloaded=?,total=?,stage=CASE WHEN stage='none' AND ?>0 THEN 'partial' ELSE stage END WHERE task_id=?");
+	Bind(stmt, 1, downloaded); Bind(stmt, 2, total); Bind(stmt, 3, downloaded); Bind(stmt, 4, id);
+	Done(stmt);
+}
+
+DownloadTask Index::FinishDownload(DownloadClaim const& claim, DownloadEnd const& end) {
+	CheckLocation();
+	Transaction write(db.get());
+	auto task = LoadDownload(db.get(), claim.task.id);
+	auto const& id = task.id;
+	if (end.cancelled || task.cancel_requested) {
+		EndAttempt(db.get(), claim.attempt, "cancelled");
+		SetTask(db.get(), id, "cancelled", "");
+	}
+	else if (end.problem.empty() && !end.file.empty()) {
+		EndAttempt(db.get(), claim.attempt, "succeeded");
+		Update(db.get(), "UPDATE downloads SET stage='downloaded',staged=?,problem='',retries=0 WHERE task_id=?", {end.file.string(), id});
+		SetTask(db.get(), id, task.project_id.empty() ? "awaiting_assignment" : "archiving", "");
+	}
+	else {
+		auto problem = end.problem.empty() ? std::string("failed") : end.problem;
+		EndAttempt(db.get(), claim.attempt, "failed");
+		Update(db.get(), "UPDATE downloads SET problem=? WHERE task_id=?", {problem, id});
+		if (problem == "network" && task.retries < end.max_retries) {
+			auto retry = task.retries + 1;
+			auto stmt = Prepare(db.get(), "UPDATE downloads SET retries=?,retry_at=? WHERE task_id=?");
+			Bind(stmt, 1, retry); Bind(stmt, 2, Now() + RetryWait(retry)); Bind(stmt, 3, id);
+			Done(stmt);
+			SetTask(db.get(), id, "queued", end.reason);
+		}
+		else {
+			// Problems the user can act on wait for them; the rest have failed.
+			bool attention = problem == "sign_in" || problem == "space" || problem == "tool";
+			SetTask(db.get(), id, attention ? "needs_attention" : "failed", end.reason);
+		}
+	}
+	write.Commit();
+	return LoadDownload(db.get(), id);
+}
+
+namespace {
+// Whether two files hold the same bytes, read a piece at a time.
+bool SameContents(Path const& a, Path const& b) {
+	std::ifstream first(a.c_str(), std::ios::binary), second(b.c_str(), std::ios::binary);
+	if (!first || !second) return false;
+	std::vector<char> x(1 << 20), y(1 << 20);
+	for (;;) {
+		first.read(x.data(), x.size());
+		second.read(y.data(), y.size());
+		if (first.gcount() != second.gcount() || !std::equal(x.begin(), x.begin() + first.gcount(), y.begin())) return false;
+		if (!first || !second) return !first && !second;
+	}
+}
+// The episode label and series name of a project that is an episode, for archive rules and names.
+ArchiveFields Fields(Manifest const& project, DownloadTask const& task) {
+	ArchiveFields fields;
+	fields.title = task.title.empty() ? task.source_id : task.title;
+	fields.id = task.source_id;
+	auto site = FindSite(task.site);
+	fields.site = site ? site->name : task.extractor;
+	if (auto series = ParentSeries(project)) {
+		fields.series = series->name;
+		for (auto const& e : series->episodes)
+			if (e.project_id == project.id) fields.episode = e.label;
+	}
+	return fields;
+}
+}
+
+DownloadTask Index::ArchiveDownload(std::string const& id, std::stop_token stop) {
+	CheckLocation();
+	auto task = GetDownload(id);
+	if (task.state != "archiving" && task.state != "registering") throw Error("This download is not ready to be archived.");
+	if (task.project_id.empty()) throw Error("Choose the project for this download first.");
+	try {
+		auto project = CurrentProject(db.get(), task.project_id);
+		CheckReserved(db.get(), project.id);
+		Path relative = task.archived;
+		if (task.stage == "downloaded") {
+			// Put the file in the project under a name no other file has, then record where it went.
+			std::error_code ec;
+			if (!fs::is_regular_file(task.staged, ec) || Linked(task.staged))
+				throw Error("The downloaded file is missing. Download it again: " + task.staged.string());
+			auto fields = Fields(project, task);
+			auto video = project.folders.contains("video") ? project.folders.at("video") : std::string("video");
+			auto rule = *ParseArchiveRule(task.rule);
+			auto folder = ArchiveFolder(Path(video), rule, fields);
+			auto name = ArchiveName(task.name_template, fields, task.ext.empty() ? task.staged.extension().string().substr(1) : task.ext);
+			auto directory = ProjectFile(project, folder);
+			fs::create_directories(directory);
+			if (Linked(directory)) throw Error("The archive folder is a link: " + directory.string());
+			// The copy has a name of its own task, so one an interruption left is found and replaced.
+			auto temporary = directory / (".aegisub-" + id + ".tmp");
+			fs::remove(temporary, ec);
+			auto staged_size = fs::file_size(task.staged);
+			Path target;
+			// A target recorded by an earlier run that got as far as moving the file is taken as it is.
+			if (!task.archived.empty()) {
+				auto earlier = ProjectFile(project, task.archived);
+				if (fs::is_regular_file(earlier, ec) && !Linked(earlier) && fs::file_size(earlier, ec) == staged_size &&
+				    !RegisteredPath(project, task.archived) && SameContents(earlier, task.staged))
+					target = earlier;
+			}
+			if (target.empty()) {
+				for (int n = 1; target.empty(); ++n) {
+					auto candidate = Path(directory / Numbered(name, false, n));
+					if (!PathOccupied(candidate)) target = candidate;
+					if (n > 999) throw Error("Too many files with this name in " + directory.string());
+				}
+				// Where the file is going is recorded before it goes there.
+				Update(db.get(), "UPDATE downloads SET archived=? WHERE task_id=?",
+				       {Path(target.lexically_relative(project.root)).generic_string(), id});
+				CopyContents(task.staged, temporary, stop);
+				if (fs::file_size(temporary) != staged_size) {
+					fs::remove(temporary, ec);
+					throw Error("The copy in the project does not match the download.");
+				}
+				if (!MoveNoReplace(temporary, target)) {
+					fs::remove(temporary, ec);
+					throw Error("Another file took the name meant for the download. Retry to choose another: " + target.string());
+				}
+				if (file_operation_hooks.step) file_operation_hooks.step("download_moved");
+			}
+			relative = Path(target.lexically_relative(project.root));
+			auto fingerprint = HashFile(project, relative, stop);
+			Transaction write(db.get());
+			auto output = Prepare(db.get(), "INSERT INTO outputs(output_id,task_id,asset_id,path,size,sha256,file_id,stage) VALUES(?,?,?,?,?,?,?,'archived')");
+			Bind(output, 1, NewId()); Bind(output, 2, id); Bind(output, 3, NewId()); Bind(output, 4, relative.generic_string());
+			Bind(output, 5, fingerprint.stamp.bytes); Bind(output, 6, fingerprint.sha256); Bind(output, 7, fingerprint.stamp.identity);
+			Done(output);
+			Update(db.get(), "UPDATE downloads SET stage='archived',archived=? WHERE task_id=?", {relative.generic_string(), id});
+			SetTask(db.get(), id, "registering", "");
+			write.Commit();
+			RecordImported(project, {{relative, fingerprint.stamp.bytes}});
+		}
+		if (task.stage != "registered") {
+			// Registers each archived output as an asset of the project, as a local registration does.
+			auto outputs = Outputs(id, 0, 100);
+			for (auto const& out : outputs) {
+				if (out.stage == "registered") continue;
+				auto fingerprint = HashFile(project, out.relative, stop);
+				if (fingerprint.sha256 != out.sha256 || fingerprint.stamp.bytes != out.bytes)
+					throw Error("The archived file changed before it was registered: " + out.relative.string());
+				{
+					Transaction mark(db.get());
+					auto pending = Prepare(db.get(), "INSERT INTO pending_steps VALUES(?,'register_existing',?) ON CONFLICT(output_id) DO NOTHING");
+					Bind(pending, 1, out.id); Bind(pending, 2, Now()); Done(pending);
+					mark.Commit();
+				}
+				bool published = PublishAsset(project, id, out, fingerprint.stamp, false);
+				Transaction complete(db.get());
+				if (published) Update(db.get(), "UPDATE outputs SET stage='registered' WHERE output_id=?", {out.id});
+				Update(db.get(), "DELETE FROM pending_steps WHERE output_id=?", {out.id});
+				complete.Commit();
+			}
+			Transaction done(db.get());
+			Update(db.get(), "UPDATE downloads SET stage='registered',staged='' WHERE task_id=?", {id});
+			SetTask(db.get(), id, "succeeded", "");
+			done.Commit();
+		}
+		std::error_code ec;
+		if (!task.staged.empty()) fs::remove_all(task.staged.parent_path(), ec);
+	}
+	catch (agi::UserCancelException const&) {
+		throw;
+	}
+	catch (std::exception const& e) {
+		Transaction failed(db.get());
+		Update(db.get(), "UPDATE downloads SET problem='archive' WHERE task_id=?", {id});
+		SetTask(db.get(), id, "needs_attention", e.what());
+		failed.Commit();
+		throw;
+	}
+	return GetDownload(id);
+}
+
+void Index::AssignDownload(std::string const& id, std::string const& project_id, std::string const& rule) {
+	CheckLocation();
+	if (!ParseArchiveRule(rule)) throw Error("Unknown archive rule");
+	Transaction write(db.get());
+	auto task = LoadDownload(db.get(), id);
+	if (task.state != "awaiting_assignment" && !(task.state == "needs_attention" && task.stage == "downloaded"))
+		throw Error("Only a downloaded file waiting in the Inbox can be given a project.");
+	auto project = CurrentProject(db.get(), project_id);
+	CheckReserved(db.get(), project.id);
+	if (!task.account_id.empty()) {
+		// The account's tasks stay with it; nothing changes there.
+	}
+	Update(db.get(), "UPDATE tasks SET project_id=? WHERE task_id=?", {project_id, id});
+	Update(db.get(), "UPDATE downloads SET rule=? WHERE task_id=?", {rule, id});
+	SetTask(db.get(), id, "archiving", "");
+	write.Commit();
+}
+
+DownloadTask Index::CancelDownload(std::string const& id) {
+	CheckLocation();
+	Transaction write(db.get());
+	auto task = LoadDownload(db.get(), id);
+	if (task.Finished()) return task;
+	if (task.state == "paused_project") throw Error("Register the original project before changing this task.");
+	if (task.state == "archiving" || task.state == "registering") {
+		// A file on its way into the project finishes first; cancelling it now could leave it half recorded.
+		throw Error("The file is being put into the project. Wait for it to finish, then remove it from the project if it is not wanted.");
+	}
+	Update(db.get(), "UPDATE tasks SET cancel_requested=1 WHERE task_id=?", {id});
+	bool running = task.state == "resolving" || task.state == "running" || task.state == "postprocessing" || task.state == "verifying";
+	if (!running) SetTask(db.get(), id, "cancelled", "");
+	write.Commit();
+	if (!running) {
+		std::error_code ec;
+		fs::remove_all(DownloadFolder(id), ec);
+		if (task.stage == "downloaded") fs::remove_all(InboxFolder(id), ec);
+	}
+	return LoadDownload(db.get(), id);
+}
+
+void Index::RetryDownload(std::string const& id) {
+	CheckLocation();
+	Transaction write(db.get());
+	auto task = LoadDownload(db.get(), id);
+	if (task.state != "failed" && task.state != "needs_attention" && task.state != "cancelled" && task.state != "interrupted")
+		throw Error("Only a stopped download can be started again.");
+	std::error_code ec;
+	bool have_file = (task.stage == "downloaded" && fs::is_regular_file(task.staged, ec)) || task.stage == "archived";
+	Update(db.get(), "UPDATE tasks SET cancel_requested=0 WHERE task_id=?", {id});
+	Update(db.get(), "UPDATE downloads SET retries=0,retry_at=0,problem='' WHERE task_id=?", {id});
+	if (have_file) SetTask(db.get(), id, task.project_id.empty() ? "awaiting_assignment" : "archiving", "");
+	else {
+		Update(db.get(), "UPDATE downloads SET stage='none',staged='' WHERE task_id=? AND stage IN ('none','partial','downloaded')", {id});
+		SetTask(db.get(), id, "queued", "");
+	}
+	write.Commit();
+}
+
+int64_t Index::CleanDownloadFolders() {
+	CheckLocation();
+	std::error_code ec;
+	auto root = file.parent_path() / "downloads";
+	if (!fs::is_directory(root, ec)) return 0;
+	std::vector<Path> folders;
+	for (auto const& entry : fs::directory_iterator(root, ec))
+		if (entry.is_directory(ec) && !entry.is_symlink(ec)) folders.push_back(Path(entry.path()));
+	int64_t removed = 0;
+	for (auto const& folder : folders) {
+		auto id = folder.filename().string();
+		auto stmt = Prepare(db.get(), "SELECT t.state FROM tasks t JOIN downloads d ON d.task_id=t.task_id WHERE t.task_id=?");
+		Bind(stmt, 1, id);
+		// Partial files of a download that can still go on are kept; those of a finished or unknown one go.
+		if (Row(stmt)) {
+			auto state = Text(stmt, 0);
+			if (state != "succeeded" && state != "cancelled") continue;
+		}
+		else if (!ValidId(id)) continue;
+		fs::remove_all(folder, ec);
+		if (!fs::exists(folder, ec)) ++removed;
+	}
+	return removed;
+}
+
+void Index::RecoverDownloads() {
+	CheckLocation();
+	WriteLock owner(file.parent_path() / "downloads.lock", true);
+	if (!owner.Acquired()) return; // another instance runs them
+	Transaction write(db.get());
+	Sql(db.get(), "UPDATE attempts SET state='interrupted',finished_at=CAST(strftime('%s','now') AS INTEGER) "
+	              "WHERE finished_at IS NULL AND task_id IN (SELECT task_id FROM tasks WHERE source_kind='web' "
+	              "AND state IN ('resolving','running','postprocessing','verifying'));"
+	              "UPDATE tasks SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'interrupted' END,"
+	              "updated_at=CAST(strftime('%s','now') AS INTEGER) "
+	              "WHERE source_kind='web' AND state IN ('resolving','running','postprocessing','verifying')");
+	write.Commit();
+}
+}
+
+// ---- Library backups ---------------------------------------------------------------------------------------------
+namespace workbench {
+namespace {
+Path LibraryBackupFolder(Path const& database) {
+	auto backups = database.parent_path() / "backups";
+	if (Linked(backups)) throw Error("Linked database backup directory");
+	fs::create_directories(backups);
+	return backups;
+}
+std::string LibraryBackupKind(std::string const& folder) {
+	for (char const* kind : {"daily", "manual", "before-restore"})
+		if (folder.starts_with(std::string(kind) + "-")) return kind;
+	if (folder.starts_with("before-v")) return "migration";
+	return {};
+}
+// A workbench library that SQLite reads as whole, of this or an older version.
+int CheckLibraryFile(sqlite3* db) {
+	auto check = Prepare(db, "PRAGMA quick_check");
+	if (!Row(check) || Text(check, 0) != "ok") throw Error("The library backup is damaged.");
+	if (Scalar(db, "PRAGMA application_id") != app_id) throw Error("This is not a workbench library.");
+	auto version = Scalar(db, "PRAGMA user_version");
+	if (version < 1) throw Error("This is not a workbench library.");
+	if (version > schema_version) throw Error("This library backup was made by a newer version. Update Aegisub to restore it.");
+	return version;
+}
+void CopyDatabase(sqlite3* from, sqlite3* to) {
+	auto backup = sqlite3_backup_init(to, "main", from, "main");
+	if (!backup) throw Error(sqlite3_errmsg(to));
+	int copied = sqlite3_backup_step(backup, -1);
+	int finished = sqlite3_backup_finish(backup);
+	if (copied != SQLITE_DONE || finished != SQLITE_OK) throw Error(std::string("Could not copy the library: ") + sqlite3_errmsg(to));
+}
+}
+
+LibraryBackup Index::BackupLibrary(std::string const& kind) {
+	CheckLocation();
+	if (kind != "daily" && kind != "manual" && kind != "before-restore") throw Error("Unknown library backup kind");
+	auto now = Now();
+	auto directory = LibraryBackupFolder(file) / (kind + "-" + LocalStamp(now) + "-" + NewId().substr(0, 8));
+	if (!fs::create_directory(directory)) throw Error("Cannot reserve the library backup directory");
+	auto copy = directory / "workbench.sqlite3";
+	try {
+		auto target = Connect(copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+		CopyDatabase(db.get(), target.get());
+		// Pages the change frees are overwritten and the file rebuilt, so the old text is not left in it.
+		Sql(target.get(), "PRAGMA secure_delete=ON");
+		// Addresses can carry a token of the site in their query; the copy keeps the address without it.
+		// A web task is named after its address too.
+		for (auto [select, update] : {std::pair{"SELECT task_id,url FROM downloads", "UPDATE downloads SET url=? WHERE task_id=?"},
+		                              std::pair{"SELECT task_id,name FROM tasks WHERE source_kind='web'", "UPDATE tasks SET name=? WHERE task_id=?"}}) {
+			std::vector<std::pair<std::string, std::string>> redacted;
+			auto rows = Prepare(target.get(), select);
+			while (Row(rows)) {
+				auto url = Text(rows, 1), safe = RedactSensitiveQuery(url);
+				if (safe != url) redacted.emplace_back(Text(rows, 0), safe);
+			}
+			rows.reset();
+			for (auto const& [id, url] : redacted) Update(target.get(), update, {url, id});
+		}
+		Sql(target.get(), "VACUUM");
+		CheckLibraryFile(target.get());
+	}
+	catch (...) {
+		std::error_code ignored;
+		fs::remove_all(directory, ignored);
+		throw;
+	}
+	return {copy, kind, now, static_cast<int64_t>(fs::file_size(copy))};
+}
+
+std::vector<LibraryBackup> Index::LibraryBackups() const {
+	CheckLocation();
+	std::vector<LibraryBackup> result;
+	auto backups = file.parent_path() / "backups";
+	std::error_code error;
+	if (!fs::is_directory(backups) || Linked(backups)) return result;
+	for (fs::directory_iterator it(backups, error), end; !error && it != end; it.increment(error)) {
+		auto name = it->path().filename().string();
+		auto kind = LibraryBackupKind(name);
+		Path folder(it->path());
+		Path copy = folder / "workbench.sqlite3";
+		if (kind.empty() || Linked(folder) || !fs::is_regular_file(copy) || Linked(copy)) continue;
+		std::error_code size_error;
+		auto bytes = fs::file_size(copy, size_error);
+		result.push_back({copy, kind, ModifiedAt(copy), size_error ? 0 : static_cast<int64_t>(bytes)});
+	}
+	std::sort(result.begin(), result.end(), [](auto const& a, auto const& b) {
+		return a.created_at != b.created_at ? a.created_at > b.created_at : a.file > b.file;
+	});
+	return result;
+}
+
+std::optional<LibraryBackup> Index::DailyBackup() {
+	CheckLocation();
+	auto today = LocalDay(Now());
+	auto made_today = [&] {
+		for (auto const& backup : LibraryBackups())
+			if (backup.kind == "daily" && LocalDay(backup.created_at) == today) return true;
+		return false;
+	};
+	if (made_today()) return std::nullopt;
+	WriteLock lock(LibraryBackupFolder(file) / "backups.lock", true);
+	if (!lock.Acquired() || made_today()) return std::nullopt;
+	auto made = BackupLibrary("daily");
+	int kept = 0;
+	for (auto const& backup : LibraryBackups()) {
+		if (backup.kind != "daily" || ++kept <= 7) continue;
+		std::error_code ignored;
+		fs::remove_all(backup.file.parent_path(), ignored);
+	}
+	return made;
+}
+
+void Index::RestoreLibrary(Path const& backup) {
+	CheckLocation();
+	if (!fs::is_regular_file(backup) || Linked(backup)) throw Error("Choose a library backup file.");
+	{
+		auto source = Connect(backup, SQLITE_OPEN_READONLY);
+		CheckLibraryFile(source.get());
+	}
+	// An older backup is brought to this version in a copy first, as opening it here would.
+	auto staging = LibraryBackupFolder(file) / (".restore-" + NewId() + ".tmp");
+	if (!fs::create_directory(staging)) throw Error("Cannot prepare the library restore");
+	try {
+		auto copy = staging / "workbench.sqlite";
+		{
+			auto source = Connect(backup, SQLITE_OPEN_READONLY);
+			auto target = Connect(copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+			CopyDatabase(source.get(), target.get());
+		}
+		{ Index migrated(copy); }
+		BackupLibrary("before-restore");
+		{
+			auto source = Connect(copy, SQLITE_OPEN_READONLY);
+			CheckLibraryFile(source.get());
+			CopyDatabase(source.get(), db.get());
+		}
+		// Credentials are not in a backup and may have changed since: every account is checked or authorized again.
+		Transaction write(db.get());
+		Sql(db.get(), "UPDATE account_profiles SET state='needs_reauth' WHERE state<>'revoked'");
+		write.Commit();
+	}
+	catch (...) {
+		std::error_code ignored;
+		fs::remove_all(staging, ignored);
+		throw;
+	}
+	std::error_code ignored;
+	fs::remove_all(staging, ignored);
+	RecoverDownloads();
+}
+
+std::string Index::OriginalIdentityBlocker(BackupInfo const& info) const {
+	CheckLocation();
+	std::vector<std::string> ids{info.id};
+	ids.insert(ids.end(), info.episode_ids.begin(), info.episode_ids.end());
+	for (auto const& id : ids) {
+		auto row = Prepare(db.get(), "SELECT name,root FROM locations WHERE id=? AND root IS NOT NULL");
+		Bind(row, 1, id);
+		if (Row(row) && PathOccupied(Path(Text(row, 1)) / ".aeg"))
+			return Text(row, 0) + " is still at " + Text(row, 1) + ". Restore it as a separate copy, or remove that folder from management first.";
+	}
+	return {};
+}
+
+Manifest Index::RestoreBackup(Path const& package, Path const& parent, std::string const& folder_name, RestoreIdentity identity,
+                              std::stop_token stop, CopyProgress const& progress) {
+	CheckLocation();
+	if (identity == RestoreIdentity::Original) {
+		auto blocker = OriginalIdentityBlocker(InspectBackup(package));
+		if (!blocker.empty()) throw Error(blocker);
+	}
+	auto restored = workbench::RestoreBackup(package, parent, folder_name, identity, stop, progress);
+	auto check = CheckPlacement(restored);
+	switch (check.state) {
+		case Placement::New: Remember(restored); break;
+		case Placement::Moved: Relocate(restored, check.registered); break;
+		case Placement::Detached: RegisterExisting(restored); break;
+		case Placement::Registered: case Placement::Duplicate: break;
+	}
+	if (restored.kind == Kind::Series) PlaceEpisodes(restored);
+	return Open(restored.root);
 }
 }
