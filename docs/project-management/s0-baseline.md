@@ -650,6 +650,19 @@ Windows 回收接口已用 Clang 与 MinGW 交叉编译为 x64 目标文件，�
 
 在 `f432056a2` 加本步改动的构建上，工作台专项 117 项全部通过；全量回归 5 组全部通过：gtest main 80 项、subtitle comparison 454 项、GUI 506 项，共 1040 项（日志 `build-ci/meson-logs/workbench-s8-release.txt`）。libc++ 语法检查与 windows.h 宏检查均通过，`workbench_release.cpp` 用 clang 以 mingw 为目标做了语法检查。Inno 安装器、便携包和发行作业还没有实际运行过；与原版共存、两种手动升级路径和中途中断后的恢复须在 Windows 上实测，第一次打 `aeg-v1.0.0` 标签时才会跑到 CI 的发行作业。
 
+### 桌面探针复测（2026-11-30）
+
+本机没有安装 xdotool，这次把 Ubuntu 的 `xdotool` 与 `libxdo3` 两个包解到临时目录里使用，没有改动系统。探针此前从未真正跑通，修了两处探针自身的问题：
+
+- 文件页自 `814fea65e` 起默认按文件夹浏览，探针改为先切换到“All files”平铺视图，再找已建索引的文件。
+- 探针按英文标签找控件，在中文桌面上 GTK 的“取消”等按钮会被翻译，所以探针现在自己固定 `LANG=C.UTF-8`。
+
+在 `b57f2e9c2` 的构建上：
+
+- `project_restart_probe.py` 的 `--registration`、`--series`、`--unmanage`、`--trash-episode` 和 `--trash-episode --narrow` 全部通过。
+- `startup_probe.py` 测得主窗口首次映射约 540 ms，峰值内存约 180 MB；加 `--open-sample` 也是这个水平。
+- `s0_probe.py` 的 `index` 和 `process` 通过；`download` 需要 yt-dlp，本机没有安装，没有运行。
+
 ### 尚待验收的范围
 
 跨系列复用及多台电脑同时写入列在 Q05。S4 剩下的是桌面探针复测和 Windows、macOS 上的回收与恢复验收。S5 各步均已实现：目录监测与增量索引、普通搜索、外部移动与换机登记、应用内移动项目与系列及媒体路径映射。尚缺 Windows、macOS 与真实跨卷挂载上的实测。在线下载和实际账号接入归 S6。当前下载状态建议可用本机库里的已完成任务验收，使用网络服务的端到端下载仍须在 S6 复测。

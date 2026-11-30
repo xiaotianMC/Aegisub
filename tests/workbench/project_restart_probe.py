@@ -82,6 +82,18 @@ def button(app, label):
     click(app, label, lambda role, text: "button" in role and text == label)
 
 
+def file_view(app, label, current="Folders"):
+    """Switches the project file page from its folder view to another view, such as the flat "All files" list."""
+    views = ["Folders", "All files", "Recent files", "Video files", "Subtitle files"]
+    click(app, "file view choice", lambda role, text: role == "combo box" and text == current)
+    time.sleep(0.5)
+    steps = views.index(label) - views.index(current)
+    for _ in range(abs(steps)):
+        xdo("key", "Down" if steps > 0 else "Up")
+    xdo("key", "Return")
+    wait_for(lambda: widget(app.pid, lambda role, text: role == "combo box" and text == label), "file view " + label, app)
+
+
 def choose_removal(app, choice, scrolled=False):
     """Opens the home page's removal choice and continues with the named option."""
     (scrolled_button if scrolled else button)(app, "Remove…")
@@ -283,6 +295,7 @@ def unmanage_restart(executable, root, env, projects):
                     identity = json.loads(saved)["project_id"]
                     (project / relative).write_bytes(b"retained subtitle")
                     button(app, "Project Files")
+                    file_view(app, "All files")
                     button(app, "Rebuild File Index")
                     click(app, "indexed subtitle", lambda role, text: text == relative)
                     button(app, "Queue Selected Files for Registration")
@@ -353,6 +366,7 @@ def trash_episode_restart(executable, root, env, projects, narrow):
                     click(app, "episode to trash", lambda role, text: text.startswith("01  —  Episode One  —"))
                     button(app, "Open Episode")
                     button(app, "Project Files")
+                    file_view(app, "All files")
                     button(app, "Rebuild File Index")
                     click(app, "indexed subtitle", lambda role, text: text == relative)
                     button(app, "Queue Selected Files for Registration")
@@ -508,6 +522,7 @@ def exercise(executable, root, registration, series, unmanage, trash_episode, na
                     if launch == 1:
                         path.write_text("test input\n", encoding="utf-8")
                         button(app, "Project Files")
+                        file_view(app, "All files")
                         button(app, "Rebuild File Index")
                         click(app, "indexed subtitle", lambda role, text: text == relative)
                         button(app, "Queue Selected Files for Registration")
@@ -584,7 +599,9 @@ if __name__ == "__main__":
             runtime.mkdir(mode=0o700)
             env = dict(os.environ, HOME=temporary, XDG_RUNTIME_DIR=str(runtime), GIO_USE_VFS="local", GVFS_DISABLE_FUSE="1",
                        XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
-                       XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"))
+                       XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"),
+                       # The probe finds controls by their English labels, GTK's stock buttons included
+                       LANG="C.UTF-8", LC_ALL="C.UTF-8", LANGUAGE="en")
             for key in ("AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL", "WAYLAND_DISPLAY"):
                 env.pop(key, None)
             try:
