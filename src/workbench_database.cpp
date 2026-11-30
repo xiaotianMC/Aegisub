@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -1070,6 +1071,44 @@ void Index::RecordImported(Manifest const& project, std::vector<FileEntry> const
 	write.Commit();
 }
 
+namespace {
+// Lists the regular files under a project folder the way a full scan does: workbench data, links, working files,
+// nested projects and the workbench data directory stay out.
+template<class Found>
+void WalkIndexed(Path const& root, Path const& start, Path const& machine, std::stop_token const& stop, Found found) {
+	for (fs::recursive_directory_iterator it(start), end; it != end; ++it) {
+		CheckStop(stop);
+		Path path(it->path());
+		auto name = path.filename();
+		if (Linked(path) || InternalDirectoryName(name) || WorkingFile(name)) { it.disable_recursion_pending(); continue; }
+		if (it->is_directory()) {
+			if (fs::equivalent(path, machine) || fs::exists(path / ".aeg") || Linked(path / ".aeg"))
+				it.disable_recursion_pending();
+			continue;
+		}
+		if (!it->is_regular_file()) continue;
+		auto bytes = it->file_size();
+		if (bytes > static_cast<uintmax_t>((std::numeric_limits<int64_t>::max)())) throw Error("File is too large to index");
+		found(Path(path.lexically_relative(root)).generic_string(), static_cast<int64_t>(bytes));
+	}
+}
+// Whether a full scan would reach this place: every folder above it is an ordinary one of this project.
+bool ScannedPlace(Path const& root, Path const& relative, Path const& machine) {
+	if (relative.empty() || relative.has_root_path() || relative != relative.lexically_normal()) return false;
+	Path folder = root;
+	for (auto const& item : relative) {
+		Path part(item);
+		if (part == "." || part == ".." || InternalDirectoryName(part) || WorkingFile(part)) return false;
+		std::error_code error;
+		if (folder != root && (Linked(folder) || fs::exists(folder / ".aeg", error) || Linked(folder / ".aeg")
+		                       || fs::equivalent(folder, machine, error)))
+			return false;
+		folder /= part;
+	}
+	return true;
+}
+}
+
 void Index::RebuildFiles(Manifest const& project, std::stop_token stop) {
 	CheckStop(stop);
 	CheckLocation();
@@ -1077,7 +1116,7 @@ void Index::RebuildFiles(Manifest const& project, std::stop_token stop) {
 	auto registration = RegisteredLocation(project.id).generation;
 	auto before = Scan(project.id);
 	if (before.generation == (std::numeric_limits<int64_t>::max)()) throw Error("File index generation limit reached");
-	auto machine = fs::canonical(file.parent_path());
+	Path machine(fs::canonical(file.parent_path()));
 	if (fs::equivalent(project.root, machine)) throw Error("The workbench data directory cannot be indexed as a project");
 	// Only the connection-local staging table is written during the directory walk.
 	Sql(db.get(), "CREATE TEMP TABLE IF NOT EXISTS scanning(path TEXT PRIMARY KEY,size INTEGER NOT NULL) WITHOUT ROWID");
@@ -1086,27 +1125,16 @@ void Index::RebuildFiles(Manifest const& project, std::stop_token stop) {
 		Transaction staging(db.get(), false);
 		Sql(db.get(), "DELETE FROM temp.scanning");
 		auto insert = Prepare(db.get(), "INSERT INTO temp.scanning VALUES(?,?)");
-		for (fs::recursive_directory_iterator it(project.root), end; it != end; ++it) {
-			CheckStop(stop);
-			Path path(it->path());
-			auto name = path.filename();
-			if (Linked(path) || InternalDirectoryName(name)) { it.disable_recursion_pending(); continue; }
-			if (it->is_directory()) {
-				if (fs::equivalent(path, machine) || fs::exists(path / ".aeg") || Linked(path / ".aeg"))
-					it.disable_recursion_pending();
-				continue;
-			}
-			if (!it->is_regular_file() || (name.string().starts_with(".aegisub-save-") && name.extension() == ".tmp")) continue;
-			auto bytes = it->file_size();
-			if (bytes > static_cast<uintmax_t>((std::numeric_limits<int64_t>::max)())) throw Error("File is too large to index");
-			Bind(insert, 1, Path(path.lexically_relative(project.root)).generic_string());
-			Bind(insert, 2, static_cast<int64_t>(bytes));
+		WalkIndexed(project.root, project.root, machine, stop, [&](std::string const& path, int64_t bytes) {
+			Bind(insert, 1, path);
+			Bind(insert, 2, bytes);
 			Done(insert);
 			sqlite3_reset(insert.get());
 			++total;
-		}
+		});
 		staging.Commit();
 	}
+	if (file_operation_hooks.step) file_operation_hooks.step("index:walked");
 	Transaction publish(db.get());
 	CheckLocation();
 	ConfirmLocation(db.get(), project);
@@ -1120,6 +1148,54 @@ void Index::RebuildFiles(Manifest const& project, std::stop_token stop) {
 	Done(state);
 	CheckStop(stop);
 	publish.Commit();
+}
+
+bool Index::ApplyChanges(Manifest const& project, std::vector<Path> const& changed, std::stop_token stop) {
+	CheckStop(stop);
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	if (!Scan(project.id).generation) return false;
+	Path machine(fs::canonical(file.parent_path()));
+	// A change notice only says where to look: each place is read again from the disk.
+	std::set<std::string> cleared;
+	std::map<std::string, int64_t> found;
+	for (auto const& relative : changed) {
+		CheckStop(stop);
+		if (!ScannedPlace(project.root, relative, machine)) continue;
+		cleared.insert(relative.generic_string());
+		auto path = project.root / relative;
+		std::error_code error;
+		auto status = fs::symlink_status(path, error);
+		if (error || Linked(path)) continue;
+		if (fs::is_regular_file(status)) {
+			auto bytes = fs::file_size(path, error);
+			if (!error && bytes <= static_cast<uintmax_t>((std::numeric_limits<int64_t>::max)()))
+				found[relative.generic_string()] = static_cast<int64_t>(bytes);
+		}
+		else if (fs::is_directory(status) && !fs::exists(path / ".aeg", error) && !Linked(path / ".aeg")
+		         && !fs::equivalent(path, machine, error)) {
+			try {
+				WalkIndexed(project.root, path, machine, stop, [&](std::string const& item, int64_t bytes) { found[item] = bytes; });
+			}
+			catch (fs::filesystem_error const&) {
+				// It went away while it was read; a later notice for it brings what is left.
+			}
+		}
+	}
+	Transaction write(db.get());
+	ConfirmLocation(db.get(), project);
+	if (!Scan(project.id).generation) return false;
+	for (auto const& path : cleared)
+		Update(db.get(), "DELETE FROM file_entries WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')", {project.id, path});
+	auto insert = Prepare(db.get(), "INSERT OR REPLACE INTO file_entries(project_id,path,size) VALUES(?,?,?)");
+	for (auto const& [path, bytes] : found) {
+		Bind(insert, 1, project.id); Bind(insert, 2, path); Bind(insert, 3, bytes);
+		Done(insert);
+		sqlite3_reset(insert.get());
+	}
+	Update(db.get(), "UPDATE scan_state SET files=(SELECT count(*) FROM file_entries WHERE project_id=?1) WHERE project_id=?1", {project.id});
+	write.Commit();
+	return true;
 }
 
 std::string Index::QueueRegistration(Manifest const& project, std::vector<Path> const& files, std::stop_token stop) {

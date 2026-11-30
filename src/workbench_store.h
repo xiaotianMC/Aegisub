@@ -275,6 +275,9 @@ public:
 	std::vector<InterruptedOperation> ResumeFileOperations(Manifest const& project);
 	void DismissFileOperation(Manifest const& project, std::string const& id);
 	void RebuildFiles(Manifest const& project, std::stop_token stop = {});
+	// Reads the named project paths again from the disk and updates the index for them and everything under them.
+	// False when the project has no complete scan yet to update.
+	bool ApplyChanges(Manifest const& project, std::vector<Path> const& changed, std::stop_token stop = {});
 	std::string QueueRegistration(Manifest const& project, std::vector<Path> const& files, std::stop_token stop = {});
 	std::vector<RegistrationTask> Tasks(TaskView view, int offset, int count, std::string const& project_id = {}) const;
 	std::vector<RegistrationTask> Registrations(int offset = 0, int count = 50) const { return Tasks(TaskView::Registrations, offset, count); }

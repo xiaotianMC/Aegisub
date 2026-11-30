@@ -4,6 +4,7 @@
 #include "workbench_history.h"
 #include "workbench_internal.h"
 #include "workbench_metadata.h"
+#include "workbench_monitor.h"
 #include "workbench_removal.h"
 #include "workbench_trash.h"
 #include "include/aegisub/context.h"
@@ -20,6 +21,7 @@
 #include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
+#include <wx/fswatcher.h>
 #include <wx/listbox.h>
 #include <wx/listctrl.h>
 #include <wx/richmsgdlg.h>
@@ -121,9 +123,17 @@ class Activity final : public wxDialog {
 	wxTimer timer;
 	std::future<std::string> result;
 	std::jthread worker;
+	// The folder watch only tells where to look; the indexer reads those places again on its own thread.
+	std::unique_ptr<FileIndexer> indexer;
+	std::unique_ptr<wxFileSystemWatcher> watcher;
+	bool watch_lost = false;
+	wxTimer settle; // one refresh for a burst of changes
+	int acting = 0; // a list row may be in use while an action runs
 
 	bool Busy() const { return worker.joinable(); }
 	template<class Action> void Report(Action action) {
+		++acting;
+		struct Done { int& n; ~Done() { --n; } } done{acting};
 		try { action(); }
 		catch (agi::UserCancelException const&) { message->SetLabelText(_("Operation stopped.")); }
 		catch (agi::Exception const& e) { message->SetLabelText(to_wx(e.GetMessage())); }
@@ -183,7 +193,7 @@ class Activity final : public wxDialog {
 		file_rows.clear();
 		files->SetItemCount(0);
 		bool browsing = Browsing();
-		rebuild->Enable(project.has_value() && !Busy());
+		rebuild->Enable(project.has_value());
 		file_prev->Show(!browsing); file_next->Show(!browsing);
 		file_prev->Enable(project.has_value() && file_offset > 0);
 		file_next->Disable();
@@ -220,9 +230,7 @@ class Activity final : public wxDialog {
 		}
 		else {
 			location->SetLabelText(to_wx(project->name));
-			auto state = reader.Scan(project->id);
-			scan_status->SetLabelText(!state.generation ? _("This project has not been scanned yet.")
-			        : wxString::Format(_("%lld indexed files"), static_cast<long long>(state.files)));
+			ShowIndexStatus();
 			auto order = sort_column == 0 ? FileOrder::Name : sort_column == 1 ? FileOrder::Size : FileOrder::Default;
 			auto page = reader.Files(project->id, file_offset, page_size + 1, static_cast<FileView>(file_view->GetSelection() - 1),
 			                         order, descending, from_wx(filter));
@@ -558,7 +566,7 @@ class Activity final : public wxDialog {
 		result = work.get_future();
 		worker = std::jthread(std::move(work));
 		message->SetLabelText(label);
-		rebuild->Disable(); queue->Disable(); run->Disable(); stop->Enable();
+		queue->Disable(); run->Disable(); stop->Enable();
 		rename->Disable(); new_folder->Disable(); import->Disable(); copy->Disable(); move->Disable(); remove->Disable(); history->Disable();
 		timer.Start(75);
 	}
@@ -603,6 +611,7 @@ class Activity final : public wxDialog {
 		bar->Add(file_filter, wxSizerFlags().Center());
 		layout->Add(bar, wxSizerFlags().Expand().Border(wxALL, FromDIP(4)));
 		scan_status = new wxStaticText(file_page, wxID_ANY, {});
+		scan_status->SetName("workbench-scan-status");
 		files = new FileList(file_page);
 		files->text = [this](long item, long column) { return CellText(item, column); };
 		files->SetName("workbench-index-files");
@@ -655,9 +664,9 @@ class Activity final : public wxDialog {
 		rebuild = Button(file_page, actions, _("Rebuild File Index"), "workbench-rebuild-files", [this] {
 			if (!project) return;
 			file_offset = 0;
-			Start(_("Scanning project files…"), [p=*project](Index& index, std::stop_token token) {
-				index.RebuildFiles(p, token); return std::string{};
-			});
+			Watch();
+			indexer->Rescan();
+			ShowIndexStatus();
 		});
 		queue = Button(file_page, actions, _("Queue Selected Files for Registration"), "workbench-queue-files", [this] {
 			auto rows = Selection();
@@ -675,6 +684,85 @@ class Activity final : public wxDialog {
 		layout->Add(actions, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, FromDIP(6)));
 		layout->Add(open_actions, wxSizerFlags().Expand());
 		file_page->SetSizer(layout);
+	}
+	void ShowIndexStatus() {
+		if (!project || Browsing()) return;
+		auto state = reader.Scan(project->id);
+		auto files = static_cast<long long>(state.files);
+		auto now = indexer ? indexer->Current() : FileIndexer::Status{};
+		wxString text;
+		if (now.scanning) text = state.generation ? wxString::Format(_("Scanning project files… The last complete scan found %lld files."), files)
+		                                          : _("Scanning project files…");
+		else if (!now.error.empty())
+			text = (state.generation ? wxString::Format(_("Showing the last complete scan, %lld files."), files) : _("This project has not been scanned yet."))
+			       + " " + wxString::Format(_("The index could not be updated: %s"), to_wx(now.error));
+		else if (!state.generation) text = _("This project has not been scanned yet.");
+		else {
+			text = wxString::Format(_("%lld indexed files"), files);
+			if (now.working) text += " " + _("(updating)");
+			else if (!watcher || watch_lost) text += " — " + _("changes made outside are not being followed; rebuild the index to update it");
+		}
+		scan_status->SetLabelText(text);
+	}
+	// Starts following the project folder: one full scan, then the places the folder watch names.
+	void Watch() {
+		if (!project || indexer) return;
+		watch_lost = false;
+		indexer = std::make_unique<FileIndexer>(database, *project, [this] { CallAfter([this] { Indexed(); }); });
+		// The watch needs a running event loop, which a dialog shown from the application always has.
+		if (!wxEventLoopBase::GetActive()) return;
+		watcher = std::make_unique<wxFileSystemWatcher>();
+		watcher->SetOwner(this);
+		// Reading a folder is a change notice of its own, so the scans would keep noticing themselves.
+		constexpr int changes = wxFSW_EVENT_CREATE | wxFSW_EVENT_DELETE | wxFSW_EVENT_RENAME | wxFSW_EVENT_MODIFY
+		                        | wxFSW_EVENT_WARNING | wxFSW_EVENT_ERROR;
+		if (!watcher->AddTree(wxFileName::DirName(to_wx(project->root)), changes)) { watcher.reset(); watch_lost = true; }
+	}
+	void StopWatching() {
+		settle.Stop();
+		watcher.reset();
+		indexer.reset();
+	}
+	void Noticed(wxFileSystemWatcherEvent& e) {
+		if (!project || !indexer) return;
+		auto type = e.GetChangeType();
+		if (type == wxFSW_EVENT_WARNING || type == wxFSW_EVENT_ERROR || type == wxFSW_EVENT_UNMOUNT) {
+			// Lost notices leave only a full scan to tell what changed.
+			if (type != wxFSW_EVENT_WARNING || e.GetWarningType() != wxFSW_WARNING_NONE) {
+				if (type != wxFSW_EVENT_WARNING) watch_lost = true;
+				indexer->Rescan();
+			}
+			settle.StartOnce(200);
+			return;
+		}
+		if (!(type & (wxFSW_EVENT_CREATE | wxFSW_EVENT_DELETE | wxFSW_EVENT_RENAME | wxFSW_EVENT_MODIFY))) return;
+		for (auto const& name : {e.GetPath(), e.GetNewPath()}) {
+			if (!name.IsOk()) continue;
+			Path path(from_wx(name.GetFullPath()));
+			auto relative = Path(path.lexically_relative(project->root));
+			if (relative.empty() || relative == Path(".")) {
+				// The project folder itself went away or was renamed.
+				if (type == wxFSW_EVENT_DELETE || type == wxFSW_EVENT_RENAME) { watch_lost = true; indexer->Rescan(); }
+				continue;
+			}
+			auto first = relative.begin();
+			if (*first == ".." || InternalDirectoryName(Path(*first))) continue;
+			relative = Path(relative.lexically_normal());
+			if (relative.filename().empty()) relative = relative.parent_path();
+			indexer->Changed(relative);
+			if (Browsing() && (relative.parent_path() == folder || ContainsPath(relative, folder))) settle.StartOnce(200);
+		}
+	}
+	void Indexed() {
+		if (!indexer || destroying) return;
+		ShowIndexStatus();
+		if (!Browsing() && !indexer->Current().working) settle.StartOnce(100);
+	}
+	void Settle() {
+		if (!project || destroying || closing) return;
+		// A dialog of an action may still hold a list row; the refresh waits for it.
+		if (acting) { settle.StartOnce(200); return; }
+		Report([&] { RefreshFiles(); });
 	}
 	void BuildTasks() {
 		auto layout = new wxBoxSizer(wxVERTICAL);
@@ -836,7 +924,11 @@ public:
 		outer->Add(bottom, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
 		SetSizer(outer); SetSize(FromDIP(wxSize(760, 520)));
 		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Poll(); }, timer.GetId());
+		settle.SetOwner(this);
+		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Settle(); }, settle.GetId());
+		Bind(wxEVT_FSWATCHER, [this](wxFileSystemWatcherEvent& e) { Noticed(e); });
 		Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
+			StopWatching();
 			if (Busy() && e.CanVeto()) { e.Veto(); closing = true; worker.request_stop(); Hide(); }
 			else Destroy();
 		});
@@ -844,6 +936,7 @@ public:
 	~Activity() override {
 		// The list asks for its rows while it is destroyed, so it goes before the rows do.
 		destroying = true;
+		StopWatching();
 		files->text = {};
 		DestroyChildren();
 	}
@@ -861,6 +954,7 @@ public:
 		task_view->SetSelection(downloads ? 1 : 0);
 		pages->ChangeSelection(page == WorkbenchActivityPage::Dashboard && project ? 2 : page == WorkbenchActivityPage::Files ? 0 : 1);
 		Report([this] { ResumeInterrupted(); });
+		Report([this] { Watch(); });
 		Report([this] { RefreshFiles(); RefreshTasks(); RefreshOverview(); RememberPage(); });
 		Show(); Raise();
 	}

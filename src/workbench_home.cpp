@@ -361,6 +361,8 @@ class WorkbenchHome final : public wxPanel {
 		confirm.SetExtendedMessage(details);
 		confirm.SetYesNoLabels(action, wxID_CANCEL);
 		if (confirm.ShowModal() != wxID_YES || !CheckEditor(preview.project.root)) return false;
+		// Its file page watches and scans the folder, and on Windows the watch keeps the folder from being moved.
+		CloseWorkbenchProjectActivity(Roots::Resolve(*c->path).database, preview.location);
 		try {
 			Database().RemoveFolder(preview, mode, [trash](Path const& path) {
 				if (trash) TrashFolder(path);

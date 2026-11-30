@@ -25,6 +25,11 @@ bool InternalDirectoryName(Path const& name) {
 	       && (text[2] == 'e' || text[2] == 'E') && (text[3] == 'g' || text[3] == 'G');
 }
 
+bool WorkingFile(Path const& name) {
+	auto text = name.string();
+	return text.starts_with(".aegisub-") && name.extension() == ".tmp";
+}
+
 void CheckStop(std::stop_token const& stop) {
 	if (stop.stop_requested()) throw agi::UserCancelException("Cancelled");
 }

@@ -64,12 +64,6 @@ Manifest Current(Manifest const& expected) {
 	return current;
 }
 
-// Files the workbench writes before moving them to their final names.
-bool WorkingFile(Path const& name) {
-	auto text = name.string();
-	return text.starts_with(".aegisub-") && name.extension() == ".tmp";
-}
-
 int64_t Seconds(fs::file_time_type time) {
 	using namespace std::chrono;
 	auto system = system_clock::now() + duration_cast<system_clock::duration>(time - fs::file_time_type::clock::now());

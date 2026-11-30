@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "../../src/workbench_store.h"
 #include "../../src/workbench_internal.h"
+#include "../../src/workbench_monitor.h"
 #include "../../src/auto4_base.h"
 #include "../../src/compat.h"
 #include "../../src/frame_main.h"
@@ -23,11 +24,13 @@
 #endif
 #include <cstring>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <thread>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
@@ -37,6 +40,7 @@
 #include <wx/listbox.h>
 #include <wx/listctrl.h>
 #include <wx/dnd.h>
+#include <wx/evtloop.h>
 #include <wx/richmsgdlg.h>
 #include <wx/srchctrl.h>
 #include <wx/log.h>
@@ -650,6 +654,120 @@ TEST_F(workbench_storage, a_failed_or_cancelled_rescan_preserves_the_last_comple
 	EXPECT_EQ(1, index.Scan(project.id).generation);
 	index.RebuildFiles(project);
 	EXPECT_EQ(2u, index.Files(project.id).size());
+}
+
+struct FileHooks {
+	detail::FileOperationHooks& hooks = detail::file_operation_hooks;
+	~FileHooks() { hooks = {}; }
+};
+
+std::vector<std::string> IndexedFiles(Index const& index, Manifest const& project) {
+	std::vector<std::string> names;
+	for (auto const& entry : index.Files(project.id, 0, 100)) names.push_back(entry.relative.generic_string() + ":" + std::to_string(entry.bytes));
+	return names;
+}
+
+template<class Check> bool Eventually(Check ready) {
+	auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+	while (!ready() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	return ready();
+}
+
+TEST_F(workbench_storage, change_notices_read_only_the_named_places_again_and_never_touch_the_files) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "watched", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	fs::create_directories(project.root / "video/old");
+	Put(project.root / "video/old/clip.mkv", "clip");
+	Index index(file); index.Remember(project);
+	// Before the first complete scan there is nothing to update.
+	EXPECT_FALSE(index.ApplyChanges(project, {"subtitles/a.srt"}));
+	EXPECT_EQ(0, index.Scan(project.id).generation);
+	index.RebuildFiles(project);
+	Put(project.root / "subtitles/a.srt", "longer");
+	Put(project.root / "subtitles/b.srt", "b");
+	fs::rename(project.root / "video/old", project.root / "video/new");
+	Put(project.root / "unnoticed", "x");
+	fs::create_directories(project.root / "video/new/.aegisub-move-1.tmp");
+	Put(project.root / "video/new/.aegisub-move-1.tmp/inner", "work");
+	Put(project.root / ".aeg/extra", "data");
+	Create(project.root, "child", Kind::Project, folders);
+	Put(project.root / "child/video/inner.mkv", "child");
+	fs::create_symlink(project.root / "subtitles", project.root / "linked");
+	EXPECT_TRUE(index.ApplyChanges(project, {"subtitles/a.srt", "subtitles/b.srt", "video/old", "video/new", ".aeg/extra", "child",
+	                                         "child/video/inner.mkv", "linked", "linked/a.srt", "missing/never", "../outside"}));
+	EXPECT_EQ((std::vector<std::string>{"subtitles/a.srt:6", "subtitles/b.srt:1", "video/new/clip.mkv:4"}), IndexedFiles(index, project));
+	EXPECT_EQ(3, index.Scan(project.id).files);
+	EXPECT_EQ(1, index.Scan(project.id).generation);
+	// A notice for something that went away takes its rows and nothing else.
+	fs::remove_all(project.root / "video/new");
+	ASSERT_TRUE(fs::remove(project.root / "subtitles/b.srt"));
+	EXPECT_TRUE(index.ApplyChanges(project, {"video/new", "subtitles/b.srt", "subtitles"}));
+	EXPECT_EQ((std::vector<std::string>{"subtitles/a.srt:6"}), IndexedFiles(index, project));
+	EXPECT_EQ(1, index.Scan(project.id).files);
+	EXPECT_EQ("x", Bytes(project.root / "unnoticed"));
+	EXPECT_EQ("child", Bytes(project.root / "child/video/inner.mkv"));
+	index.RebuildFiles(project);
+	EXPECT_EQ((std::vector<std::string>{"subtitles/a.srt:6", "unnoticed:1"}), IndexedFiles(index, project));
+}
+
+TEST_F(workbench_storage, the_indexer_scans_first_then_reads_noticed_places_and_rescans_when_notices_overflow) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "indexed", Kind::Project, folders);
+	Put(project.root / "first", "1");
+	Index index(file); index.Remember(project);
+	FileHooks hooks;
+	std::atomic<FileIndexer*> live{nullptr};
+	std::atomic<int> walks{0};
+	hooks.hooks.step = [&](std::string_view step) {
+		if (step != "index:walked") return;
+		auto walk = ++walks;
+		if (walk == 2) {
+			// Noticed while the scan is published: read again after it.
+			Put(project.root / "during", "d");
+			live.load()->Changed("during");
+		}
+		if (walk == 3)
+			// More notices than the limit wait at once: they become one more full scan.
+			for (auto name : {"a", "b", "c", "d"}) { Put(project.root / name, "x"); live.load()->Changed(name); }
+	};
+	std::atomic<int> calls{0};
+	FileIndexer indexer(file, project, [&] { ++calls; }, 3);
+	live = &indexer;
+	ASSERT_TRUE(Eventually([&] { return indexer.Idle(); }));
+	EXPECT_TRUE(indexer.Current().complete);
+	EXPECT_EQ(1, index.Scan(project.id).generation);
+	EXPECT_GE(calls.load(), 2);
+
+	Put(project.root / "second", "22");
+	indexer.Changed("second");
+	ASSERT_TRUE(Eventually([&] { return indexer.Idle() && index.Scan(project.id).files == 2; }));
+	EXPECT_EQ(1, index.Scan(project.id).generation);
+
+	indexer.Rescan();
+	ASSERT_TRUE(Eventually([&] { return indexer.Idle() && index.Scan(project.id).files == 3; }));
+	EXPECT_EQ(2, index.Scan(project.id).generation);
+
+	indexer.Rescan();
+	ASSERT_TRUE(Eventually([&] { return indexer.Idle() && index.Scan(project.id).generation == 4; }));
+	EXPECT_EQ(7, index.Scan(project.id).files);
+	EXPECT_EQ(4, walks.load());
+
+	// The folder is gone: the last complete scan stays and the failure is shown.
+	auto away = root / "indexed-away";
+	fs::rename(project.root, away);
+	indexer.Changed("first");
+	ASSERT_TRUE(Eventually([&] { return indexer.Idle() && !indexer.Current().error.empty(); }));
+	EXPECT_FALSE(indexer.Current().complete);
+	EXPECT_EQ(7u, index.Files(project.id, 0, 100).size());
+	// Once it is back, the next notice brings a full scan.
+	fs::rename(away, project.root);
+	ASSERT_TRUE(fs::remove(project.root / "a"));
+	indexer.Changed("second");
+	ASSERT_TRUE(Eventually([&] { return indexer.Idle() && index.Scan(project.id).generation == 5; }));
+	EXPECT_TRUE(indexer.Current().error.empty());
+	EXPECT_TRUE(indexer.Current().complete);
+	EXPECT_EQ(6, index.Scan(project.id).files);
 }
 
 TEST_F(workbench_storage, native_file_scans_and_paged_reads_cover_ten_thousand_paths) {
@@ -1552,11 +1670,6 @@ TEST_F(workbench_storage, removing_files_unregisters_trashes_or_deletes_and_late
 }
 
 // Clears the test hooks of file operations when a test ends.
-struct FileHooks {
-	detail::FileOperationHooks& hooks = detail::file_operation_hooks;
-	~FileHooks() { hooks = {}; }
-};
-
 std::string HistoryOperation(Manifest const& project, size_t from_end = 0) {
 	auto json = Decode(project.bytes);
 	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
@@ -2754,6 +2867,41 @@ TEST_F(workbench_home, removal_defaults_for_projects_and_files_persist_separatel
 	reloaded.ConfigUser();
 	EXPECT_EQ("permanent", reloaded.Get("Workbench/Remove Files")->GetString());
 	EXPECT_EQ("unmanage", reloaded.Get("Workbench/Remove Project")->GetString());
+}
+
+TEST_F(workbench_home, the_file_page_follows_files_added_renamed_and_removed_outside_the_application) {
+	// The folder watch registers with the event loop that runs when it starts.
+	wxEventLoop loop;
+	wxEventLoopActivator activate(&loop);
+	auto project = Create(root, "watched", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	auto frame = Launch();
+	{
+		InputDialogs dialogs;
+		dialogs.directory = project.root;
+		Click(frame, "workbench-open-project");
+	}
+	Click(frame, "workbench-files");
+	auto page = Activity(frame);
+	ASSERT_NE(nullptr, page);
+	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	auto status = dynamic_cast<wxStaticText*>(page->FindWindow("workbench-scan-status"));
+	ASSERT_NE(nullptr, list); ASSERT_NE(nullptr, status);
+	auto shows = [&](std::vector<wxString> const& names) { return [&, names] { return Names(list) == names; }; };
+	Put(project.root / "notes.txt", "n");
+	ASSERT_TRUE(WaitFor(shows({"audio/", "exports/", "subtitles/", "translations/", "video/", "notes.txt"}))) << Names(list).size();
+	ChooseView(page, 1);
+	ASSERT_TRUE(WaitFor(shows({"notes.txt", "subtitles/a.srt"})));
+	fs::rename(project.root / "subtitles/a.srt", project.root / "subtitles/b.srt");
+	ASSERT_TRUE(WaitFor(shows({"notes.txt", "subtitles/b.srt"})));
+	fs::create_directories(project.root / "video/new");
+	Put(project.root / "video/new/clip.mkv", "clip");
+	ASSERT_TRUE(WaitFor(shows({"notes.txt", "subtitles/b.srt", "video/new/clip.mkv"})));
+	ASSERT_TRUE(fs::remove(project.root / "notes.txt"));
+	ASSERT_TRUE(WaitFor(shows({"subtitles/b.srt", "video/new/clip.mkv"})));
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText() == "2 indexed files"; })) << status->GetLabelText();
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/b.srt"));
+	page->Close(true);
 }
 
 TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {

@@ -35,6 +35,8 @@ Path ProjectFile(Manifest const& project, Path const& relative);
 Fingerprint HashFile(Manifest const& project, Path const& relative, std::stop_token stop);
 FileStamp InspectFile(Manifest const& project, Path const& relative);
 bool InternalDirectoryName(Path const& name);
+// Files and folders the workbench writes before moving them to their final names.
+bool WorkingFile(Path const& name);
 struct RemovalScope {
 	int64_t files;
 	std::string identity, digest;
