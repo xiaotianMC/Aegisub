@@ -864,35 +864,117 @@ std::vector<FileEntry> Index::Files(std::string const& project_id, int offset, i
 	return result;
 }
 
-Manifest Index::RenameEntry(Manifest const& project, Path const& relative, std::string const& name,
-                            std::function<bool(Path const&)> const& in_use) {
-	CheckLocation();
-	ConfirmLocation(db.get(), project);
-	CheckReserved(db.get(), project.id, project.root);
-	auto from = relative.generic_string();
-	// A queued or interrupted registration verifies the file at the path it recorded.
-	auto pending = Prepare(db.get(), "SELECT o.path FROM outputs o JOIN tasks t USING(task_id) WHERE t.project_id=?1 "
-	    "AND o.stage<>'registered' AND t.state NOT IN ('succeeded','cancelled','failed') "
+namespace {
+// A queued or interrupted registration verifies the file at the path it recorded.
+void CheckUnfinishedOutputs(sqlite3* db, std::string const& project_id, Path const& relative) {
+	auto pending = Prepare(db, "SELECT o.path FROM outputs o JOIN tasks t USING(task_id) WHERE t.project_id=?1 "
+	    "AND o.stage NOT IN ('registered','released') AND t.state NOT IN ('succeeded','cancelled','failed') "
 	    "AND (o.path=?2 OR substr(o.path,1,length(?2)+1)=?2||'/') LIMIT 1");
-	Bind(pending, 1, project.id); Bind(pending, 2, from);
+	Bind(pending, 1, project_id); Bind(pending, 2, relative.generic_string());
 	if (Row(pending)) throw Error("An unfinished registration task still reads " + Text(pending, 0) + ". Finish or cancel it first.");
-	auto renamed = workbench::RenameEntry(project, relative, name, in_use);
-	auto to = (relative.parent_path() / name).generic_string();
-	if (to == from) return renamed;
+}
+void MoveIndexed(sqlite3* db, Manifest const& project, Path const& relative, Path const& moved) {
+	auto from = relative.generic_string(), to = moved.generic_string();
+	if (to == from) return;
 	try {
-		Transaction write(db.get());
+		Transaction write(db);
 		for (auto sql : {
 		    "UPDATE OR REPLACE file_entries SET path=?3||substr(path,length(?2)+1) WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
 		    "UPDATE OR REPLACE recent_files SET path=?3||substr(path,length(?2)+1) WHERE project_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')",
 		    "UPDATE outputs SET path=?3||substr(path,length(?2)+1) WHERE stage='registered' AND task_id IN (SELECT task_id FROM tasks WHERE project_id=?1) "
 		    "AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')"})
-			Update(db.get(), sql, {project.id, from, to});
+			Update(db, sql, {project.id, from, to});
 		write.Commit();
 	}
 	catch (std::exception const& e) {
-		throw Error(std::string("Renamed, but the file list could not be updated. Rebuild the file index. ") + e.what());
+		throw Error(std::string("Moved, but the file list could not be updated. Rebuild the file index. ") + e.what());
 	}
+}
+}
+
+Manifest Index::RenameEntry(Manifest const& project, Path const& relative, std::string const& name,
+                            std::function<bool(Path const&)> const& in_use) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	CheckReserved(db.get(), project.id, project.root);
+	CheckUnfinishedOutputs(db.get(), project.id, relative);
+	auto renamed = workbench::RenameEntry(project, relative, name, in_use);
+	MoveIndexed(db.get(), project, relative, relative.parent_path() / name);
 	return renamed;
+}
+
+MoveOutcome Index::MoveEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
+                             std::function<bool(Path const&)> const& in_use) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	CheckReserved(db.get(), project.id, project.root);
+	CheckUnfinishedOutputs(db.get(), project.id, relative);
+	if (conflict == NameConflict::Replace) CheckUnfinishedOutputs(db.get(), project.id, folder / relative.filename());
+	auto result = workbench::MoveEntry(project, relative, folder, conflict, in_use);
+	if (result.moved) MoveIndexed(db.get(), project, relative, *result.moved);
+	return result;
+}
+
+EntryResult Index::CopyEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
+                             std::stop_token stop) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	if (conflict == NameConflict::Replace) {
+		try { CheckUnfinishedOutputs(db.get(), project.id, folder / relative.filename()); }
+		catch (std::exception const& e) { return {relative, {}, EntryResult::Failed, e.what(), {}}; }
+	}
+	auto result = workbench::CopyEntry(project, relative, folder, conflict, stop);
+	try { RecordImported(project, result.files); }
+	catch (std::exception const& e) {
+		result.error += std::string(result.error.empty() ? "" : " ") + "Rebuild the file index to list it: " + e.what();
+	}
+	return result;
+}
+
+RemovalOutcome Index::RemoveEntry(Manifest const& project, Path const& relative, EntryRemoval mode,
+                                  std::function<void(Path const&)> const& dispose,
+                                  std::function<bool(Path const&)> const& in_use) {
+	CheckLocation();
+	ConfirmLocation(db.get(), project);
+	CheckReserved(db.get(), project.id, project.root);
+	CheckUnfinishedOutputs(db.get(), project.id, relative);
+	auto prefix = relative.generic_string();
+	// Whatever happened on disk, the index follows the manifest and the files that remain.
+	auto reconcile = [&] {
+		auto current = Open(project.root);
+		if (current.id != project.id) return;
+		Transaction write(db.get());
+		auto under = " AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/')";
+		for (auto table : {"file_entries", "recent_files"}) {
+			auto rows = Prepare(db.get(), (std::string("SELECT path FROM ") + table + " WHERE project_id=?1" + under).c_str());
+			Bind(rows, 1, project.id); Bind(rows, 2, prefix);
+			std::vector<std::string> missing;
+			while (Row(rows)) if (!PathOccupied(project.root / Path(Text(rows, 0)))) missing.push_back(Text(rows, 0));
+			for (auto const& path : missing)
+				Update(db.get(), (std::string("DELETE FROM ") + table + " WHERE project_id=? AND path=?").c_str(), {project.id, path});
+		}
+		// A registered output whose asset record is gone is released, so it can be registered again by choice
+		// and is never restored by a later check.
+		auto outputs = Prepare(db.get(), (std::string("SELECT output_id,path FROM outputs WHERE stage='registered' AND task_id IN "
+		                       "(SELECT task_id FROM tasks WHERE project_id=?1)") + under).c_str());
+		Bind(outputs, 1, project.id); Bind(outputs, 2, prefix);
+		std::vector<std::string> released;
+		while (Row(outputs)) if (!RegisteredPath(current, Path(Text(outputs, 1)))) released.push_back(Text(outputs, 0));
+		for (auto const& id : released) Update(db.get(), "UPDATE outputs SET stage='released' WHERE output_id=?", {id});
+		Update(db.get(), "UPDATE scan_state SET files=(SELECT count(*) FROM file_entries WHERE project_id=?1) WHERE project_id=?1", {project.id});
+		write.Commit();
+	};
+	RemovalOutcome result;
+	try { result = workbench::RemoveEntry(project, relative, mode, dispose, in_use); }
+	catch (...) {
+		try { reconcile(); } catch (...) {}
+		throw;
+	}
+	try { reconcile(); }
+	catch (std::exception const& e) {
+		throw Error(std::string("Removed, but the file list could not be updated. Rebuild the file index. ") + e.what());
+	}
+	return result;
 }
 
 void Index::RecordImported(Manifest const& project, std::vector<FileEntry> const& files) {
@@ -990,7 +1072,7 @@ std::string Index::QueueRegistration(Manifest const& project, std::vector<Path> 
 	                   " VALUES(?,?,?,?,?,?,?,'none')");
 	for (auto const& out : outputs) {
 		auto duplicate = Prepare(db.get(), "SELECT 1 FROM outputs o JOIN tasks t ON t.task_id=o.task_id "
-		                         "WHERE t.project_id=? AND o.path=? AND (o.stage='registered' OR t.state<>'cancelled') LIMIT 1");
+		                         "WHERE t.project_id=? AND o.path=? AND (o.stage='registered' OR (o.stage<>'released' AND t.state<>'cancelled')) LIMIT 1");
 		Bind(duplicate, 1, project.id); Bind(duplicate, 2, out.relative.generic_string());
 		if (Row(duplicate)) throw Error("This file already has a registration task: " + out.relative.string());
 		Bind(add, 1, out.id); Bind(add, 2, task); Bind(add, 3, out.asset_id); Bind(add, 4, out.relative.generic_string());
@@ -1070,7 +1152,7 @@ std::optional<RegistrationOutput> NextOutput(sqlite3* db, std::string const& tas
 	auto sql = pending_only ?
 		"SELECT o.output_id,asset_id,path,size,sha256,file_id,stage FROM outputs o JOIN pending_steps p ON p.output_id=o.output_id "
 		"WHERE task_id=? AND p.operation='register_existing' ORDER BY path LIMIT 1" :
-		"SELECT output_id,asset_id,path,size,sha256,file_id,stage FROM outputs WHERE task_id=? AND stage<>'registered' ORDER BY path LIMIT 1";
+		"SELECT output_id,asset_id,path,size,sha256,file_id,stage FROM outputs WHERE task_id=? AND stage NOT IN ('registered','released') ORDER BY path LIMIT 1";
 	auto stmt = Prepare(db, sql);
 	Bind(stmt, 1, task);
 	if (!Row(stmt)) return {};

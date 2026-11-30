@@ -24,6 +24,7 @@
 #include <iostream>
 #include <sstream>
 #include <wx/button.h>
+#include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -37,6 +38,7 @@
 #include <wx/modalhook.h>
 #include <wx/msgdlg.h>
 #include <wx/mstream.h>
+#include <wx/radiobut.h>
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/textdlg.h>
@@ -1334,39 +1336,214 @@ TEST_F(workbench_storage, imports_copy_into_a_folder_and_skip_or_number_conflict
 	Put(project.root / "video/clip.mkv", "existing");
 	Index index(file); index.Remember(project); index.RebuildFiles(project);
 
-	auto skipped = ImportEntry(project, outside / "clip.mkv", "video", ImportConflict::Skip);
-	EXPECT_EQ(ImportResult::Skipped, skipped.outcome);
+	auto skipped = ImportEntry(project, outside / "clip.mkv", "video", NameConflict::Skip);
+	EXPECT_EQ(EntryResult::Skipped, skipped.outcome);
 	EXPECT_EQ("existing", Bytes(project.root / "video/clip.mkv"));
-	auto kept = ImportEntry(project, outside / "clip.mkv", "video", ImportConflict::KeepBoth);
-	ASSERT_EQ(ImportResult::Imported, kept.outcome) << kept.error;
+	auto kept = ImportEntry(project, outside / "clip.mkv", "video", NameConflict::KeepBoth);
+	ASSERT_EQ(EntryResult::Done, kept.outcome) << kept.error;
 	EXPECT_EQ(Path("video/clip (2).mkv"), kept.relative);
 	EXPECT_EQ("new clip", Bytes(project.root / "video/clip (2).mkv"));
 	EXPECT_EQ("existing", Bytes(project.root / "video/clip.mkv"));
-	EXPECT_EQ(Path("video/clip (3).mkv"), ImportEntry(project, outside / "clip.mkv", "video", ImportConflict::KeepBoth).relative);
+	EXPECT_EQ(Path("video/clip (3).mkv"), ImportEntry(project, outside / "clip.mkv", "video", NameConflict::KeepBoth).relative);
 	index.RecordImported(project, kept.files);
 	EXPECT_EQ(2, index.Scan(project.id).files);
 
-	auto folder = ImportEntry(project, outside / "batch", "", ImportConflict::Skip);
-	ASSERT_EQ(ImportResult::Imported, folder.outcome) << folder.error;
+	auto folder = ImportEntry(project, outside / "batch", "", NameConflict::Skip);
+	ASSERT_EQ(EntryResult::Done, folder.outcome) << folder.error;
 	EXPECT_EQ(Path("batch"), folder.relative);
 	EXPECT_EQ("b", Bytes(project.root / "batch/deeper/b.srt"));
 	EXPECT_FALSE(fs::exists(fs::symlink_status(project.root / "batch/link.mkv")));
 	EXPECT_FALSE(fs::exists(project.root / "batch/other-project"));
 	EXPECT_NE(std::string::npos, folder.error.find("link.mkv"));
 	EXPECT_EQ(2u, folder.files.size());
-	EXPECT_EQ(Path("batch (2)"), ImportEntry(project, outside / "batch", "", ImportConflict::KeepBoth).relative);
+	EXPECT_EQ(Path("batch (2)"), ImportEntry(project, outside / "batch", "", NameConflict::KeepBoth).relative);
 
 	std::stop_source halt; halt.request_stop();
-	auto stopped = ImportEntry(project, outside / "batch", "video", ImportConflict::Skip, halt.get_token());
-	EXPECT_EQ(ImportResult::Failed, stopped.outcome);
+	auto stopped = ImportEntry(project, outside / "batch", "video", NameConflict::Skip, halt.get_token());
+	EXPECT_EQ(EntryResult::Failed, stopped.outcome);
 	EXPECT_FALSE(fs::exists(project.root / "video/batch"));
-	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, project.root / "batch", "batch/deeper", ImportConflict::KeepBoth).outcome);
-	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, outside / "batch/link.mkv", "video", ImportConflict::KeepBoth).outcome);
-	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, outside / "batch/other-project", "video", ImportConflict::KeepBoth).outcome);
-	EXPECT_EQ(ImportResult::Failed, ImportEntry(project, outside / "clip.mkv", ".aeg", ImportConflict::KeepBoth).outcome);
+	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, project.root / "batch", "batch/deeper", NameConflict::KeepBoth).outcome);
+	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "batch/link.mkv", "video", NameConflict::KeepBoth).outcome);
+	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "batch/other-project", "video", NameConflict::KeepBoth).outcome);
+	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "clip.mkv", ".aeg", NameConflict::KeepBoth).outcome);
 	for (auto const& entry : fs::directory_iterator(project.root / "video"))
 		EXPECT_FALSE(entry.path().filename().string().starts_with(".aegisub-")) << entry.path();
 	EXPECT_EQ("new clip", Bytes(outside / "clip.mkv"));
+}
+
+TEST_F(workbench_storage, copies_and_moves_handle_each_conflict_and_carry_registered_assets) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "batch", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "registered");
+	Put(project.root / "subtitles/b.srt", "new b");
+	Put(project.root / "video/b.srt", "old b");
+	Put(project.root / "video/a.srt", "old a");
+	fs::create_directories(project.root / "subtitles/draft/inner");
+	Put(project.root / "subtitles/draft/inner/c.txt", "c");
+	Index index(file); index.Remember(project);
+	auto task = index.QueueRegistration(project, {"subtitles/a.srt"});
+	index.RunRegistration(task);
+	index.RebuildFiles(project);
+	project = Open(project.root);
+
+	// Copies within the project follow the import rules, and Replace swaps in the new file.
+	auto copied = index.CopyEntry(project, "subtitles/b.srt", "video", NameConflict::Skip);
+	EXPECT_EQ(EntryResult::Skipped, copied.outcome);
+	copied = index.CopyEntry(project, "subtitles/b.srt", "video", NameConflict::Replace);
+	ASSERT_EQ(EntryResult::Done, copied.outcome) << copied.error;
+	EXPECT_EQ(Path("video/b.srt"), copied.relative);
+	EXPECT_EQ("new b", Bytes(project.root / "video/b.srt"));
+	EXPECT_EQ("new b", Bytes(project.root / "subtitles/b.srt"));
+	copied = index.CopyEntry(project, "subtitles/b.srt", "subtitles", NameConflict::KeepBoth);
+	EXPECT_EQ(Path("subtitles/b (2).srt"), copied.relative);
+	EXPECT_EQ(EntryResult::Failed, index.CopyEntry(project, "subtitles/b.srt", "subtitles", NameConflict::Replace).outcome);
+	copied = index.CopyEntry(project, "subtitles/draft", "video", NameConflict::Skip);
+	ASSERT_EQ(EntryResult::Done, copied.outcome) << copied.error;
+	EXPECT_EQ("c", Bytes(project.root / "video/draft/inner/c.txt"));
+	EXPECT_EQ(EntryResult::Failed, index.CopyEntry(project, "subtitles/draft", "subtitles/draft/inner", NameConflict::Skip).outcome);
+	EXPECT_EQ(EntryResult::Failed, index.CopyEntry(project, "video/draft", "video", NameConflict::Replace).outcome);
+	EXPECT_EQ(EntryResult::Failed, index.CopyEntry(project, ".aeg", "video", NameConflict::KeepBoth).outcome);
+	auto listed = index.Files(project.id, 0, 20);
+	auto has = [&](std::string const& path) {
+		return std::any_of(listed.begin(), listed.end(), [&](FileEntry const& row) { return row.relative.generic_string() == path; });
+	};
+	EXPECT_TRUE(has("subtitles/b (2).srt"));
+	EXPECT_TRUE(has("video/draft/inner/c.txt"));
+
+	// A registered asset is never replaced, by a copy or by a move.
+	auto before = Open(project.root).bytes;
+	EXPECT_EQ(EntryResult::Failed, index.CopyEntry(project, "video/a.srt", "subtitles", NameConflict::Replace).outcome);
+	EXPECT_ANY_THROW(index.MoveEntry(project, "video/a.srt", "subtitles", NameConflict::Replace));
+	EXPECT_EQ("registered", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_EQ(before, Open(project.root).bytes);
+
+	// Moving the registered asset carries its record, the index rows and the registered output along.
+	auto skipped = index.MoveEntry(project, "subtitles/a.srt", "video", NameConflict::Skip);
+	EXPECT_FALSE(skipped.moved);
+	auto moved = index.MoveEntry(project, "subtitles/a.srt", "video", NameConflict::KeepBoth);
+	ASSERT_TRUE(moved.moved);
+	project = moved.project;
+	EXPECT_EQ(Path("video/a (2).srt"), *moved.moved);
+	EXPECT_EQ("registered", Bytes(project.root / "video/a (2).srt"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/a.srt"));
+	EXPECT_EQ("video/a (2).srt", AssetPath(project));
+	EXPECT_EQ(Path("video/a (2).srt"), index.Outputs(task).at(0).relative);
+	auto json = Decode(project.bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	EXPECT_EQ("move_entry", static_cast<json::String const&>(static_cast<json::Object const&>(history.back()).at("operation")));
+
+	// Replace by a move sets the old file aside and leaves no working files behind.
+	moved = index.MoveEntry(project, "subtitles/b.srt", "video", NameConflict::Replace);
+	project = moved.project;
+	EXPECT_EQ("new b", Bytes(project.root / "video/b.srt"));
+	EXPECT_FALSE(fs::exists(project.root / "subtitles/b.srt"));
+	EXPECT_EQ(project.root / "video/a (2).srt", ResolveProjectFile(project, "video/a (2).srt"));
+	for (auto const& entry : fs::directory_iterator(project.root / "video"))
+		EXPECT_FALSE(entry.path().filename().string().starts_with(".aegisub-")) << entry.path();
+
+	// A folder moves with its template role, never into itself, and the same folder leaves it unchanged.
+	moved = index.MoveEntry(project, "subtitles", "translations", NameConflict::Skip);
+	project = moved.project;
+	EXPECT_EQ("translations/subtitles", project.folders.at("subtitles"));
+	EXPECT_EQ("c", Bytes(project.root / "translations/subtitles/draft/inner/c.txt"));
+	EXPECT_ANY_THROW(index.MoveEntry(project, "translations", "translations/subtitles/draft", NameConflict::Skip));
+	fs::create_directories(project.root / "translations/subtitles/draft/other/.aeg");
+	EXPECT_ANY_THROW(index.MoveEntry(project, "translations/subtitles", "audio", NameConflict::Skip));
+	EXPECT_ANY_THROW(index.RenameEntry(project, "translations/subtitles", "renamed"));
+	EXPECT_ANY_THROW(index.RemoveEntry(project, "translations/subtitles", EntryRemoval::Permanent));
+	EXPECT_TRUE(fs::is_directory(project.root / "translations/subtitles/draft/other/.aeg"));
+	fs::remove_all(project.root / "translations/subtitles/draft/other");
+	EXPECT_EQ(Path("translations/subtitles"), *index.MoveEntry(project, "translations/subtitles", "translations", NameConflict::Skip).moved);
+	EXPECT_ANY_THROW(index.MoveEntry(project, "video/b.srt", "audio", NameConflict::Skip, [&](Path const& path) {
+		return path == project.root / "video/b.srt";
+	}));
+	EXPECT_EQ("new b", Bytes(project.root / "video/b.srt"));
+	auto pending = index.QueueRegistration(project, {"video/b.srt"});
+	EXPECT_ANY_THROW(index.MoveEntry(project, "video/b.srt", "audio", NameConflict::Skip));
+	index.CancelRegistration(pending);
+	EXPECT_NO_THROW(index.MoveEntry(project, "video/b.srt", "audio", NameConflict::Skip));
+}
+
+TEST_F(workbench_storage, removing_files_unregisters_trashes_or_deletes_and_later_scans_do_not_register_them_again) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "remove", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Put(project.root / "subtitles/b.srt", "b");
+	Put(project.root / "video/clip.mkv", "clip");
+	Put(project.root / "video/keep.mkv", "keep");
+	{
+		Index index(file); index.Remember(project);
+		auto task = index.QueueRegistration(project, {"subtitles/a.srt", "subtitles/b.srt", "video/clip.mkv"});
+		index.RunRegistration(task);
+		index.RebuildFiles(project);
+		project = Open(project.root);
+		EXPECT_EQ(3u, CountAssets(project, ""));
+		EXPECT_EQ(2u, CountAssets(project, "subtitles"));
+		ASSERT_TRUE(index.RecordFile(project, "video/clip.mkv", FileEvent::Opened));
+
+		// Unregistering a folder keeps every file and forgets only the asset records.
+		auto outcome = index.RemoveEntry(project, "subtitles", EntryRemoval::Unregister);
+		project = outcome.project;
+		EXPECT_EQ(2u, outcome.assets.size());
+		EXPECT_FALSE(outcome.removed);
+		EXPECT_EQ("a", Bytes(project.root / "subtitles/a.srt"));
+		EXPECT_EQ(1u, CountAssets(project, ""));
+		EXPECT_EQ(4, index.Scan(project.id).files);
+		auto nothing = index.RemoveEntry(project, "video/keep.mkv", EntryRemoval::Unregister);
+		EXPECT_TRUE(nothing.assets.empty());
+		EXPECT_EQ(project.bytes, nothing.project.bytes);
+
+		// A failed Trash leaves the file and its record; it is never turned into a permanent deletion.
+		auto before = project.bytes;
+		EXPECT_ANY_THROW(index.RemoveEntry(project, "video/clip.mkv", EntryRemoval::Trash, [](Path const&) {
+			throw std::runtime_error("Trash is unavailable");
+		}));
+		EXPECT_ANY_THROW(index.RemoveEntry(project, "video/clip.mkv", EntryRemoval::Trash));
+		EXPECT_EQ("clip", Bytes(project.root / "video/clip.mkv"));
+		EXPECT_EQ(before, Open(project.root).bytes);
+		EXPECT_ANY_THROW(index.RemoveEntry(project, "video/clip.mkv", EntryRemoval::Permanent, {}, [&](Path const& path) {
+			return path == project.root / "video/clip.mkv";
+		}));
+		EXPECT_EQ("clip", Bytes(project.root / "video/clip.mkv"));
+
+		// Trash hands the path over, then the record and the index rows of the removed file go.
+		Path trashed;
+		auto trash = index.RemoveEntry(project, "video/clip.mkv", EntryRemoval::Trash, [&](Path const& path) {
+			trashed = path;
+			fs::rename(path, root / "trashed.mkv");
+		});
+		project = trash.project;
+		EXPECT_TRUE(trash.removed);
+		EXPECT_EQ(project.root / "video/clip.mkv", trashed);
+		EXPECT_EQ(0u, CountAssets(project, ""));
+		EXPECT_TRUE(index.Files(project.id, 0, 10, FileView::Recent).empty());
+		EXPECT_EQ(3, index.Scan(project.id).files);
+		auto json = Decode(project.bytes);
+		auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+		EXPECT_EQ("trash_entry", static_cast<json::String const&>(static_cast<json::Object const&>(history.back()).at("operation")));
+
+		project = index.RemoveEntry(project, "subtitles/b.srt", EntryRemoval::Permanent).project;
+		EXPECT_FALSE(fs::exists(project.root / "subtitles/b.srt"));
+		EXPECT_EQ(2, index.Scan(project.id).files);
+		for (auto const& out : index.Outputs(task)) EXPECT_EQ("released", out.stage) << out.relative;
+		EXPECT_EQ("succeeded", index.Registrations().at(0).state);
+	}
+
+	// Neither a rescan, a restart check nor running the old task again brings the records back.
+	Index reopened(file);
+	reopened.RecoverInterrupted();
+	reopened.RebuildFiles(project);
+	reopened.RunRegistration(reopened.Registrations().at(0).id);
+	project = Open(project.root);
+	EXPECT_EQ(0u, CountAssets(project, ""));
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/a.srt"));
+	auto listed = reopened.Files(project.id, 0, 10);
+	ASSERT_EQ(2u, listed.size());
+	EXPECT_EQ(Path("subtitles/a.srt"), listed.at(0).relative);
+	// The user can still choose to register the file again.
+	auto again = reopened.QueueRegistration(project, {"subtitles/a.srt"});
+	reopened.RunRegistration(again);
+	EXPECT_EQ(1u, CountAssets(Open(project.root), "subtitles/a.srt"));
 }
 
 class workbench_home : public workbench_storage {
@@ -1464,20 +1641,43 @@ struct InputDialogs : wxModalDialogHook {
 	int conflict_answer = wxID_NO;
 	std::vector<wxString> removal_dialogs, conflicts, reports;
 	wxString removal_details;
+	// The removal choice dialog: the option to pick (empty keeps the preselected one, "cancel" cancels), whether to
+	// make it the default, and what each opening offered.
+	std::string removal_choice;
+	bool remember_choice = false;
+	std::vector<std::string> preselected;
+	std::vector<std::vector<std::string>> offered;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
-		if (auto ask = dynamic_cast<wxRichMessageDialog*>(dialog); ask && ask->GetCaption() == "Import Conflict") {
-			conflicts.push_back(ask->GetMessage());
+		if (dialog->GetName() == "workbench-removal-choice") {
+			std::vector<std::string> enabled;
+			std::string initial;
+			for (auto child : dialog->GetChildren()) {
+				auto radio = dynamic_cast<wxRadioButton*>(child);
+				if (!radio) continue;
+				auto value = from_wx(radio->GetName()).substr(strlen("workbench-removal-"));
+				if (radio->IsEnabled()) enabled.push_back(value);
+				if (radio->GetValue()) initial = value;
+				if (value == removal_choice) radio->SetValue(true);
+			}
+			offered.push_back(enabled);
+			preselected.push_back(initial);
+			if (removal_choice == "cancel") return wxID_CANCEL;
+			dynamic_cast<wxCheckBox*>(dialog->FindWindow("workbench-removal-default"))->SetValue(remember_choice);
+			return wxID_OK;
+		}
+		if (auto ask = dynamic_cast<wxRichMessageDialog*>(dialog); ask && ask->GetCaption().EndsWith(" Conflict")) {
+			conflicts.push_back(ask->GetCaption() + ": " + ask->GetMessage());
 			return conflict_answer;
 		}
-		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Import Results") {
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption().EndsWith(" Results")) {
 			reports.push_back(message->GetMessage() + "\n" + message->GetExtendedMessage());
 			return wxID_OK;
 		}
 		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message &&
 		    (message->GetCaption() == "Remove from Series" || message->GetCaption() == "Remove from Workbench"
 		     || message->GetCaption() == "Move to Trash" || message->GetCaption() == "Permanently Delete"
-		     || message->GetCaption() == "Restore Remaining Files")) {
+		     || message->GetCaption() == "Restore Remaining Files" || message->GetCaption() == "Remove Registration")) {
 			removal_dialogs.push_back(message->GetCaption());
 			removal_details = message->GetExtendedMessage();
 			return answer;
@@ -1936,9 +2136,10 @@ TEST_F(workbench_home, removing_a_project_pauses_its_bound_task_until_the_same_p
 	InputDialogs dialogs; dialogs.directory = ep.root;
 	Click(frame, "workbench-open-project");
 	auto before = index.RegisteredLocation(ep.id);
-	dialogs.answer = wxID_NO; Click(frame, "workbench-remove-registration");
+	dialogs.removal_choice = "unmanage";
+	dialogs.answer = wxID_NO; Click(frame, "workbench-remove-project");
 	EXPECT_EQ("queued", index.Registrations().at(0).state);
-	dialogs.answer = wxID_YES; Click(frame, "workbench-remove-registration");
+	dialogs.answer = wxID_YES; Click(frame, "workbench-remove-project");
 	Index reopened(db);
 	ASSERT_EQ(1u, reopened.List().size()); EXPECT_EQ(series.id, reopened.List().at(0).id);
 	EXPECT_TRUE(reopened.Files(ep.id).empty());
@@ -1978,9 +2179,14 @@ TEST_F(workbench_home, cancelling_either_physical_removal_keeps_the_episode_sele
 	Click(frame, "workbench-open-project");
 	auto location = index.RegisteredLocation(episode.id);
 	dialogs.answer = wxID_NO;
-	Click(frame, "workbench-delete-folder");
-	Click(frame, "workbench-trash-folder");
+	dialogs.removal_choice = "permanent";
+	Click(frame, "workbench-remove-project");
+	dialogs.removal_choice = "trash";
+	Click(frame, "workbench-remove-project");
+	dialogs.removal_choice = "cancel";
+	Click(frame, "workbench-remove-project");
 	EXPECT_EQ((std::vector<wxString>{"Permanently Delete", "Move to Trash"}), dialogs.removal_dialogs);
+	EXPECT_EQ((std::vector<std::string>{"unmanage", "trash", "permanent"}), dialogs.offered.at(0));
 	Index reopened(db);
 	EXPECT_EQ(location.generation, reopened.RegisteredLocation(episode.id).generation);
 	EXPECT_EQ(subtitle, reopened.Files(episode.id).at(0).relative);
@@ -2070,8 +2276,9 @@ TEST_F(workbench_home, a_subtitle_open_in_another_editor_window_blocks_both_phys
 	auto status = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-status"));
 	ASSERT_NE(nullptr, status);
 	dialogs.answer = wxID_NO;
-	for (auto button : {"workbench-delete-folder", "workbench-trash-folder"}) {
-		Click(frame, button);
+	for (auto choice : {"permanent", "trash"}) {
+		dialogs.removal_choice = choice;
+		Click(frame, "workbench-remove-project");
 		EXPECT_TRUE(status->GetLabelText().Contains("Close the open subtitles"));
 	}
 	EXPECT_TRUE(dialogs.removal_dialogs.empty());
@@ -2102,5 +2309,144 @@ TEST_F(workbench_home, selecting_a_template_library_persists_its_location_and_ap
 	EXPECT_EQ(custom, made.folders);
 	EXPECT_TRUE(fs::is_directory(made.root / "配音"));
 	EXPECT_FALSE(fs::exists(made.root / "audio"));
+}
+
+TEST_F(workbench_home, removal_defaults_for_projects_and_files_persist_separately_and_batch_actions_report_each_item) {
+	auto config_file = root / "config.json";
+	auto load_options = [&] {
+		config::opt = nullptr;
+		options = std::make_unique<agi::Options>(config_file, GET_DEFAULT_CONFIG(default_config), agi::Options::FLUSH_SKIP);
+		options->ConfigUser();
+		options->Get("App/Auto/Save")->SetBool(false);
+		config::opt = options.get();
+	};
+	load_options();
+	auto project = Create(root, "batch", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Put(project.root / "subtitles/b.srt", "new b");
+	Put(project.root / "video/b.srt", "old b");
+	Put(project.root / "video/keep.mkv", "keep");
+	auto db = Roots::Resolve(paths).database;
+	{
+		Index index(db); index.Remember(project);
+		auto task = index.QueueRegistration(project, {"subtitles/a.srt", "video/keep.mkv"});
+		index.RunRegistration(task);
+	}
+	auto frame = Launch();
+	InputDialogs dialogs;
+	dialogs.directory = project.root;
+	Click(frame, "workbench-open-project");
+	Click(frame, "workbench-files");
+	auto page = Activity(frame);
+	ASSERT_NE(nullptr, page);
+	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	ASSERT_NE(nullptr, list);
+	auto status = dynamic_cast<wxStaticText*>(page->FindWindow("workbench-activity-status"));
+	auto enter = [&](long row) {
+		wxListEvent event(wxEVT_LIST_ITEM_ACTIVATED, list->GetId());
+		event.SetEventObject(list);
+		event.m_itemIndex = row;
+		list->ProcessWindowEvent(event);
+	};
+	enter(2);
+	ASSERT_EQ((std::vector<wxString>{"a.srt", "b.srt"}), Names(list));
+	EXPECT_FALSE(page->FindWindow("workbench-remove-files")->IsEnabled());
+
+	// Files start from Trash, and cancelling the choice changes nothing.
+	SelectRows(list, {0, 1});
+	dialogs.removal_choice = "cancel";
+	Click(page, "workbench-remove-files");
+	EXPECT_EQ("trash", dialogs.preselected.back());
+	EXPECT_EQ((std::vector<std::string>{"unregister", "trash", "permanent"}), dialogs.offered.back());
+	// Cancelling the confirmation keeps the files and the default.
+	dialogs.removal_choice = "permanent"; dialogs.remember_choice = true; dialogs.answer = wxID_NO;
+	Click(page, "workbench-remove-files");
+	EXPECT_EQ("Permanently Delete", dialogs.removal_dialogs.back());
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_EQ("trash", OPT_GET("Workbench/Remove Files")->GetString());
+	// Removing only the registration reports the unregistered file as skipped and becomes the file default.
+	dialogs.removal_choice = "unregister"; dialogs.answer = wxID_YES;
+	Click(page, "workbench-remove-files");
+	EXPECT_EQ("Remove Registration", dialogs.removal_dialogs.back());
+	ASSERT_EQ(1u, dialogs.reports.size());
+	EXPECT_TRUE(dialogs.reports[0].Contains("Removed 1, skipped 1, failed 0."));
+	EXPECT_TRUE(dialogs.reports[0].Contains("subtitles/b.srt"));
+	EXPECT_EQ("a", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_EQ(1u, CountAssets(Open(project.root), ""));
+	EXPECT_EQ("unregister", OPT_GET("Workbench/Remove Files")->GetString());
+	EXPECT_EQ("unmanage", OPT_GET("Workbench/Remove Project")->GetString());
+
+	// Moving both into video replaces b.srt there when asked; copying back skips the taken name.
+	SelectRows(list, {0, 1});
+	dialogs.directory = project.root / "video";
+	dialogs.answer = wxID_OK;
+	dialogs.conflict_answer = wxID_HELP;
+	Click(page, "workbench-move-files");
+	ASSERT_EQ(1u, dialogs.conflicts.size()) << status->GetLabelText();
+	EXPECT_TRUE(dialogs.conflicts[0].StartsWith("Move Conflict"));
+	EXPECT_TRUE(Names(list).empty());
+	EXPECT_EQ("new b", Bytes(project.root / "video/b.srt"));
+	EXPECT_EQ("a", Bytes(project.root / "video/a.srt"));
+	Click(page, "workbench-file-up");
+	enter(4);
+	ASSERT_EQ((std::vector<wxString>{"a.srt", "b.srt", "keep.mkv"}), Names(list));
+	Put(project.root / "subtitles/a.srt", "taken");
+	SelectRows(list, {0, 1});
+	dialogs.directory = project.root / "subtitles";
+	dialogs.conflict_answer = wxID_NO;
+	Click(page, "workbench-copy-files");
+	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Copied"); }));
+	EXPECT_EQ("Copied 1, skipped 1, failed 0.", status->GetLabelText());
+	EXPECT_EQ("taken", Bytes(project.root / "subtitles/a.srt"));
+	EXPECT_EQ("new b", Bytes(project.root / "subtitles/b.srt"));
+	EXPECT_EQ(2u, dialogs.reports.size());
+
+	// The project default is separate, and cancelling a permanent deletion keeps it.
+	page->Hide();
+	dialogs.removal_choice = "cancel";
+	Click(frame, "workbench-remove-project");
+	EXPECT_EQ("unmanage", dialogs.preselected.back());
+	dialogs.removal_choice = "permanent"; dialogs.answer = wxID_NO;
+	Click(frame, "workbench-remove-project");
+	dialogs.answer = wxID_OK;
+	EXPECT_EQ("Permanently Delete", dialogs.removal_dialogs.back());
+	EXPECT_TRUE(fs::exists(project.root / "video/keep.mkv"));
+	EXPECT_EQ("unmanage", OPT_GET("Workbench/Remove Project")->GetString());
+
+	// After a restart both defaults apply independently.
+	frame->Destroy();
+	wxTheApp->ProcessPendingEvents();
+	wxTheApp->ProcessIdle();
+	load_options();
+	EXPECT_EQ("unregister", OPT_GET("Workbench/Remove Files")->GetString());
+	EXPECT_EQ("unmanage", OPT_GET("Workbench/Remove Project")->GetString());
+	frame = Launch();
+	dialogs.directory = project.root;
+	Click(frame, "workbench-open-project");
+	dialogs.removal_choice = "cancel";
+	Click(frame, "workbench-remove-project");
+	EXPECT_EQ("unmanage", dialogs.preselected.back());
+	Click(frame, "workbench-files");
+	page = Activity(frame);
+	list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	enter(4);
+	ASSERT_EQ((std::vector<wxString>{"a.srt", "b.srt", "keep.mkv"}), Names(list));
+	SelectRows(list, {2});
+	Click(page, "workbench-remove-files");
+	EXPECT_EQ("unregister", dialogs.preselected.back());
+	// Swap them: permanent deletion for files, while the project keeps Remove from Workbench.
+	dialogs.removal_choice = "permanent"; dialogs.answer = wxID_YES;
+	Click(page, "workbench-remove-files");
+	EXPECT_FALSE(fs::exists(project.root / "video/keep.mkv"));
+	EXPECT_EQ(0u, CountAssets(Open(project.root), ""));
+	page->Hide();
+	dialogs.removal_choice = "unmanage";
+	Click(frame, "workbench-remove-project");
+	EXPECT_TRUE(Index(db).List().empty());
+	EXPECT_TRUE(fs::exists(project.root / "video/b.srt"));
+	agi::Options reloaded(config_file, GET_DEFAULT_CONFIG(default_config), agi::Options::FLUSH_SKIP);
+	reloaded.ConfigUser();
+	EXPECT_EQ("permanent", reloaded.Get("Workbench/Remove Files")->GetString());
+	EXPECT_EQ("unmanage", reloaded.Get("Workbench/Remove Project")->GetString());
 }
 }

@@ -30,6 +30,14 @@ Path detail::ProjectDirectory(Manifest const& project, Path const& relative) {
 	return entry;
 }
 
+std::string detail::Numbered(std::string const& name, bool directory, int n) {
+	if (n == 1) return name;
+	auto dot = directory ? name.npos : name.rfind('.');
+	if (dot == 0) dot = name.npos;
+	auto suffix = " (" + std::to_string(n) + ")";
+	return dot == name.npos ? name + suffix : name.substr(0, dot) + suffix + name.substr(dot);
+}
+
 namespace {
 Manifest Current(Manifest const& expected) {
 	auto current = Open(expected.root);
@@ -48,14 +56,6 @@ int64_t Seconds(fs::file_time_type time) {
 	using namespace std::chrono;
 	auto system = system_clock::now() + duration_cast<system_clock::duration>(time - fs::file_time_type::clock::now());
 	return duration_cast<seconds>(system.time_since_epoch()).count();
-}
-
-std::string Numbered(std::string const& name, bool directory, int n) {
-	if (n == 1) return name;
-	auto dot = directory ? name.npos : name.rfind('.');
-	if (dot == 0) dot = name.npos;
-	auto suffix = " (" + std::to_string(n) + ")";
-	return dot == name.npos ? name + suffix : name.substr(0, dot) + suffix + name.substr(dot);
 }
 
 // Copies in pieces so that a long copy can stop between them, then keeps the source's modification time.
@@ -112,15 +112,17 @@ Path CreateFolder(Manifest const& expected, Path const& parent, std::string cons
 	return parent / name;
 }
 
-ImportResult ImportEntry(Manifest const& expected, Path const& source, Path const& folder, ImportConflict conflict,
-                         std::stop_token stop) {
-	ImportResult result;
-	result.source = source;
+namespace {
+EntryResult Copy(Manifest const& expected, std::function<Path(Manifest const&)> const& locate, Path const& folder,
+                 NameConflict conflict, std::stop_token const& stop) {
+	EntryResult result;
 	std::vector<Path> created;
 	try {
 		CheckStop(stop);
-		auto destination = ProjectDirectory(Current(expected), folder);
-		if (!source.is_absolute() || Linked(source)) throw Error("Links cannot be imported");
+		auto current = Current(expected);
+		auto source = locate(current);
+		auto destination = ProjectDirectory(current, folder);
+		if (!source.is_absolute() || Linked(source)) throw Error("Links cannot be copied");
 		auto status = fs::symlink_status(source);
 		bool directory = fs::is_directory(status);
 		if (!directory && !fs::is_regular_file(status)) throw Error("Only files and folders can be imported");
@@ -128,11 +130,21 @@ ImportResult ImportEntry(Manifest const& expected, Path const& source, Path cons
 		CheckPortableName(name);
 		if (directory) {
 			if (PathOccupied(source / ".aeg")) throw Error("This folder is a project. Register it from the home page instead.");
-			if (ContainsPath(Path(fs::canonical(source)), Path(fs::canonical(destination)))) throw Error("A folder cannot be imported into itself");
+			if (ContainsPath(Path(fs::canonical(source)), Path(fs::canonical(destination)))) throw Error("A folder cannot be copied into itself");
 		}
-		if (conflict == ImportConflict::Skip && PathOccupied(destination / name)) {
-			result.outcome = ImportResult::Skipped;
+		auto existing = destination / name;
+		if (conflict == NameConflict::Skip && PathOccupied(existing)) {
+			result.outcome = EntryResult::Skipped;
 			return result;
+		}
+		bool replace = conflict == NameConflict::Replace && PathOccupied(existing);
+		if (replace) {
+			if (directory || Linked(existing) || !fs::is_regular_file(fs::symlink_status(existing)))
+				throw Error("Only a file can replace a file. Choose Keep Both or Skip.");
+			if (fs::equivalent(source, existing)) throw Error("A file cannot replace itself");
+			auto relative = Path(existing.lexically_relative(current.root));
+			if (RegisteredPath(current, relative))
+				throw Error("Remove the registration of " + relative.generic_string() + " before replacing it");
 		}
 
 		Path target;
@@ -141,7 +153,7 @@ ImportResult ImportEntry(Manifest const& expected, Path const& source, Path cons
 			for (int n = 1; n <= 1000; ++n) {
 				auto candidate = Numbered(name, directory, n);
 				if (place(destination / candidate)) { target = destination / candidate; return true; }
-				if (conflict == ImportConflict::Skip) return false;
+				if (conflict == NameConflict::Skip) return false;
 			}
 			throw Error("No free name for " + name);
 		};
@@ -153,7 +165,7 @@ ImportResult ImportEntry(Manifest const& expected, Path const& source, Path cons
 				if (PathOccupied(path)) return false;
 				throw Error("Cannot create " + path.string() + ": " + error.message());
 			});
-			if (!placed) throw Error(name + " appeared in this folder during the import");
+			if (!placed) throw Error(name + " appeared in this folder during the copy");
 			created.push_back(target);
 			std::vector<std::string> left;
 			for (fs::recursive_directory_iterator it(source), end; it != end; ++it) {
@@ -189,13 +201,29 @@ ImportResult ImportEntry(Manifest const& expected, Path const& source, Path cons
 			created.push_back(temp);
 			CopyContents(source, temp, stop);
 			CheckStop(stop);
-			if (!claim([&](Path const& path) { return MoveNoReplace(temp, path); }))
-				throw Error(name + " appeared in this folder during the import");
+			if (replace) {
+				// The old file is set aside, never overwritten, and returns if the new one cannot take its name.
+				auto aside = destination / (".aegisub-replace-" + NewId() + ".tmp");
+				if (!MoveNoReplace(existing, aside)) throw Error("Cannot set aside " + existing.string());
+				bool placed = false;
+				try { placed = MoveNoReplace(temp, existing); } catch (...) {}
+				if (!placed) {
+					bool restored = false;
+					try { restored = MoveNoReplace(aside, existing); } catch (...) {}
+					throw Error(restored ? "Cannot replace " + existing.string()
+					                     : name + " appeared during the copy. The replaced file is kept at " + aside.string() + ".");
+				}
+				std::error_code ignored;
+				fs::remove(aside, ignored);
+				target = existing;
+			}
+			else if (!claim([&](Path const& path) { return MoveNoReplace(temp, path); }))
+				throw Error(name + " appeared in this folder during the copy");
 			created.back() = target;
 			result.files.push_back({Path(target.lexically_relative(expected.root)), static_cast<int64_t>(fs::file_size(target))});
 		}
 		result.relative = Path(target.lexically_relative(expected.root));
-		result.outcome = ImportResult::Imported;
+		result.outcome = EntryResult::Done;
 		return result;
 	}
 	catch (agi::UserCancelException const&) { result.error = "Stopped"; }
@@ -206,8 +234,27 @@ ImportResult ImportEntry(Manifest const& expected, Path const& source, Path cons
 		std::error_code ignored;
 		fs::remove(*it, ignored);
 	}
-	result.outcome = ImportResult::Failed;
+	result.outcome = EntryResult::Failed;
 	result.files.clear();
+	return result;
+}
+}
+
+EntryResult ImportEntry(Manifest const& expected, Path const& source, Path const& folder, NameConflict conflict,
+                        std::stop_token stop) {
+	auto result = Copy(expected, [&](Manifest const&) { return source; }, folder, conflict, stop);
+	result.source = source;
+	return result;
+}
+
+EntryResult CopyEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
+                      std::stop_token stop) {
+	auto result = Copy(expected, [&](Manifest const& current) {
+		if (relative.empty() || relative.filename().empty() || InternalDirectoryName(relative.filename()))
+			throw Error("Choose a file or folder inside this project");
+		return ProjectDirectory(current, relative.parent_path()) / relative.filename();
+	}, folder, conflict, stop);
+	result.source = relative;
 	return result;
 }
 }

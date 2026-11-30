@@ -3,6 +3,8 @@
 #include "compat.h"
 #include "workbench_internal.h"
 #include "workbench_metadata.h"
+#include "workbench_removal.h"
+#include "workbench_trash.h"
 #include "include/aegisub/context.h"
 #include "frame_main.h"
 #include "main.h"
@@ -13,6 +15,7 @@
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/dialog.h>
+#include <wx/dirdlg.h>
 #include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
@@ -20,6 +23,7 @@
 #include <wx/listctrl.h>
 #include <wx/richmsgdlg.h>
 #include <wx/srchctrl.h>
+#include <wx/utils.h>
 #include <wx/textdlg.h>
 #include <wx/notebook.h>
 #include <wx/panel.h>
@@ -51,6 +55,7 @@ wxString StateLabel(std::string const& value) {
 	if (value == "none") return _("Awaiting verification");
 	if (value == "archived") return _("Verified in project");
 	if (value == "registered") return _("Registered");
+	if (value == "released") return _("Registration removed");
 	return to_wx(value);
 }
 
@@ -102,7 +107,7 @@ class Activity final : public wxDialog {
 	wxListBox *tasks, *outputs;
 	wxStaticText *location, *scan_status, *task_status, *message;
 	wxButton *file_prev, *file_next, *rebuild, *queue, *task_prev, *task_next, *run, *cancel, *out_prev, *out_next, *stop;
-	wxButton *up, *new_folder, *rename, *import;
+	wxButton *up, *new_folder, *rename, *import, *copy, *move, *remove;
 	int file_offset = 0, task_offset = 0, output_offset = 0;
 	std::vector<FileRow> file_rows;
 	Path folder; // the folder shown by the folder view, relative to the project
@@ -153,6 +158,7 @@ class Activity final : public wxDialog {
 		new_window->Enable(kind == FileView::Subtitles);
 		reveal->Enable(project && (row || (Browsing() && rows.empty())));
 		rename->Enable(idle && row);
+		for (auto button : {copy, move, remove}) button->Enable(idle && !rows.empty());
 		new_folder->Enable(idle && Browsing());
 		import->Enable(idle);
 		up->Enable(project && Browsing() && !folder.empty());
@@ -281,28 +287,13 @@ class Activity final : public wxDialog {
 		file_filter->ChangeValue({});
 		RefreshFiles();
 		auto destination = ProjectDirectory(*project, folder);
-		std::vector<std::pair<Path, ImportConflict>> plan;
-		std::optional<ImportConflict> remaining;
-		for (auto const& name : names) {
-			Path source(from_wx(name));
-			auto choice = ImportConflict::Skip;
-			if (PathOccupied(destination / source.filename())) {
-				if (remaining) choice = *remaining;
-				else {
-					wxRichMessageDialog ask(this, wxString::Format(_("\"%s\" already exists in this folder."), to_wx(source.filename())),
-					                        _("Import Conflict"), wxYES_NO | wxCANCEL | wxICON_QUESTION);
-					ask.SetExtendedMessage(_("Keep both copies the new one under a numbered name. Nothing in the folder is replaced."));
-					ask.SetYesNoCancelLabels(_("Keep Both"), _("Skip"), _("Cancel Import"));
-					ask.ShowCheckBox(_("Do this for the remaining conflicts"));
-					auto answer = ask.ShowModal();
-					if (answer != wxID_YES && answer != wxID_NO) { message->SetLabelText(_("Import cancelled. Nothing was copied.")); return; }
-					choice = answer == wxID_YES ? ImportConflict::KeepBoth : ImportConflict::Skip;
-					if (ask.IsCheckBoxChecked()) remaining = choice;
-				}
-			}
-			plan.emplace_back(std::move(source), choice);
-		}
-		auto results = std::make_shared<std::vector<ImportResult>>();
+		std::vector<Path> sources;
+		for (auto const& name : names) sources.emplace_back(from_wx(name));
+		auto choices = AskConflicts(_("Import Conflict"), _("Cancel Import"), destination, sources);
+		if (!choices) { message->SetLabelText(_("Import cancelled. Nothing was copied.")); return; }
+		std::vector<std::pair<Path, NameConflict>> plan;
+		for (size_t i = 0; i < sources.size(); ++i) plan.emplace_back(sources[i], (*choices)[i]);
+		auto results = std::make_shared<std::vector<EntryResult>>();
 		Start(_("Importing files…"), [p=*project, at=folder, plan=std::move(plan), results](Index& index, std::stop_token token) {
 			for (auto const& [source, choice] : plan) {
 				auto result = ImportEntry(p, source, at, choice, token);
@@ -311,27 +302,202 @@ class Activity final : public wxDialog {
 				results->push_back(std::move(result));
 			}
 			return std::string{};
-		}, [this, results] { ShowImport(*results); });
+		}, [this, results] { ShowResults(Operation::Import, *results); });
 	}
-	void ShowImport(std::vector<ImportResult> const& results) {
-		size_t imported = 0, skipped = 0, failed = 0;
+	enum class Operation { Import, Copy, Move, Remove };
+	// Asks about each source whose name is already taken in the destination. Empty when the user cancels.
+	std::optional<std::vector<NameConflict>> AskConflicts(wxString const& caption, wxString const& cancel, Path const& destination,
+	                                                      std::vector<Path> const& sources) {
+		namespace fs = std::filesystem;
+		std::vector<NameConflict> plan;
+		std::optional<NameConflict> remaining;
+		for (auto const& source : sources) {
+			auto existing = destination / source.filename();
+			auto choice = NameConflict::Skip;
+			if (PathOccupied(existing)) {
+				std::error_code error;
+				bool replaceable = fs::is_regular_file(fs::symlink_status(source)) && !Linked(existing)
+				                   && fs::is_regular_file(fs::symlink_status(existing)) && !fs::equivalent(source, existing, error)
+				                   && !InEditor(existing);
+				if (remaining && (*remaining != NameConflict::Replace || replaceable)) choice = *remaining;
+				else {
+					wxRichMessageDialog ask(this, wxString::Format(_("\"%s\" already exists in this folder."), to_wx(source.filename())),
+					                        caption, wxYES_NO | wxCANCEL | (replaceable ? wxHELP : 0) | wxICON_QUESTION);
+					ask.SetExtendedMessage(replaceable
+						? _("Keep Both gives the new copy a numbered name. Replace removes the existing file once the new one is in place.")
+						: _("Keep Both gives the new copy a numbered name. Nothing in the folder is replaced."));
+					ask.SetYesNoCancelLabels(_("Keep Both"), _("Skip"), cancel);
+					if (replaceable) ask.SetHelpLabel(_("Replace"));
+					ask.ShowCheckBox(_("Do this for the remaining conflicts"));
+					auto answer = ask.ShowModal();
+					if (answer == wxID_YES) choice = NameConflict::KeepBoth;
+					else if (answer == wxID_NO) choice = NameConflict::Skip;
+					else if (answer == wxID_HELP && replaceable) choice = NameConflict::Replace;
+					else return std::nullopt;
+					if (ask.IsCheckBoxChecked()) remaining = choice;
+				}
+			}
+			plan.push_back(choice);
+		}
+		return plan;
+	}
+	std::vector<Path> SelectedPaths() const {
+		std::vector<Path> paths;
+		for (auto i : Selection()) paths.push_back(file_rows[i].relative);
+		return paths;
+	}
+	// The project folder chosen in a folder picker, relative to the project.
+	std::optional<Path> ChooseFolder(wxString const& title) {
+		auto start = ProjectDirectory(*project, Browsing() ? folder : Path());
+		wxDirDialog picker(this, title, to_wx(start), wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+		if (picker.ShowModal() != wxID_OK) return std::nullopt;
+		Path chosen(from_wx(picker.GetPath()));
+		std::error_code error;
+		auto canonical = std::filesystem::weakly_canonical(chosen, error);
+		auto root = std::filesystem::weakly_canonical(project->root, error);
+		auto relative = Path(canonical.lexically_relative(root));
+		if (error || relative.empty() || *relative.begin() == "..")
+			throw std::runtime_error(from_wx(_("Choose a folder inside this project.")));
+		if (relative == ".") relative.clear();
+		ProjectDirectory(*project, relative);
+		return relative;
+	}
+	void CopySelected() {
+		auto paths = SelectedPaths();
+		if (!project || Busy() || paths.empty()) return;
+		auto target = ChooseFolder(_("Copy to Folder"));
+		if (!target) return;
+		std::vector<Path> sources;
+		for (auto const& path : paths) sources.push_back(project->root / path);
+		auto choices = AskConflicts(_("Copy Conflict"), _("Cancel Copy"), ProjectDirectory(*project, *target), sources);
+		if (!choices) { message->SetLabelText(_("Copy cancelled. Nothing was copied.")); return; }
+		auto results = std::make_shared<std::vector<EntryResult>>();
+		Start(_("Copying files…"), [p=*project, at=*target, paths, choices=*choices, results](Index& index, std::stop_token token) {
+			for (size_t i = 0; i < paths.size(); ++i) results->push_back(index.CopyEntry(p, paths[i], at, choices[i], token));
+			return std::string{};
+		}, [this, results] { ShowResults(Operation::Copy, *results); });
+	}
+	template<class Action> EntryResult Attempt(Path const& relative, Action action) {
+		EntryResult result;
+		result.source = relative;
+		try { action(result); }
+		catch (agi::Exception const& e) { result.outcome = EntryResult::Failed; result.error = e.GetMessage(); }
+		catch (std::exception const& e) { result.outcome = EntryResult::Failed; result.error = e.what(); }
+		return result;
+	}
+	void MoveSelected() {
+		auto paths = SelectedPaths();
+		if (!project || Busy() || paths.empty()) return;
+		auto target = ChooseFolder(_("Move to Folder"));
+		if (!target) return;
+		std::vector<Path> sources, moving;
+		std::vector<EntryResult> results;
+		for (auto const& path : paths) {
+			if (path.parent_path() == *target) {
+				results.push_back({path, path, EntryResult::Skipped, from_wx(_("Already in this folder.")), {}});
+				continue;
+			}
+			moving.push_back(path);
+			sources.push_back(project->root / path);
+		}
+		auto choices = AskConflicts(_("Move Conflict"), _("Cancel Move"), ProjectDirectory(*project, *target), sources);
+		if (!choices) { message->SetLabelText(_("Move cancelled. Nothing was moved.")); return; }
+		wxBusyCursor wait;
+		for (size_t i = 0; i < moving.size(); ++i) {
+			results.push_back(Attempt(moving[i], [&](EntryResult& result) {
+				auto outcome = reader.MoveEntry(*project, moving[i], *target, (*choices)[i], InEditor);
+				project = std::move(outcome.project);
+				result.outcome = outcome.moved ? EntryResult::Done : EntryResult::Skipped;
+				if (outcome.moved) result.relative = *outcome.moved;
+			}));
+		}
+		RefreshFiles();
+		ShowResults(Operation::Move, results);
+		notify_home();
+	}
+	void RemoveSelected() {
+		auto paths = SelectedPaths();
+		if (!project || Busy() || paths.empty()) return;
+		size_t assets = 0;
+		for (auto const& path : paths) assets += CountAssets(*project, path);
+		auto subject = paths.size() == 1 ? wxString::Format(_("\"%s\""), to_wx(paths[0].filename()))
+		                                 : wxString::Format(_("the %zu selected items"), paths.size());
+		auto choice = ChooseWorkbenchRemoval(this, _("Remove Files"), wxString::Format(_("How should %s be removed?"), subject), {
+			{"unregister", _("Remove the registration only"),
+			 _("The files stay in the project folder as ordinary files. Scans do not register them again."), assets > 0},
+			{"trash", _("Move to the system Trash"), _("The files can be restored from the system Trash.")},
+			{"permanent", _("Permanently delete"), _("Permanent deletion is irreversible.")},
+		}, "Workbench/Remove Files", _("Use this choice by default for files"));
+		if (choice.value.empty()) return;
+		auto mode = choice.value == "unregister" ? EntryRemoval::Unregister : choice.value == "trash" ? EntryRemoval::Trash : EntryRemoval::Permanent;
+		auto action = mode == EntryRemoval::Unregister ? _("Remove Registration") : mode == EntryRemoval::Trash ? _("Move to Trash") : _("Permanently Delete");
+		wxString list;
+		for (size_t i = 0; i < paths.size() && i < 15; ++i) list += to_wx(paths[i].generic_string()) + "\n";
+		if (paths.size() > 15) list += wxString::Format(_("and %zu more"), paths.size() - 15) + "\n";
+		wxMessageDialog confirm(this,
+			mode == EntryRemoval::Unregister ? wxString::Format(_("Remove the registration of %zu assets?"), assets)
+			: mode == EntryRemoval::Trash ? wxString::Format(_("Move %s to the system Trash?"), subject)
+			                              : wxString::Format(_("Permanently delete %s?"), subject),
+			action, wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+		auto details = list + "\n";
+		if (mode == EntryRemoval::Unregister) details += _("The files stay where they are. Scans list them as ordinary files.");
+		else {
+			if (assets) details += wxString::Format(_("%zu registered assets will be removed with them."), assets) + "\n";
+			if (mode == EntryRemoval::Permanent) details += _("Permanent deletion is irreversible.");
+		}
+		confirm.SetExtendedMessage(details);
+		confirm.SetYesNoLabels(action, wxID_CANCEL);
+		if (confirm.ShowModal() != wxID_YES) { message->SetLabelText(_("Nothing was removed.")); return; }
+		RememberWorkbenchRemoval("Workbench/Remove Files", choice);
+		std::function<void(Path const&)> dispose;
+		if (mode == EntryRemoval::Trash) dispose = [](Path const& path) { TrashFolder(path); };
+		std::vector<EntryResult> results;
+		{
+			wxBusyCursor wait;
+			for (auto const& path : paths) {
+				results.push_back(Attempt(path, [&](EntryResult& result) {
+					auto outcome = reader.RemoveEntry(*project, path, mode, dispose, InEditor);
+					project = std::move(outcome.project);
+					bool done = mode == EntryRemoval::Unregister ? !outcome.assets.empty() : outcome.removed;
+					result.outcome = done ? EntryResult::Done : EntryResult::Skipped;
+					if (!done) result.error = from_wx(mode == EntryRemoval::Unregister ? _("Nothing here is registered.") : _("Not removed."));
+				}));
+			}
+		}
+		RefreshFiles();
+		ShowResults(Operation::Remove, results);
+		notify_home();
+	}
+	void ShowResults(Operation operation, std::vector<EntryResult> const& results) {
+		size_t done = 0, skipped = 0, failed = 0;
 		wxString details;
 		std::set<Path> added;
 		for (auto const& r : results) {
-			auto name = to_wx(r.source.filename());
-			if (r.outcome == ImportResult::Imported) {
-				++imported; added.insert(r.relative);
-				if (r.relative.filename() != r.source.filename()) details += wxString::Format(_("%s: imported as %s"), name, to_wx(r.relative.filename())) + "\n";
+			auto name = to_wx(operation == Operation::Import ? r.source.filename().string() : r.source.generic_string());
+			if (r.outcome == EntryResult::Done) {
+				++done;
+				if (!r.relative.empty()) added.insert(r.relative);
+				if (operation != Operation::Remove && r.relative.filename() != r.source.filename())
+					details += wxString::Format(_("%s: saved as %s"), name, to_wx(r.relative.filename())) + "\n";
 			}
-			else if (r.outcome == ImportResult::Skipped) { ++skipped; details += wxString::Format(_("%s: skipped, the folder already has one"), name) + "\n"; }
-			else { ++failed; details += wxString::Format(_("%s: not imported"), name) + "\n"; }
+			else if (r.outcome == EntryResult::Skipped) {
+				++skipped;
+				details += (r.error.empty() ? wxString::Format(_("%s: skipped, the folder already has one"), name) : name + ": " + _("skipped")) + "\n";
+			}
+			else { ++failed; details += name + ": " + _("failed") + "\n"; }
 			if (!r.error.empty()) details += "    " + to_wx(r.error) + "\n";
 		}
-		auto summary = wxString::Format(_("Imported %zu, skipped %zu, failed %zu."), imported, skipped, failed);
+		wxString summary, caption;
+		switch (operation) {
+		case Operation::Import: summary = wxString::Format(_("Imported %zu, skipped %zu, failed %zu."), done, skipped, failed); caption = _("Import Results"); break;
+		case Operation::Copy: summary = wxString::Format(_("Copied %zu, skipped %zu, failed %zu."), done, skipped, failed); caption = _("Copy Results"); break;
+		case Operation::Move: summary = wxString::Format(_("Moved %zu, skipped %zu, failed %zu."), done, skipped, failed); caption = _("Move Results"); break;
+		case Operation::Remove: summary = wxString::Format(_("Removed %zu, skipped %zu, failed %zu."), done, skipped, failed); caption = _("Remove Results"); break;
+		}
 		message->SetLabelText(summary);
-		if (!added.empty()) RefreshFiles(added);
+		if (!added.empty() && operation != Operation::Remove) RefreshFiles(added);
 		if (skipped || failed || !details.empty()) {
-			wxMessageDialog report(this, summary, _("Import Results"), wxOK | (failed ? wxICON_WARNING : wxICON_INFORMATION));
+			wxMessageDialog report(this, summary, caption, wxOK | (failed ? wxICON_WARNING : wxICON_INFORMATION));
 			report.SetExtendedMessage(details);
 			report.ShowModal();
 		}
@@ -387,7 +553,7 @@ class Activity final : public wxDialog {
 		worker = std::jthread(std::move(work));
 		message->SetLabelText(label);
 		rebuild->Disable(); queue->Disable(); run->Disable(); stop->Enable();
-		rename->Disable(); new_folder->Disable(); import->Disable();
+		rename->Disable(); new_folder->Disable(); import->Disable(); copy->Disable(); move->Disable(); remove->Disable();
 		timer.Start(75);
 	}
 	void Poll() {
@@ -453,6 +619,7 @@ class Activity final : public wxDialog {
 			files->Bind(type, [this](wxListEvent& e) { if (!destroying) UpdateActions(); e.Skip(); });
 		files->Bind(wxEVT_LIST_KEY_DOWN, [this](wxListEvent& e) {
 			if (e.GetKeyCode() == WXK_F2) Report([&] { RenameSelected(); });
+			else if (e.GetKeyCode() == WXK_DELETE) Report([&] { RemoveSelected(); });
 			else if (e.GetKeyCode() == WXK_BACK && Browsing() && !folder.empty()) Report([&] { Enter(folder.parent_path()); });
 			else e.Skip();
 		});
@@ -463,6 +630,9 @@ class Activity final : public wxDialog {
 		file_next = Button(file_page, actions, _("Next"), "workbench-files-next", [this] { file_offset += page_size; RefreshFiles(); });
 		new_folder = Button(file_page, actions, _("New Folder"), "workbench-new-folder", [this] { NewFolder(); });
 		rename = Button(file_page, actions, _("Rename"), "workbench-rename-file", [this] { RenameSelected(); });
+		copy = Button(file_page, actions, _("Copy To…"), "workbench-copy-files", [this] { CopySelected(); });
+		move = Button(file_page, actions, _("Move To…"), "workbench-move-files", [this] { MoveSelected(); });
+		remove = Button(file_page, actions, _("Remove…"), "workbench-remove-files", [this] { RemoveSelected(); });
 		import = Button(file_page, actions, _("Import Files…"), "workbench-import-files", [this] {
 			wxFileDialog picker(this, _("Import Files"), {}, {}, "*", wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 			if (picker.ShowModal() != wxID_OK) return;

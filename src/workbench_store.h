@@ -139,16 +139,43 @@ Path CreateFolder(Manifest const& project, Path const& parent, std::string const
 // records under it. The entry is left where it was when in_use reports it open or the manifest cannot be saved.
 Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string const& name,
                      std::function<bool(Path const&)> const& in_use = {});
-enum class ImportConflict { Skip, KeepBoth };
-struct ImportResult {
-	Path source, relative; // relative is the imported name inside the project
-	enum Outcome { Imported, Skipped, Failed } outcome = Failed;
+// What to do when the destination folder already has an entry of the same name. Replace applies to a file
+// over a file only; the old file is set aside until the new one is in place.
+enum class NameConflict { Skip, KeepBoth, Replace };
+struct EntryResult {
+	Path source, relative; // relative is the new name inside the project
+	enum Outcome { Done, Skipped, Failed } outcome = Failed;
 	std::string error;
 	std::vector<FileEntry> files; // the regular files that were copied
 };
-// Copies a file or folder from outside into an existing project folder without replacing anything there.
-ImportResult ImportEntry(Manifest const& project, Path const& source, Path const& folder, ImportConflict conflict,
-                         std::stop_token stop = {});
+// Copies a file or folder from outside into an existing project folder. Nothing is replaced unless conflict is
+// Replace, and never a file the manifest records as an asset.
+EntryResult ImportEntry(Manifest const& project, Path const& source, Path const& folder, NameConflict conflict,
+                        std::stop_token stop = {});
+// Copies a file or folder of the project into one of its folders, with the same rules as ImportEntry.
+EntryResult CopyEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
+                      std::stop_token stop = {});
+struct MoveOutcome {
+	Manifest project;
+	std::optional<Path> moved; // the new relative path; empty when skipped, unchanged when already in the folder
+};
+// Moves a project file or folder into another project folder on the same volume and updates the manifest records
+// under it, as RenameEntry does.
+MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
+                      std::function<bool(Path const&)> const& in_use = {});
+// Unregister keeps the files and removes only the asset records under the entry, so later scans list them as
+// ordinary files. Trash and Permanent hand the entry to dispose, then drop the records of assets that are gone.
+enum class EntryRemoval { Unregister, Trash, Permanent };
+struct RemovalOutcome {
+	Manifest project;
+	std::vector<std::string> assets; // the asset ids no longer recorded
+	bool removed = false;            // the entry is no longer on disk
+};
+RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, EntryRemoval mode,
+                           std::function<void(Path const&)> const& dispose = {},
+                           std::function<bool(Path const&)> const& in_use = {});
+// The number of registered assets at or under a project path.
+size_t CountAssets(Manifest const& project, Path const& relative);
 struct ScanState {
 	int64_t generation = 0, files = 0;
 };
@@ -197,6 +224,13 @@ public:
 	Manifest RenameEntry(Manifest const& project, Path const& relative, std::string const& name,
 	                     std::function<bool(Path const&)> const& in_use = {});
 	void RecordImported(Manifest const& project, std::vector<FileEntry> const& files);
+	EntryResult CopyEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
+	                      std::stop_token stop = {});
+	MoveOutcome MoveEntry(Manifest const& project, Path const& relative, Path const& folder, NameConflict conflict,
+	                      std::function<bool(Path const&)> const& in_use = {});
+	RemovalOutcome RemoveEntry(Manifest const& project, Path const& relative, EntryRemoval mode,
+	                           std::function<void(Path const&)> const& dispose = {},
+	                           std::function<bool(Path const&)> const& in_use = {});
 	void RebuildFiles(Manifest const& project, std::stop_token stop = {});
 	std::string QueueRegistration(Manifest const& project, std::vector<Path> const& files, std::stop_token stop = {});
 	std::vector<RegistrationTask> Tasks(TaskView view, int offset, int count, std::string const& project_id = {}) const;

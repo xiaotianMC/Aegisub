@@ -715,6 +715,11 @@
 		"Next Check" : 0
 	},
 
+	"Workbench" : {
+		"Remove Files" : "trash",
+		"Remove Project" : "unmanage"
+	},
+
 	"Video" : {
 		"Default Zoom" : 7,
 		"Scroll Action": 0,

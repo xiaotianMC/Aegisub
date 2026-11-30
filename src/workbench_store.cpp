@@ -1121,16 +1121,20 @@ namespace {
 bool Under(std::string const& path, std::string const& prefix) {
 	return path == prefix || (path.size() > prefix.size() && path.starts_with(prefix) && path[prefix.size()] == '/');
 }
-}
 
-Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string const& name,
-                     std::function<bool(Path const&)> const& in_use) {
-	CheckPortableName(name);
+json::Array& Assets(json::UnknownElement& json) { return static_cast<json::Array&>(static_cast<json::Object&>(json).at("assets")); }
+
+// A file or folder of the project, checked while the caller holds the manifest write lock.
+struct Entry {
+	Manifest current;
+	Path parent, source;
+	bool directory;
+};
+Entry Inspect(Manifest const& expected, Path const& relative) {
 	auto leaf = relative.filename();
 	if (relative.empty() || leaf.empty() || relative.has_root_path() || relative != relative.lexically_normal()
 	    || leaf == "." || leaf == ".." || InternalDirectoryName(leaf))
 		throw Error("Choose a file or folder inside this project");
-	WriteLock lock(LockPath(expected.root));
 	auto current = Open(expected.root);
 	if (current.kind != Kind::Project || current.id != expected.id || current.root != expected.root || Linked(current.root))
 		throw Error("The project at this location changed");
@@ -1138,32 +1142,64 @@ Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string
 	auto source = parent / leaf;
 	if (Linked(source)) throw Error("Linked project file or folder: " + source.string());
 	auto status = fs::symlink_status(source);
-	if (!fs::is_regular_file(status) && !fs::is_directory(status)) throw Error("Missing project file or folder: " + source.string());
-	if (fs::is_directory(status) && PathOccupied(source / ".aeg")) throw Error("This folder is a nested project: " + source.string());
-	if (name == leaf.string()) return current;
-	auto target = parent / name;
-	// A change of letter case alone names the same entry on a case-insensitive volume.
-	bool case_only = PathOccupied(target) && fs::equivalent(source, target);
-	if (PathOccupied(target) && !case_only) throw Error("Something named " + name + " already exists in this folder");
-	if (in_use && in_use(source)) throw Error("Close it in the editor before renaming: " + source.string());
+	bool directory = fs::is_directory(status);
+	if (!fs::is_regular_file(status) && !directory) throw Error("Missing project file or folder: " + source.string());
+	if (directory && PathOccupied(source / ".aeg")) throw Error("This folder is a nested project: " + source.string());
+	return {std::move(current), std::move(parent), std::move(source), directory};
+}
 
-	auto from = relative.generic_string(), to = (relative.parent_path() / name).generic_string();
+// Another project inside a folder would be carried off or deleted with it.
+void CheckNoNestedProject(Entry const& entry) {
+	if (!entry.directory) return;
+	for (fs::recursive_directory_iterator it(entry.source), end; it != end; ++it) {
+		Path path(it->path());
+		if (Linked(path)) { it.disable_recursion_pending(); continue; }
+		if (it->is_directory() && PathOccupied(path / ".aeg"))
+			throw Error("This folder contains another project: " + path.string() + ". Move or remove that project from the home page first.");
+	}
+}
+
+// Moves the entry to `to` (relative to the project) and rewrites the manifest records under it. The rename itself
+// never replaces anything: a file being replaced is first set aside under a working name and put back if the move or
+// the manifest save fails.
+Manifest Relocate(Entry const& entry, Path const& relative, Path const& to, bool replace,
+                  std::function<bool(Path const&)> const& in_use, char const *operation) {
+	auto const& current = entry.current;
+	auto destination = ProjectDirectory(current, to.parent_path());
+	auto target = destination / to.filename();
+	auto name = to.filename().string();
+	// A change of letter case alone names the same entry on a case-insensitive volume.
+	bool case_only = PathOccupied(target) && fs::equivalent(entry.source, target);
+	bool occupied = PathOccupied(target) && !case_only;
+	if (occupied && !replace) throw Error("Something named " + name + " already exists in this folder");
+	if (entry.directory && ContainsPath(entry.source, destination)) throw Error("A folder cannot be moved into itself");
+	if (occupied) {
+		if (entry.directory || Linked(target) || !fs::is_regular_file(fs::symlink_status(target)))
+			throw Error("Only a file can replace a file: " + target.string());
+		if (RegisteredPath(current, to)) throw Error("Remove the registration of " + to.generic_string() + " before replacing it");
+		if (in_use && in_use(target)) throw Error("Close it in the editor before replacing it: " + target.string());
+	}
+	if (in_use && in_use(entry.source)) throw Error("Close it in the editor before moving or renaming it: " + entry.source.string());
+	CheckNoNestedProject(entry);
+
+	auto from = relative.generic_string(), next = to.generic_string();
 	auto json = Parse(current.bytes);
 	auto& fields = static_cast<json::Object&>(json);
-	auto moved = [&](json::String& path) { if (Under(path, from)) path = to + path.substr(from.size()); };
-	for (json::Object& asset : static_cast<json::Array&>(fields.at("assets")))
+	auto moved = [&](json::String& path) { if (Under(path, from)) path = next + path.substr(from.size()); };
+	for (json::Object& asset : Assets(json))
 		moved(static_cast<json::String&>(asset.at("path")));
 	for (auto& [role, folder] : static_cast<json::Object&>(fields.at("template_snapshot")))
 		moved(static_cast<json::String&>(folder));
 	json::Object history;
-	history["operation"] = "rename_entry";
+	history["operation"] = operation;
 	history["from"] = from;
-	history["to"] = to;
+	history["to"] = next;
+	if (occupied) history["replaced"] = true;
 	auto out = PrepareChange(current, fields, std::move(history));
 	if (Open(current.root).bytes != current.bytes) throw Error("The manifest changed while saving.");
 	auto move = [&](Path const& a, Path const& b) {
 		if (!case_only) return MoveNoReplace(a, b);
-		auto temp = parent / (".aegisub-rename-" + NewId() + ".tmp");
+		auto temp = entry.parent / (".aegisub-rename-" + NewId() + ".tmp");
 		if (!MoveNoReplace(a, temp)) return false;
 		bool done = false;
 		try { done = MoveNoReplace(temp, b); }
@@ -1171,16 +1207,144 @@ Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string
 		if (!done) MoveNoReplace(temp, a);
 		return done;
 	};
-	if (!move(source, target)) throw Error("Something named " + name + " already exists in this folder");
+	Path aside;
+	auto put_back = [&] {
+		if (aside.empty()) return true;
+		try { return MoveNoReplace(aside, target); } catch (...) { return false; }
+	};
+	auto unrecovered = [&] { return aside.empty() ? std::string() : " The replaced file is kept at " + aside.string() + "."; };
+	if (occupied) {
+		aside = destination / (".aegisub-replace-" + NewId() + ".tmp");
+		if (!MoveNoReplace(target, aside)) throw Error("Cannot set aside " + target.string());
+	}
+	bool done = false;
+	try { done = move(entry.source, target); }
+	catch (...) {
+		if (!put_back()) throw Error("Cannot move " + entry.source.string() + "." + unrecovered());
+		throw;
+	}
+	if (!done) {
+		if (!put_back()) throw Error(name + " appeared in this folder during the move." + unrecovered());
+		throw Error("Something named " + name + " already exists in this folder");
+	}
 	try { out->Commit(); }
 	catch (std::exception const& e) {
 		bool restored = false;
-		try { restored = move(target, source); } catch (...) {}
+		try { restored = move(target, entry.source); } catch (...) {}
 		if (!restored)
-			throw Error("Renamed to " + target.string() + ", but the project record could not be saved (" + e.what()
-			            + "). Rename it back to " + source.filename().string() + ".");
+			throw Error("Moved to " + target.string() + ", but the project record could not be saved (" + e.what()
+			            + "). Move it back to " + entry.source.string() + "." + unrecovered());
+		if (!put_back()) throw Error(std::string(e.what()) + unrecovered());
 		throw;
 	}
+	if (!aside.empty()) {
+		std::error_code ignored;
+		fs::remove(aside, ignored);
+	}
 	return Open(current.root);
+}
+}
+
+bool detail::RegisteredPath(Manifest const& project, Path const& relative) {
+	auto json = Parse(project.bytes);
+	auto path = relative.generic_string();
+	for (json::Object const& asset : Assets(json))
+		if (AssetString(asset, "path") == path) return true;
+	return false;
+}
+
+size_t CountAssets(Manifest const& project, Path const& relative) {
+	auto json = Parse(project.bytes);
+	auto path = relative.generic_string();
+	size_t count = 0;
+	for (json::Object const& asset : Assets(json))
+		count += path.empty() || Under(AssetString(asset, "path"), path);
+	return count;
+}
+
+Manifest RenameEntry(Manifest const& expected, Path const& relative, std::string const& name,
+                     std::function<bool(Path const&)> const& in_use) {
+	CheckPortableName(name);
+	WriteLock lock(LockPath(expected.root));
+	auto entry = Inspect(expected, relative);
+	if (name == relative.filename().string()) return entry.current;
+	return Relocate(entry, relative, relative.parent_path() / name, false, in_use, "rename_entry");
+}
+
+MoveOutcome MoveEntry(Manifest const& expected, Path const& relative, Path const& folder, NameConflict conflict,
+                      std::function<bool(Path const&)> const& in_use) {
+	WriteLock lock(LockPath(expected.root));
+	auto entry = Inspect(expected, relative);
+	auto destination = ProjectDirectory(entry.current, folder);
+	if (folder == relative.parent_path()) return {entry.current, relative};
+	auto name = relative.filename().string();
+	if (PathOccupied(destination / name)) {
+		if (conflict == NameConflict::Skip) return {entry.current, std::nullopt};
+		if (conflict == NameConflict::KeepBoth) {
+			for (int n = 2; PathOccupied(destination / name); ++n) {
+				if (n > 1000) throw Error("No free name for " + relative.filename().string());
+				name = Numbered(relative.filename().string(), entry.directory, n);
+			}
+		}
+	}
+	auto to = folder / name;
+	return {Relocate(entry, relative, to, conflict == NameConflict::Replace, in_use, "move_entry"), to};
+}
+
+RemovalOutcome RemoveEntry(Manifest const& expected, Path const& relative, EntryRemoval mode,
+                           std::function<void(Path const&)> const& dispose, std::function<bool(Path const&)> const& in_use) {
+	WriteLock lock(LockPath(expected.root));
+	auto entry = Inspect(expected, relative);
+	auto const& current = entry.current;
+	auto path = relative.generic_string();
+	auto json = Parse(current.bytes);
+	auto& assets = Assets(json);
+	auto save = [&](auto&& drop, char const *operation, bool complete) {
+		RemovalOutcome result{current, {}, complete};
+		json::Array kept;
+		json::Array ids;
+		for (json::Object& asset : assets) {
+			if (drop(asset)) {
+				result.assets.push_back(AssetString(asset, "asset_id"));
+				ids.emplace_back(result.assets.back());
+			}
+			else kept.emplace_back(std::move(asset));
+		}
+		if (result.assets.empty() && !complete) return result;
+		assets = std::move(kept);
+		json::Object history;
+		history["operation"] = operation;
+		history["path"] = path;
+		history["assets"] = std::move(ids);
+		CommitChange(current, static_cast<json::Object&>(json), std::move(history));
+		result.project = Open(current.root);
+		return result;
+	};
+	if (mode == EntryRemoval::Unregister)
+		return save([&](json::Object const& asset) { return Under(AssetString(asset, "path"), path); }, "unregister_assets", false);
+
+	if (in_use && in_use(entry.source)) throw Error("Close it in the editor before removing it: " + entry.source.string());
+	CheckNoNestedProject(entry);
+	std::exception_ptr failure;
+	try {
+		if (dispose) dispose(entry.source);
+		else if (mode == EntryRemoval::Permanent) fs::remove_all(entry.source);
+		else throw Error("The system Trash is not available");
+	}
+	catch (...) { failure = std::current_exception(); }
+	bool removed = !PathOccupied(entry.source);
+	// A partly finished removal forgets only the assets whose files are already gone.
+	auto gone = [&](json::Object const& asset) {
+		auto asset_path = AssetString(asset, "path");
+		return Under(asset_path, path) && !PathOccupied(current.root / asset_path);
+	};
+	RemovalOutcome result;
+	try { result = save(gone, mode == EntryRemoval::Trash ? "trash_entry" : "delete_entry", removed); }
+	catch (std::exception const& e) {
+		if (failure) std::rethrow_exception(failure);
+		throw Error("Removed " + entry.source.string() + ", but the project record could not be saved: " + e.what());
+	}
+	if (failure) std::rethrow_exception(failure);
+	return result;
 }
 }

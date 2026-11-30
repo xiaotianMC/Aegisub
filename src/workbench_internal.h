@@ -49,6 +49,10 @@ void MoveRemovalFolder(Path const& source, Path const& destination);
 // Renames without replacing an existing entry; false when the destination exists.
 bool MoveNoReplace(Path const& source, Path const& destination);
 void CheckPortableName(std::string const& name);
+// "name (n).ext" for files, "name (n)" for folders; n of 1 is the name itself.
+std::string Numbered(std::string const& name, bool directory, int n);
+// Whether the manifest records an asset at this project path.
+bool RegisteredPath(Manifest const& project, Path const& relative);
 // An existing directory inside the project, empty for its root, outside any nested project.
 Path ProjectDirectory(Manifest const& project, Path const& relative);
 std::optional<Manifest> ParentSeries(Manifest const& project);

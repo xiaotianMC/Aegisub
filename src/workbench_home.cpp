@@ -11,6 +11,7 @@
 #include "include/aegisub/context.h"
 #include "main.h"
 #include "options.h"
+#include "workbench_removal.h"
 
 #include <libaegisub/exception.h>
 #include <libaegisub/path.h>
@@ -55,7 +56,7 @@ class WorkbenchHome final : public wxPanel {
 	wxListBox *list;
 	wxTextCtrl *search;
 	wxStaticText *title, *unfinished;
-	wxButton *resume, *dashboard, *remove_registration, *trash_folder, *delete_folder, *confirm_removal;
+	wxButton *resume, *dashboard, *remove_registration, *confirm_removal;
 	std::optional<Location> selected_location;
 	std::array<wxButton*, 3> cards{};
 	std::vector<Location> recent;
@@ -218,8 +219,6 @@ class WorkbenchHome final : public wxPanel {
 		edit_metadata->Enable(enabled);
 		project_files->Enable(enabled && current && current->kind == Kind::Project);
 		dashboard->Enable(project_files->IsEnabled());
-		trash_folder->Enable(project_files->IsEnabled());
-		delete_folder->Enable(project_files->IsEnabled());
 		episodes->Show(current && current->kind == Kind::Series);
 		episodes->Enable(current && current->kind == Kind::Series);
 		back->Show(parent_series && current && child_id == current->id);
@@ -288,8 +287,26 @@ class WorkbenchHome final : public wxPanel {
 		Database();
 		Select(RegisterFolder(root, from_wx(confirm.GetValue()), Kind::Project, LoadTemplate(TemplateDirectory(), Kind::Project).folders));
 	}
-	void RemoveRegistration() {
+	void Remove() {
 		if (!selected_location) return;
+		bool project = current && current->kind == Kind::Project && current->id == selected_location->id;
+		bool folder = project && project_files->IsEnabled();
+		auto choice = ChooseWorkbenchRemoval(this, current && current->kind == Kind::Series ? _("Remove Series") : _("Remove Project"),
+			wxString::Format(_("How should %s be removed?"), to_wx(selected_location->name)), {
+				{"unmanage", _("Remove from this workbench only"),
+				 _("The folder, its files and series membership stay. Unfinished tasks pause until it is registered again.")},
+				{"trash", _("Move the project folder to the system Trash"),
+				 _("The folder can be restored from the system Trash. Unfinished tasks pause."), folder},
+				{"permanent", _("Permanently delete the project folder"), _("Permanent deletion is irreversible."), folder},
+			}, "Workbench/Remove Project", _("Use this choice by default for projects"));
+		bool confirmed = choice.value == "unmanage" ? RemoveRegistration()
+		               : choice.value == "trash" ? RemoveFolder(FolderDisposition::Trash)
+		               : choice.value == "permanent" && RemoveFolder(FolderDisposition::Permanent);
+		if (confirmed) RememberWorkbenchRemoval("Workbench/Remove Project", choice);
+	}
+	// Each returns whether the user confirmed the removal.
+	bool RemoveRegistration() {
+		if (!selected_location) return false;
 		auto target = *selected_location;
 		auto pending = Database().PendingTasks(target.id);
 		wxMessageDialog confirm(this, wxString::Format(_("Remove %s from this workbench?"), to_wx(target.name)),
@@ -297,9 +314,10 @@ class WorkbenchHome final : public wxPanel {
 		confirm.SetExtendedMessage(to_wx(target.root) + "\n" + _("Files and series membership are kept.")
 		    + "\n" + wxString::Format(_("%lld unfinished tasks will pause until this project is registered again."), static_cast<long long>(pending)));
 		confirm.SetYesNoLabels(wxID_REMOVE, wxID_CANCEL);
-		if (confirm.ShowModal() != wxID_YES) return;
+		if (confirm.ShowModal() != wxID_YES) return false;
 		Database().Unmanage(target);
 		RefreshAfterFolderChange(target);
+		return true;
 	}
 	void RefreshAfterFolderChange(Location const& target) {
 		CloseWorkbenchProjectActivity(Roots::Resolve(*c->path).database, target);
@@ -315,9 +333,9 @@ class WorkbenchHome final : public wxPanel {
 		SetStatus(_("Close the open subtitles, audio or video from this folder before removing it."));
 		return false;
 	}
-	void RemoveFolder(FolderDisposition mode) {
-		if (!selected_location || !current || current->kind != Kind::Project || !project_files->IsEnabled()) return;
-		if (!CheckEditor(selected_location->root)) return;
+	bool RemoveFolder(FolderDisposition mode) {
+		if (!selected_location || !current || current->kind != Kind::Project || !project_files->IsEnabled()) return false;
+		if (!CheckEditor(selected_location->root)) return false;
 		auto preview = Database().PreviewFolderRemoval(*selected_location);
 		bool trash = mode == FolderDisposition::Trash;
 		auto action = trash ? _("Move to Trash") : _("Permanently Delete");
@@ -342,7 +360,7 @@ class WorkbenchHome final : public wxPanel {
 		if (!trash) details += "\n\n" + _("Permanent deletion is irreversible.");
 		confirm.SetExtendedMessage(details);
 		confirm.SetYesNoLabels(action, wxID_CANCEL);
-		if (confirm.ShowModal() != wxID_YES || !CheckEditor(preview.project.root)) return;
+		if (confirm.ShowModal() != wxID_YES || !CheckEditor(preview.project.root)) return false;
 		try {
 			Database().RemoveFolder(preview, mode, [trash](Path const& path) {
 				if (trash) TrashFolder(path);
@@ -354,6 +372,7 @@ class WorkbenchHome final : public wxPanel {
 			throw;
 		}
 		RefreshAfterFolderChange(preview.location);
+		return true;
 	}
 	void ConfirmRemovedFolder() {
 		auto pending = Database().UncertainFolderRemovals();
@@ -599,12 +618,8 @@ public:
 		registration_tasks->SetName("workbench-tasks");
 		layout->Add(pages, wxSizerFlags().Expand().Border(wxTOP, FromDIP(6)));
 		auto removal = new wxWrapSizer(wxHORIZONTAL);
-		remove_registration = add(removal, _("Remove from Workbench"), [this] { RemoveRegistration(); });
-		remove_registration->SetName("workbench-remove-registration"); remove_registration->Disable();
-		trash_folder = add(removal, _("Move Project Folder to Trash…"), [this] { RemoveFolder(FolderDisposition::Trash); });
-		trash_folder->SetName("workbench-trash-folder");
-		delete_folder = add(removal, _("Permanently Delete Project Folder…"), [this] { RemoveFolder(FolderDisposition::Permanent); });
-		delete_folder->SetName("workbench-delete-folder");
+		remove_registration = add(removal, _("Remove…"), [this] { Remove(); });
+		remove_registration->SetName("workbench-remove-project"); remove_registration->Disable();
 		confirm_removal = add(removal, _("Review Interrupted Folder Removal…"), [this] { ConfirmRemovedFolder(); });
 		confirm_removal->SetName("workbench-confirm-folder-removal"); confirm_removal->Hide();
 		previous->Disable(); next->Disable(); EnableSelectionActions(false);

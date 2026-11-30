@@ -82,6 +82,13 @@ def button(app, label):
     click(app, label, lambda role, text: "button" in role and text == label)
 
 
+def choose_removal(app, choice, scrolled=False):
+    """Opens the home page's removal choice and continues with the named option."""
+    (scrolled_button if scrolled else button)(app, "Remove…")
+    click(app, choice, lambda role, text: "radio" in role and text == choice)
+    button(app, "Continue…")
+
+
 def scrolled_button(app, label):
     def visible():
         node = widget(app.pid, lambda role, text: "button" in role and text == label)
@@ -283,11 +290,11 @@ def unmanage_restart(executable, root, env, projects):
                     wait_for(lambda: rows(db, "SELECT state FROM tasks") == [("queued",)], "queued task", app)
                 elif launch == 2:
                     click(app, "registered project", lambda role, text: text == project.name + "  —  " + str(project))
-                    button(app, "Remove from Workbench")
+                    choose_removal(app, "Remove from this workbench only")
                     button(app, "Cancel")
                     if rows(db, "SELECT root FROM locations") != [(str(project),)]:
                         raise RuntimeError("cancelling changed the project registration")
-                    button(app, "Remove from Workbench")
+                    choose_removal(app, "Remove from this workbench only")
                     button(app, "Remove")
                     wait_for(lambda: rows(db, "SELECT state FROM tasks") == [("paused_project",)], "paused project task", app)
                 else:
@@ -361,16 +368,11 @@ def trash_episode_restart(executable, root, env, projects, narrow):
                     button(app, "Open Episode")
                     if narrow:
                         xdo("windowsize", "--sync", main, "680", "480")
-                        scrolled_button(app, "Permanently Delete Project Folder…")
-                    else:
-                        button(app, "Permanently Delete Project Folder…")
+                    choose_removal(app, "Permanently delete the project folder", narrow)
                     button(app, "Cancel")
                     if (episode / relative).read_bytes() != original_bytes or manifest.read_bytes() != before:
                         raise RuntimeError("cancelling permanent deletion changed the series or episode")
-                    if narrow:
-                        scrolled_button(app, "Move Project Folder to Trash…")
-                    else:
-                        button(app, "Move Project Folder to Trash…")
+                    choose_removal(app, "Move the project folder to the system Trash", narrow)
                     button(app, "Move to Trash")
                     wait_for(lambda: not episode.exists() and rows(db, "SELECT state FROM tasks") == [("paused_project",)],
                              "episode moved to trash and task paused", app)
