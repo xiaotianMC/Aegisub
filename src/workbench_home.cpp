@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_home.h"
 #include "workbench_activity.h"
+#include "workbench_accounts_page.h"
+#include "workbench_browser.h"
+#include "workbench_tool_settings.h"
 #include "workbench_search.h"
 #include "workbench_metadata.h"
 #include "workbench_series.h"
@@ -80,6 +83,9 @@ class WorkbenchHome final : public wxPanel {
 		if (!index) {
 			auto opened = std::make_unique<Index>(Roots::Resolve(*c->path).database);
 			opened->RecoverInterrupted();
+			// Cookie exports a crashed read or download left behind go before anything else runs.
+			try { SweepPrivateArea(PrivateArea(Roots::Resolve(*c->path).database)); }
+			catch (std::exception const&) {}
 			index = std::move(opened);
 		}
 		return *index;
@@ -652,6 +658,8 @@ public:
 		add(sidebar, _("Series Projects"), [this] { Browse(LibraryView::Series, false, _("Series Projects")); })->SetName("workbench-nav-series");
 		add(sidebar, _("Recently Opened"), [this] { Browse(LibraryView::Recent, false, _("Recently Opened")); })->SetName("workbench-nav-recent");
 		add(sidebar, _("Download Center"), [this] { ShowActivity(WorkbenchActivityPage::Downloads); })->SetName("workbench-nav-downloads");
+		add(sidebar, _("Accounts"), [this] { ShowWorkbenchAccounts(this, Roots::Resolve(*c->path).database); })->SetName("workbench-nav-accounts");
+		add(sidebar, _("Download Tools"), [this] { ShowWorkbenchTools(this); })->SetName("workbench-nav-tools");
 		add(sidebar, _("Search…"), [this] { SearchEverything(); })->SetName("workbench-nav-search");
 		add(sidebar, _("Settings"), [this] { cmd::call("app/options", c); });
 		add(projects, _("New Project"), [this] { CreateNew(Kind::Project); })->SetName("workbench-create-project");

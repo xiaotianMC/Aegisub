@@ -4,6 +4,7 @@
 #include "../../src/workbench_monitor.h"
 #include "../../src/workbench_process.h"
 #include "../../src/workbench_tools.h"
+#include "../../src/workbench_browser.h"
 #include "../../src/auto4_base.h"
 #include "../../src/compat.h"
 #include "../../src/frame_main.h"
@@ -37,6 +38,7 @@
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
+#include <wx/choicdlg.h>
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
 #include <wx/image.h>
@@ -384,8 +386,11 @@ TEST_F(workbench_storage, portable_roots_share_one_database_and_keep_library_dat
 #endif
 }
 
-// Takes a current library back to before version 7, for the upgrade tests of older versions.
-std::string const undo_v7 = "DROP TABLE credential_cleanup; DROP TABLE sensitive_files; "
+// The library version this build writes, and how to take a current library back to an earlier one for the upgrade
+// tests of older versions.
+std::string const current_version = "8";
+std::string const undo_v8 = "DROP TABLE browser_consents; ";
+std::string const undo_v7 = undo_v8 + "DROP TABLE credential_cleanup; DROP TABLE sensitive_files; "
 	"ALTER TABLE account_profiles DROP COLUMN auth_source; ALTER TABLE account_profiles DROP COLUMN persistence; "
 	"ALTER TABLE account_profiles DROP COLUMN browser; ALTER TABLE account_profiles DROP COLUMN state; "
 	"ALTER TABLE account_profiles DROP COLUMN checked_at; ALTER TABLE account_profiles DROP COLUMN binding; "
@@ -408,7 +413,7 @@ TEST_F(workbench_storage, upgrading_a_v1_database_keeps_locations_and_a_readable
 	Index migrated(file);
 	SqlFixture current(file);
 	EXPECT_EQ("existing", current.Query("SELECT name FROM locations"));
-	EXPECT_EQ("7", current.Query("PRAGMA user_version"));
+	EXPECT_EQ(current_version, current.Query("PRAGMA user_version"));
 	EXPECT_EQ("0", current.Query("SELECT count(*) FROM tasks"));
 	EXPECT_EQ("ok", current.Query("PRAGMA quick_check"));
 	int backups = 0;
@@ -865,7 +870,7 @@ TEST_F(workbench_storage, search_finds_projects_series_tasks_and_file_names_in_o
 	// A version 5 library gets its search keys from the names and paths it already has.
 	sql.Exec(undo_v7 + "ALTER TABLE file_entries DROP COLUMN search_key; ALTER TABLE locations DROP COLUMN search_text; PRAGMA user_version=5");
 	Index upgraded(file);
-	EXPECT_EQ("7", sql.Query("PRAGMA user_version"));
+	EXPECT_EQ(current_version, sql.Query("PRAGMA user_version"));
 	EXPECT_EQ((std::vector<std::string>{"file:video/Straße.MKV"}), Found(upgraded, "strasse"));
 	EXPECT_EQ((std::vector<std::string>{"series:中文系列"}), Found(upgraded, "中文"));
 }
@@ -1239,6 +1244,183 @@ TEST_F(workbench_storage, the_tools_are_found_on_the_search_path_or_chosen_and_c
 	EXPECT_FALSE(set.Ready());
 	EXPECT_NE(std::string::npos, set.yt_dlp.problem.find("not found")) << set.yt_dlp.problem;
 	EXPECT_NE(std::string::npos, set.runtime.problem.find("No JavaScript runtime")) << set.runtime.problem;
+}
+
+// A stand-in for yt-dlp reading a browser: it records how it was run, then behaves as the script says.
+ToolStatus FakeReader(Path const& folder, std::string const& behaviour) {
+	fs::create_directories(folder);
+	auto path = folder / "yt-dlp";
+	Put(path, "#!/bin/sh\n"
+		"log=\"" + (folder / "runs.log").string() + "\"\n"
+		"echo \"ARGS $*\" >> \"$log\"\n"
+		"echo \"TMPDIR=$TMPDIR TEMP=$TEMP PWD=$(pwd) PROXY=$https_proxy\" >> \"$log\"\n"
+		"out=''; prev=''\n"
+		"for a in \"$@\"; do [ \"$prev\" = --cookies ] && out=$a; prev=$a; done\n"
+		"echo \"OUT $out\" >> \"$log\"\n"
+		+ behaviour + "\n");
+	fs::permissions(path, fs::perms::owner_all);
+	ToolStatus status;
+	status.tool = Tool::YtDlp;
+	status.path = path;
+	status.version = "2026.03.17";
+	return status;
+}
+std::string const two_sites = "printf '# Netscape HTTP Cookie File\\n"
+	".bilibili.com\\tTRUE\\t/\\tTRUE\\t4102444800\\tSESSDATA\\tsecret\\n"
+	".example.org\\tTRUE\\t/\\tFALSE\\t4102444800\\tother\\tsite\\n' > \"$out\"\n"
+	"echo 'Extracting cookies from firefox' >&2; echo 'Extracted 2 cookies from firefox' >&2\n"
+	"echo 'ERROR: You must provide at least one URL.' >&2; exit 2";
+
+TEST_F(workbench_storage, a_browser_profile_is_read_without_an_address_and_only_the_site_cookies_are_kept) {
+	auto area = PrivateArea(root / "machine" / "workbench.sqlite3");
+	EXPECT_EQ(fs::perms::owner_all, fs::status(area).permissions() & fs::perms::all);
+	auto profile = root / "profile";
+	fs::create_directories(profile);
+	BrowserSource source{Browser::Firefox, profile};
+	auto bilibili = *FindSite("bilibili");
+	auto yt = FakeReader(root / "bin", two_sites);
+	auto read = ReadBrowserCookies(yt, source, bilibili, area, 1000);
+	EXPECT_EQ(BrowserProblem::None, read.problem) << read.detail;
+	ASSERT_EQ(1u, read.cookies.size());
+	EXPECT_EQ("SESSDATA", read.cookies[0].name);
+	EXPECT_EQ(2u, read.read);
+	EXPECT_EQ(1u, read.scope.dropped);
+	EXPECT_TRUE(read.scope.login_cookie);
+	EXPECT_FALSE(read.cleanup_failed);
+	// The export, with the other site's cookie, is gone, and so is the folder the run had.
+	EXPECT_TRUE(fs::is_empty(area));
+	auto log = detail::ReadBytes(root / "bin" / "runs.log");
+	EXPECT_NE(std::string::npos, log.find("ARGS --ignore-config --no-plugin-dirs --no-cache-dir --cookies-from-browser firefox:" +
+	                                      profile.string() + " --cookies " + area.string())) << log;
+	auto args = log.substr(0, log.find('\n'));
+	EXPECT_EQ(std::string::npos, args.find("://")) << "no address is passed: " << args;
+	auto out = log.substr(log.find("OUT ") + 4);
+	out = out.substr(0, out.find('\n'));
+	auto run_folder = Path(out).parent_path().string();
+	EXPECT_NE(std::string::npos, log.find("TMPDIR=" + run_folder + " TEMP=" + run_folder + " PWD=" + run_folder + " PROXY=http://127.0.0.1:9")) << log;
+}
+
+TEST_F(workbench_storage, a_failed_browser_read_says_why_and_leaves_nothing_behind) {
+	auto area = PrivateArea(root / "machine" / "workbench.sqlite3");
+	auto profile = root / "profile";
+	BrowserSource source{Browser::Chrome, profile};
+	auto bilibili = *FindSite("bilibili");
+	auto read = [&](std::string const& name, std::string const& behaviour) {
+		return ReadBrowserCookies(FakeReader(root / name, behaviour), source, bilibili, area, 1000);
+	};
+	struct Case { std::string name, behaviour; BrowserProblem problem; };
+	std::vector<Case> cases{
+		{"missing", "echo \"ERROR: could not find chrome cookies database in \\\"/x\\\"\" >&2; exit 1", BrowserProblem::NoProfile},
+		{"locked", "echo 'ERROR: Could not copy Chrome cookie database. See  https://github.com/yt-dlp/yt-dlp/issues/7271' >&2; exit 1",
+		 BrowserProblem::InUse},
+		{"dpapi", "echo 'ERROR: Failed to decrypt with DPAPI. See https://github.com/yt-dlp/yt-dlp/issues/10927' >&2; exit 1",
+		 BrowserProblem::Decryption},
+		{"partial", two_sites + "; echo 'Extracted 9 cookies from chrome (3 could not be decrypted)' >&2", BrowserProblem::Partial},
+		{"other", "printf '# Netscape HTTP Cookie File\\n.example.org\\tTRUE\\t/\\tFALSE\\t0\\tx\\ty\\n' > \"$out\"; exit 2",
+		 BrowserProblem::NoSiteCookies},
+		{"nothing", "exit 2", BrowserProblem::Failed},
+		{"garbage", "echo 'not cookies' > \"$out\"; exit 2", BrowserProblem::Failed},
+	};
+	// The partial case writes its file first; what was decrypted is not used either way.
+	cases[3].behaviour = "echo 'Extracted 9 cookies from chrome (3 could not be decrypted)' >&2; " + two_sites;
+	for (auto const& c : cases) {
+		auto result = read(c.name, c.behaviour);
+		EXPECT_EQ(c.problem, result.problem) << c.name << ": " << result.detail;
+		EXPECT_TRUE(result.cookies.empty() || c.problem == BrowserProblem::None) << c.name;
+		EXPECT_TRUE(fs::is_empty(area)) << c.name;
+	}
+	EXPECT_NE(std::string::npos, read("dpapi2", cases[2].behaviour).detail.find("DPAPI"));
+	ToolStatus none;
+	none.problem = "yt-dlp was not found.";
+	EXPECT_EQ(BrowserProblem::MissingTool, ReadBrowserCookies(none, source, bilibili, area, 0).problem);
+
+	// A run still going when stopped is ended with its folder.
+	std::stop_source stop;
+	std::thread later([&] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); stop.request_stop(); });
+	auto slow = ReadBrowserCookies(FakeReader(root / "slow", "touch \"$out\"; sleep 30"), source, bilibili, area, 0, stop.get_token());
+	later.join();
+	EXPECT_EQ(BrowserProblem::Cancelled, slow.problem);
+	EXPECT_TRUE(fs::is_empty(area));
+}
+
+TEST_F(workbench_storage, browser_profiles_and_their_fields_are_checked_before_yt_dlp_sees_them) {
+	auto home = root / "home";
+	auto firefox = home / ".mozilla" / "firefox";
+	fs::create_directories(firefox / "abc.default-release");
+	fs::create_directories(firefox / "empty.profile");
+	Put(firefox / "abc.default-release" / "cookies.sqlite", "");
+	auto chrome = home / ".config" / "google-chrome";
+	fs::create_directories(chrome / "Default" / "Network");
+	Put(chrome / "Default" / "Network" / "Cookies", "");
+	fs::create_directories(chrome / "Profile 2");
+	Put(chrome / "Profile 2" / "Cookies", "");
+	fs::create_directories(chrome / "System Profile");
+	Put(chrome / "System Profile" / "Cookies", "");
+	auto old_home = std::string(std::getenv("HOME"));
+	auto old_config = std::getenv("XDG_CONFIG_HOME") ? std::string(std::getenv("XDG_CONFIG_HOME")) : std::string();
+	setenv("HOME", home.c_str(), 1);
+	unsetenv("XDG_CONFIG_HOME");
+	auto ff = FindBrowserProfiles(Browser::Firefox);
+	auto gc = FindBrowserProfiles(Browser::Chrome);
+	auto edge = FindBrowserProfiles(Browser::Edge);
+	setenv("HOME", old_home.c_str(), 1);
+	if (!old_config.empty()) setenv("XDG_CONFIG_HOME", old_config.c_str(), 1);
+	ASSERT_EQ(1u, ff.size());
+	EXPECT_EQ(Path(firefox / "abc.default-release"), ff[0].path);
+	ASSERT_EQ(2u, gc.size());
+	EXPECT_EQ("Default", gc[0].name);
+	EXPECT_EQ("Profile 2", gc[1].name);
+	EXPECT_TRUE(edge.empty());
+
+	auto profile = Path(firefox / "abc.default-release");
+	EXPECT_EQ("firefox:" + profile.string(), BrowserSpec({Browser::Firefox, profile}));
+	EXPECT_EQ("firefox:" + profile.string() + "::Work", BrowserSpec({Browser::Firefox, profile, "", "Work"}));
+	EXPECT_EQ("chrome+GNOMEKEYRING:" + gc[0].path.string(), BrowserSpec({Browser::Chrome, gc[0].path, "gnomekeyring"}));
+	EXPECT_EQ("Firefox · abc.default-release · Work", BrowserLabel({Browser::Firefox, profile, "", "Work"}));
+	for (BrowserSource bad : std::vector<BrowserSource>{
+	         {Browser::Firefox, Path()}, {Browser::Firefox, Path("relative")}, {Browser::Firefox, Path("/a::b")},
+	         {Browser::Firefox, Path("/a\nb")}, {Browser::Firefox, Path("/a ")}, {Browser::Firefox, profile, "kwallet"},
+	         {Browser::Chrome, profile, "--exec"}, {Browser::Chrome, profile, "", "Work"},
+	         {Browser::Firefox, profile, "", "a:b"}, {Browser::Firefox, profile, "", "none"}, {Browser::Firefox, profile, "", " x"}})
+		EXPECT_THROW(BrowserSpec(bad), std::runtime_error) << bad.profile << " " << bad.keyring << " " << bad.container;
+}
+
+TEST_F(workbench_storage, the_private_area_sweep_removes_what_ended_uses_left_and_keeps_running_ones) {
+	auto area = PrivateArea(root / "machine" / "workbench.sqlite3");
+	PrivateFolder running(area);
+	Put(running.Get() / "cookies.txt", "live");
+	fs::create_directories(area / "crashed" / "nested");
+	Put(area / "crashed" / "nested" / "cookies.txt", "left");
+	Put(area / "crashed.lock", "");
+	fs::create_directories(area / "nolock");
+	auto swept = SweepPrivateArea(area);
+	EXPECT_EQ(2, swept.removed);
+	EXPECT_EQ(0, swept.left);
+	EXPECT_FALSE(fs::exists(area / "crashed"));
+	EXPECT_FALSE(fs::exists(area / "crashed.lock"));
+	EXPECT_TRUE(fs::exists(running.Get() / "cookies.txt"));
+	auto path = running.Get();
+	EXPECT_TRUE(running.Remove());
+	EXPECT_FALSE(fs::exists(path));
+	EXPECT_TRUE(fs::is_empty(area));
+}
+
+TEST_F(workbench_storage, not_asking_again_is_remembered_per_browser_profile_and_can_be_taken_back) {
+	Index index(root / "machine" / "workbench.sqlite3");
+	auto profile = Path(root / "p");
+	EXPECT_FALSE(index.BrowserConsent("firefox", profile, ""));
+	index.RememberBrowserConsent("firefox", profile, "");
+	index.RememberBrowserConsent("firefox", profile, "");
+	EXPECT_TRUE(index.BrowserConsent("firefox", profile, ""));
+	EXPECT_FALSE(index.BrowserConsent("firefox", profile, "Work"));
+	EXPECT_FALSE(index.BrowserConsent("chrome", profile, ""));
+	ASSERT_EQ(1u, index.BrowserConsents().size());
+	EXPECT_EQ(profile, index.BrowserConsents()[0].profile);
+	index.RevokeBrowserConsent("firefox", profile, "");
+	EXPECT_FALSE(index.BrowserConsent("firefox", profile, ""));
+	EXPECT_TRUE(index.BrowserConsents().empty());
+	EXPECT_EQ("Niconico", FindSite("niconico")->name);
+	EXPECT_TRUE(DomainAllowed(".live.nicovideo.jp", *FindSite("niconico")));
 }
 
 TEST(workbench_cookies, netscape_files_are_checked_line_by_line_and_kept_only_for_the_site) {
@@ -2718,8 +2900,40 @@ struct InputDialogs : wxModalDialogHook {
 	std::vector<wxString> moves;
 	int undo_answer = wxID_YES;
 	std::vector<wxString> undo_questions;
+	// The accounts page and the browser choice, driven by the test; the item picked in each single choice; the answer
+	// to the Q07 question, whether to tick "do not ask again", and each question and failure shown.
+	std::function<int(wxDialog*)> accounts, browser_source;
+	std::vector<int> single_choices;
+	int consent_answer = wxID_YES;
+	bool consent_remember = false;
+	std::vector<wxString> consents, browser_failures;
+	std::function<void(wxArrayInt&)> multi_choice;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
+		if (dialog->GetName() == "workbench-accounts" && accounts) return accounts(dialog);
+		if (dialog->GetName() == "workbench-browser-source" && browser_source) return browser_source(dialog);
+		if (auto ask = dynamic_cast<wxRichMessageDialog*>(dialog); ask && ask->GetCaption() == "Read Browser Cookies") {
+			consents.push_back(ask->GetMessage() + "\n" + ask->GetExtendedMessage());
+			ask->ShowCheckBox(ask->GetCheckBoxText(), consent_remember);
+			return consent_answer;
+		}
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Read Browser Cookies") {
+			browser_failures.push_back(message->GetMessage() + "\n" + message->GetExtendedMessage());
+			return wxID_OK;
+		}
+		if (auto choose = dynamic_cast<wxSingleChoiceDialog*>(dialog)) {
+			if (single_choices.empty()) return wxID_CANCEL;
+			choose->SetSelection(single_choices.front());
+			single_choices.erase(single_choices.begin());
+			return wxID_OK;
+		}
+		if (auto choose = dynamic_cast<wxMultiChoiceDialog*>(dialog)) {
+			wxArrayInt picked;
+			if (multi_choice) multi_choice(picked);
+			choose->SetSelections(picked);
+			choose->TransferDataFromWindow(); // what pressing OK does
+			return wxID_OK;
+		}
 		if (dialog->GetName() == "workbench-file-history" && history) return history(dialog);
 		if (dialog->GetName() == "workbench-search" && search) return search(dialog);
 		if (auto message = dynamic_cast<wxMessageDialog*>(dialog);
@@ -3780,4 +3994,126 @@ TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_c
 	EXPECT_EQ((std::vector<wxString>{"Undo rename | This undid an earlier operation.", "Permanently delete | Permanent deletion cannot be undone.",
 	                                 "Rename | Undone"}), rows);
 }
+}
+
+TEST_F(workbench_home, accounts_are_authorized_from_a_cookie_file_or_a_browser_profile_after_asking) {
+	auto config_file = root / "config.json";
+	options = std::make_unique<agi::Options>(config_file, GET_DEFAULT_CONFIG(default_config), agi::Options::FLUSH_SKIP);
+	options->Get("App/Auto/Save")->SetBool(false);
+	config::opt = options.get();
+	// A cookie file with the site's sign-in cookie and another site's.
+	auto file = root / "exported cookies.txt";
+	Put(file, "# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tsecret\n"
+	          ".example.org\tTRUE\t/\tFALSE\t4102444800\tother\tsite\n");
+	// A stand-in yt-dlp that reports its version and exports the same two sites.
+	auto bin = root / "bin";
+	auto yt = FakeReader(bin, "[ \"$1\" = --version ] && { echo 2026.08.19; exit 0; }\n" + two_sites);
+	options->Get("Workbench/Tools/yt-dlp")->SetString(yt.path.string());
+	auto profile = root / "browser profile";
+	fs::create_directories(profile);
+	auto database = Roots::Resolve(paths).database;
+
+	auto frame = Launch();
+	InputDialogs dialogs;
+	std::vector<wxString> rows;
+	wxString status;
+	auto read_rows = [&](wxDialog* dialog) {
+		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-account-list"));
+		rows.clear();
+		for (long i = 0; list && i < list->GetItemCount(); ++i) {
+			wxString row;
+			for (int column = 0; column < 7; ++column) row += (column ? " | " : "") + list->GetItemText(i, column);
+			rows.push_back(row);
+		}
+		status = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-account-status"))->GetLabelText();
+		return list;
+	};
+
+	// New Bilibili account, then a cookie file kept for this session only.
+	dialogs.accounts = [&](wxDialog* dialog) {
+		dialogs.single_choices = {0};
+		dialogs.name = "main";
+		Click(dialog, "workbench-account-new");
+		auto list = read_rows(dialog);
+		EXPECT_EQ(1, list->GetItemCount());
+		SelectItem(list, 0);
+		dialogs.directory = file;
+		dialogs.single_choices = {1};
+		Click(dialog, "workbench-account-import-file");
+		read_rows(dialog);
+		return wxID_CANCEL;
+	};
+	Click(frame, "workbench-nav-accounts");
+	ASSERT_EQ(1u, rows.size());
+	EXPECT_EQ("Bilibili | main | Cookie file | This session | Not checked |  | 1 cookies: bilibili.com", rows[0]);
+	EXPECT_TRUE(status.StartsWith("Authorization saved.")) << status;
+	for (auto const& row : rows) EXPECT_FALSE(row.Contains("secret"));
+	{
+		Index index(database);
+		EXPECT_TRUE(index.SensitiveFile(file));
+	}
+	EXPECT_TRUE(Bytes(file).find("example.org") != std::string::npos) << "the imported file is never changed";
+
+	// Reading the browser asks first; declining reads nothing.
+	auto read_browser = [&](wxDialog* dialog) {
+		auto list = read_rows(dialog);
+		SelectItem(list, 0);
+		dialogs.single_choices = {1};
+		Click(dialog, "workbench-account-read-browser");
+		for (int i = 0; i < 200 && dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-account-status"))->GetLabelText()
+		     == "Reading the browser profile…"; ++i) { wxYield(); wxMilliSleep(10); }
+		read_rows(dialog);
+		return wxID_CANCEL;
+	};
+	dialogs.browser_source = [&](wxDialog* dialog) {
+		dialogs.directory = profile;
+		Click(dialog, "workbench-browser-profile-folder");
+		return wxID_OK;
+	};
+	dialogs.accounts = read_browser;
+	dialogs.consent_answer = wxID_CANCEL;
+	fs::remove(bin / "runs.log");
+	Click(frame, "workbench-nav-accounts");
+	ASSERT_EQ(1u, dialogs.consents.size());
+	EXPECT_TRUE(dialogs.consents[0].StartsWith("yt-dlp will read the cookies of every site in the profile Firefox · browser profile."))
+		<< dialogs.consents[0];
+	EXPECT_TRUE(dialogs.consents[0].Contains("Only the cookies of Bilibili are kept.")) << dialogs.consents[0];
+	EXPECT_FALSE(fs::exists(bin / "runs.log")) << "yt-dlp is not even started";
+
+	// Agreeing with "do not ask again" reads, keeps only the site's cookies and remembers the profile.
+	dialogs.consent_answer = wxID_YES;
+	dialogs.consent_remember = true;
+	Click(frame, "workbench-nav-accounts");
+	EXPECT_EQ(2u, dialogs.consents.size());
+	EXPECT_TRUE(dialogs.browser_failures.empty()) << (dialogs.browser_failures.empty() ? wxString() : dialogs.browser_failures[0]);
+	ASSERT_EQ(1u, rows.size());
+	EXPECT_EQ("Bilibili | main | Firefox · browser profile | This session | Not checked |  | 1 cookies: bilibili.com", rows[0]);
+	EXPECT_NE(std::string::npos, detail::ReadBytes(bin / "runs.log").find("--cookies-from-browser firefox:" + profile.string()));
+	EXPECT_TRUE(fs::is_empty(PrivateArea(database)));
+	{
+		Index index(database);
+		EXPECT_TRUE(index.BrowserConsent("firefox", profile, ""));
+	}
+
+	// The next read does not ask; a failed one says why and keeps the earlier authorization.
+	Put(yt.path, "#!/bin/sh\n[ \"$1\" = --version ] && { echo 2026.08.19; exit 0; }\n"
+	             "echo 'ERROR: could not find firefox cookies database in /x' >&2; exit 1\n");
+	fs::permissions(yt.path, fs::perms::owner_all);
+	Click(frame, "workbench-nav-accounts");
+	EXPECT_EQ(2u, dialogs.consents.size());
+	ASSERT_EQ(1u, dialogs.browser_failures.size());
+	EXPECT_TRUE(dialogs.browser_failures[0].StartsWith("No cookies were found in this browser profile")) << dialogs.browser_failures[0];
+	EXPECT_TRUE(rows[0].Contains("Firefox · browser profile")) << rows[0];
+
+	// Browser Permissions takes the choice back, so the profile asks again.
+	dialogs.multi_choice = [](wxArrayInt& picked) { picked.Add(0); };
+	dialogs.accounts = [&](wxDialog* dialog) {
+		Click(dialog, "workbench-browser-permissions-button");
+		read_rows(dialog);
+		return wxID_CANCEL;
+	};
+	Click(frame, "workbench-nav-accounts");
+	EXPECT_EQ("1 browser profile will ask again.", status);
+	Index index(database);
+	EXPECT_FALSE(index.BrowserConsent("firefox", profile, ""));
 }

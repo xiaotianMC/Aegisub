@@ -100,7 +100,13 @@ void Detach(sqlite3* db, std::string const& id) {
 	Update(db, "UPDATE locations SET last_root=root,root=NULL,generation=generation+1 WHERE id=?", {id});
 }
 
-constexpr int app_id = 0x41454757, schema_version = 7;
+constexpr int app_id = 0x41454757, schema_version = 8;
+// Browser profiles the user allowed to be read without asking each time (Q07); removing a row takes it back.
+char const* const add_browser_consents = R"sql(
+CREATE TABLE browser_consents(browser TEXT NOT NULL, profile TEXT NOT NULL, container TEXT NOT NULL,
+ granted_at INTEGER NOT NULL, PRIMARY KEY(browser,profile,container));
+PRAGMA user_version=8;
+)sql";
 // Accounts keep where their credential came from and how far it was checked; the credential itself is only ever
 // in the keychain or this process. Removals of old credentials that failed are retried from credential_cleanup.
 char const* const add_account_details = R"sql(
@@ -235,7 +241,8 @@ void ValidateTables(sqlite3* db) {
 	     "SELECT project_id,task_id FROM reviewed_downloads LIMIT 0",
 	     "SELECT account_id,site,name,secret_ref,credential_revision,auth_source,persistence,browser,state,checked_at,binding,"
 	     "scope_domains,cookie_count,login_cookie,login_expires FROM account_profiles LIMIT 0",
-	     "SELECT secret_ref,account_id,revision,since FROM credential_cleanup LIMIT 0", "SELECT path,added_at FROM sensitive_files LIMIT 0",
+	     "SELECT secret_ref,account_id,revision,since FROM credential_cleanup LIMIT 0",
+	     "SELECT browser,profile,container,granted_at FROM browser_consents LIMIT 0", "SELECT path,added_at FROM sensitive_files LIMIT 0",
 	     "SELECT task_id,project_id,name,source_kind,auth_mode,account_id,state,cancel_requested,reason,created_at,updated_at FROM tasks LIMIT 0",
 	     "SELECT attempt_id,task_id,account_id,credential_revision,state,started_at,finished_at FROM attempts LIMIT 0",
 	     "SELECT output_id,task_id,asset_id,path,size,sha256,file_id,stage FROM outputs LIMIT 0",
@@ -290,6 +297,7 @@ Index::Index(Path const& database) : file(database) {
 			Sql(raw, add_folder_removals);
 			Sql(raw, add_search_keys);
 			Sql(raw, add_account_details);
+			Sql(raw, add_browser_consents);
 		}
 		else if (identity == app_id && version >= 1 && version < schema_version) {
 			Prepare(raw, "SELECT id,kind,name,root FROM locations LIMIT 0");
@@ -299,7 +307,8 @@ Index::Index(Path const& database) : file(database) {
 			if (version < 4) Sql(raw, add_detached_locations);
 			if (version < 5) Sql(raw, add_folder_removals);
 			if (version < 6) Sql(raw, add_search_keys);
-			Sql(raw, add_account_details);
+			if (version < 7) Sql(raw, add_account_details);
+			Sql(raw, add_browser_consents);
 		}
 		else if (identity != app_id || version != schema_version)
 			throw Error("Unrecognized or damaged workbench database: " + database.string());
@@ -1945,5 +1954,33 @@ bool Index::SensitiveFile(Path const& path) const {
 	auto stmt = Prepare(db.get(), "SELECT 1 FROM sensitive_files WHERE path=?");
 	Bind(stmt, 1, Path(path.lexically_normal()).string());
 	return Row(stmt);
+}
+
+bool Index::BrowserConsent(std::string const& browser, Path const& profile, std::string const& container) const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT 1 FROM browser_consents WHERE browser=? AND profile=? AND container=?");
+	Bind(stmt, 1, browser); Bind(stmt, 2, profile.string()); Bind(stmt, 3, container);
+	return Row(stmt);
+}
+
+void Index::RememberBrowserConsent(std::string const& browser, Path const& profile, std::string const& container) {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "INSERT INTO browser_consents(browser,profile,container,granted_at) VALUES(?,?,?,?) "
+	                    "ON CONFLICT DO UPDATE SET granted_at=excluded.granted_at");
+	Bind(stmt, 1, browser); Bind(stmt, 2, profile.string()); Bind(stmt, 3, container); Bind(stmt, 4, Now());
+	Done(stmt);
+}
+
+std::vector<BrowserConsentEntry> Index::BrowserConsents() const {
+	CheckLocation();
+	auto stmt = Prepare(db.get(), "SELECT browser,profile,container,granted_at FROM browser_consents ORDER BY browser,profile,container");
+	std::vector<BrowserConsentEntry> result;
+	while (Row(stmt)) result.push_back({Text(stmt, 0), Path(Text(stmt, 1)), Text(stmt, 2), Number(stmt, 3)});
+	return result;
+}
+
+void Index::RevokeBrowserConsent(std::string const& browser, Path const& profile, std::string const& container) {
+	CheckLocation();
+	Update(db.get(), "DELETE FROM browser_consents WHERE browser=? AND profile=? AND container=?", {browser, profile.string(), container});
 }
 }

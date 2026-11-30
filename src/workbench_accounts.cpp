@@ -21,6 +21,7 @@ std::vector<SitePolicy> const& Sites() {
 	static std::vector<SitePolicy> const sites{
 		{"bilibili", "Bilibili", {"bilibili.com"}, {"SESSDATA", "DedeUserID"}, "https://passport.bilibili.com/login"},
 		{"youtube", "YouTube", {"youtube.com"}, {"SAPISID", "__Secure-3PAPISID", "LOGIN_INFO"}, "https://www.youtube.com/"},
+		{"niconico", "Niconico", {"nicovideo.jp"}, {"user_session"}, "https://account.nicovideo.jp/login"},
 	};
 	return sites;
 }

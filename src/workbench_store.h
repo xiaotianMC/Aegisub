@@ -292,6 +292,14 @@ Path MovedMedia(Path const& subtitle, std::string const& stored);
 // Gives a copy of a project its own ID, so it and the original can both be registered.
 Manifest NewIdentity(Manifest const& copy);
 
+// A browser profile the user allowed to be read without asking first.
+struct BrowserConsentEntry {
+	std::string browser; // as yt-dlp names it
+	Path profile;
+	std::string container;
+	int64_t granted_at = 0;
+};
+
 class Index {
 	struct CloseDatabase { void operator()(sqlite3 *db) const; };
 	std::unique_ptr<sqlite3, CloseDatabase> db;
@@ -395,5 +403,10 @@ public:
 	// Cookie files the user imported from: never registered, listed or backed up by the workbench.
 	void MarkSensitiveFile(Path const& path);
 	bool SensitiveFile(Path const& path) const;
+	// Q07: reading a browser profile asks first unless the user chose not to be asked again for it.
+	bool BrowserConsent(std::string const& browser, Path const& profile, std::string const& container) const;
+	void RememberBrowserConsent(std::string const& browser, Path const& profile, std::string const& container);
+	std::vector<BrowserConsentEntry> BrowserConsents() const;
+	void RevokeBrowserConsent(std::string const& browser, Path const& profile, std::string const& container);
 };
 }

@@ -717,7 +717,18 @@
 
 	"Workbench" : {
 		"Remove Files" : "trash",
-		"Remove Project" : "unmanage"
+		"Remove Project" : "unmanage",
+		"Tools" : {
+			"yt-dlp" : "",
+			"ffmpeg" : "",
+			"ffprobe" : "",
+			"Runtime" : ""
+		},
+		"Downloads" : {
+			"Parallel" : 2,
+			"Retries" : 3,
+			"Name" : "E{episode} - {title} [{site}-{id}]"
+		}
 	},
 
 	"Video" : {
