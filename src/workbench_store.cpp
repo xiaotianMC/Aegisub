@@ -996,6 +996,20 @@ Manifest Rename(Manifest const& expected, std::string const& name) {
 	return Open(current.root);
 }
 
+Manifest NewIdentity(Manifest const& copy) {
+	if (copy.kind != Kind::Project) throw Error("Only a copy of a project can get its own ID.");
+	WriteLock lock(LockPath(copy.root));
+	auto current = OpenExpected(copy);
+	auto json = Parse(current.bytes);
+	auto& fields = static_cast<json::Object&>(json);
+	fields["project_id"] = NewId();
+	json::Object history;
+	history["operation"] = "new_identity";
+	history["previous_id"] = current.id;
+	CommitChange(current, fields, std::move(history));
+	return Open(current.root);
+}
+
 Manifest UpdateMetadata(Manifest const& expected, Metadata const& values) {
 	ValidateMetadata(values);
 	WriteLock lock(LockPath(expected.root));

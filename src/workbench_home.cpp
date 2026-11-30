@@ -57,7 +57,7 @@ class WorkbenchHome final : public wxPanel {
 	wxListBox *list;
 	wxTextCtrl *search;
 	wxStaticText *title, *unfinished;
-	wxButton *resume, *dashboard, *remove_registration, *confirm_removal;
+	wxButton *resume, *dashboard, *remove_registration, *confirm_removal, *locate;
 	std::optional<Location> selected_location;
 	std::array<wxButton*, 3> cards{};
 	std::vector<Location> recent;
@@ -179,6 +179,14 @@ class WorkbenchHome final : public wxPanel {
 	void OpenLocation(Location location, bool restore) {
 		current.reset(); details->SetLabelText(to_wx(location.root)); EnableSelectionActions(false); ShowCover();
 		selected_location = location; remove_registration->Enable();
+		std::error_code missing;
+		bool offline = !std::filesystem::is_directory(location.root, missing);
+		if (locate->IsShown() != offline) { locate->Show(offline); landing->Layout(); }
+		if (offline) {
+			details->SetLabelText(to_wx(location.name) + "\n" + to_wx(location.root) + "\n"
+			    + _("This folder is not available. If it was moved, use Locate Folder to choose where it is now."));
+			return;
+		}
 		auto m = workbench::Open(location.root);
 		if (m.id != location.id || m.root != location.root) throw std::runtime_error("The folder now contains a different project.");
 		Select(std::move(m));
@@ -263,7 +271,57 @@ class WorkbenchHome final : public wxPanel {
 		GetSizer()->Add(page, wxSizerFlags(1).Expand());
 		Layout(); page->SetFocus();
 	}
-	void Select(Manifest manifest, std::string const& page = "home") {
+	enum class Placed { Cancelled, Kept, Changed };
+	// Settles where an opened folder is registered: a folder that moved takes over its registration once the user
+	// agrees, and of two folders with the same ID the user picks one or makes the copy a separate project.
+	Placed Place(Manifest& m, bool located = false) {
+		PlacementCheck check;
+		// An unreadable library still shows the folder; Select reports the registration error after that.
+		try { check = Database().CheckPlacement(m); }
+		catch (...) { return Placed::Kept; }
+		auto places = _("Registered at") + "\n" + to_wx(check.registered.root) + "\n\n" + _("This folder") + "\n" + to_wx(m.root);
+		if (check.state == Placement::Moved) {
+			if (!located) {
+				wxMessageDialog ask(this, wxString::Format(_("%s was registered at a folder that no longer holds it. Use this folder from now on?"),
+				                                           to_wx(m.name)), _("Folder Moved"), wxYES_NO | wxICON_QUESTION);
+				ask.SetExtendedMessage(places);
+				ask.SetYesNoLabels(_("Use This Folder"), wxID_CANCEL);
+				if (ask.ShowModal() != wxID_YES) return Placed::Cancelled;
+			}
+			Database().Relocate(m, check.registered);
+			return Placed::Changed;
+		}
+		if (check.state == Placement::Duplicate) {
+			bool project = m.kind == Kind::Project;
+			wxMessageDialog ask(this, wxString::Format(_("%s is also registered at another folder that still holds it. One of the two is a copy."),
+			                                           to_wx(m.name)), _("Same ID in Two Folders"),
+			                    (project ? wxYES_NO | wxCANCEL : wxYES_NO) | wxICON_QUESTION);
+			ask.SetExtendedMessage(places + "\n\n" + _("Using this folder moves the registration, its tasks and its history here; the other folder "
+			                       "stays on disk but is no longer managed.")
+			                       + (project ? "\n" + _("A separate project gets a new ID and starts without tasks.") : wxString()));
+			if (project) ask.SetYesNoCancelLabels(_("Use This Folder"), _("Make It a Separate Project"), wxID_CANCEL);
+			else ask.SetYesNoLabels(_("Use This Folder"), wxID_CANCEL);
+			auto answer = ask.ShowModal();
+			if (answer == wxID_YES) Database().Relocate(m, check.registered);
+			else if (answer == wxID_NO && project) m = NewIdentity(m);
+			else return Placed::Cancelled;
+			return Placed::Changed;
+		}
+		return check.state == Placement::New ? Placed::Changed : Placed::Kept;
+	}
+	void Locate() {
+		if (!selected_location) return;
+		auto expected = *selected_location;
+		wxDirDialog picker(this, wxString::Format(_("Where is %s now?"), to_wx(expected.name)), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+		if (picker.ShowModal() != wxID_OK) return;
+		auto m = workbench::Open(from_wx(picker.GetPath()));
+		if (m.id != expected.id) throw std::runtime_error("This folder holds a different project or series: " + m.name);
+		Select(std::move(m), "home", true);
+	}
+	void Select(Manifest manifest, std::string const& page = "home", bool located = false) {
+		auto placed = Place(manifest, located);
+		if (placed == Placed::Cancelled) return;
+		if (locate->IsShown()) { locate->Hide(); landing->Layout(); }
 		selected_location.reset(); remove_registration->Disable();
 		current = std::move(manifest);
 		details->SetLabelText(to_wx(current->name) + "  —  " + WorkbenchStatusLabel(current->metadata.status) + "\n" + to_wx(current->root)
@@ -277,6 +335,17 @@ class WorkbenchHome final : public wxPanel {
 		selected_location = Database().RegisteredLocation(current->id); remove_registration->Enable();
 		EnableSelectionActions(true);
 		RefreshList();
+		if (placed == Placed::Changed && current->kind == Kind::Series) {
+			// A series opened for the first time here or after it moved brings its episodes along.
+			auto found = Database().PlaceEpisodes(*current);
+			if (found.registered || found.relocated || found.missing || found.duplicates) {
+				auto text = wxString::Format(_("Episodes: %lld registered, %lld moved with the series, %lld not found, %lld also in another folder."),
+				    static_cast<long long>(found.registered), static_cast<long long>(found.relocated),
+				    static_cast<long long>(found.missing), static_cast<long long>(found.duplicates));
+				for (auto const& note : found.notes) text += "\n" + to_wx(note);
+				SetStatus(text);
+			}
+		}
 	}
 	void CreateNew(Kind kind) {
 		auto folders = LoadTemplate(TemplateDirectory(), kind).folders;
@@ -293,7 +362,8 @@ class WorkbenchHome final : public wxPanel {
 		Path root(from_wx(picker.GetPath()));
 		if (std::filesystem::exists(root / ".aeg")) {
 			auto m = Open(root);
-			Database().RegisterExisting(m);
+			// A project removed from management comes back with its paused tasks; any other goes through Select.
+			if (Database().CheckPlacement(m).state == Placement::Detached) Database().RegisterExisting(m);
 			Select(std::move(m)); return;
 		}
 		wxTextEntryDialog confirm(this, _("Add project metadata to this folder. Existing files stay in place."),
@@ -638,6 +708,8 @@ public:
 		auto removal = new wxWrapSizer(wxHORIZONTAL);
 		remove_registration = add(removal, _("Remove…"), [this] { Remove(); });
 		remove_registration->SetName("workbench-remove-project"); remove_registration->Disable();
+		locate = add(removal, _("Locate Folder…"), [this] { Locate(); });
+		locate->SetName("workbench-locate-folder"); locate->Hide();
 		confirm_removal = add(removal, _("Review Interrupted Folder Removal…"), [this] { ConfirmRemovedFolder(); });
 		confirm_removal->SetName("workbench-confirm-folder-removal"); confirm_removal->Hide();
 		previous->Disable(); next->Disable(); EnableSelectionActions(false);

@@ -691,6 +691,83 @@ void Index::RegisterExisting(Manifest const& expected) {
 	write.Commit();
 }
 
+namespace {
+// The manifest at a folder if it holds the given ID and kind; nothing when the folder is gone or holds something else.
+std::optional<Manifest> Holding(Path const& root, std::string const& id, Kind kind) {
+	try {
+		if (root.empty() || !root.is_absolute() || Linked(root) || !fs::is_directory(root)) return {};
+		auto m = Open(root);
+		if (m.id == id && m.kind == kind) return m;
+	}
+	catch (agi::Exception const&) {}
+	catch (std::exception const&) {}
+	return {};
+}
+}
+
+PlacementCheck Index::CheckPlacement(Manifest const& found) const {
+	CheckLocation();
+	auto row = Prepare(db.get(), "SELECT kind,name,root,generation FROM locations WHERE id=?");
+	Bind(row, 1, found.id);
+	if (!Row(row)) return {Placement::New, {}};
+	if (Text(row, 0) != KindName(found.kind)) throw Error("This ID is registered here for a different kind of folder.");
+	Location registered{found.id, Text(row, 1), {}};
+	registered.generation = Number(row, 3);
+	if (sqlite3_column_type(row.get(), 2) == SQLITE_NULL) return {Placement::Detached, registered};
+	registered.root = Path(Text(row, 2));
+	if (registered.root == found.root) return {Placement::Registered, registered};
+	return {Holding(registered.root, found.id, found.kind) ? Placement::Duplicate : Placement::Moved, registered};
+}
+
+void Index::Relocate(Manifest const& found, Location const& expected) {
+	CheckLocation();
+	Transaction write(db.get());
+	auto check = CheckPlacement(found);
+	if ((check.state != Placement::Moved && check.state != Placement::Duplicate) || check.registered.root != expected.root
+	    || check.registered.generation != expected.generation)
+		throw Error("The registration changed. Open the folder again.");
+	CheckReserved(db.get(), found.id, expected.root);
+	CheckReserved(db.get(), found.id, found.root);
+	CheckInactive(db.get(), found.id);
+	if (!Holding(found.root, found.id, found.kind)) throw Error("The folder changed. Open it again.");
+	auto other = Prepare(db.get(), "SELECT name FROM locations WHERE root=? AND id<>?");
+	Bind(other, 1, found.root.string()); Bind(other, 2, found.id);
+	if (Row(other)) throw Error("This folder is registered for " + Text(other, 0) + ". Remove that registration first.");
+	Update(db.get(), "UPDATE locations SET root=?,generation=generation+1 WHERE id=?", {found.root.string(), found.id});
+	// Another copy may hold other files: the list comes from a scan of this folder.
+	Update(db.get(), "DELETE FROM file_entries WHERE project_id=?", {found.id});
+	Update(db.get(), "DELETE FROM scan_state WHERE project_id=?", {found.id});
+	Remember(found);
+	write.Commit();
+}
+
+EpisodePlacement Index::PlaceEpisodes(Manifest const& series) {
+	CheckLocation();
+	if (series.kind != Kind::Series) throw Error("Only a series has episodes.");
+	if (CheckPlacement(series).state != Placement::Registered) throw Error("Register the series at this folder first.");
+	EpisodePlacement result;
+	for (auto const& episode : series.episodes) {
+		auto label = episode.label.empty() ? episode.relative.generic_string() : episode.label;
+		auto child = Holding(series.root / episode.relative, episode.project_id, Kind::Project);
+		if (!child) {
+			++result.missing;
+			result.notes.push_back(label + ": not found at " + episode.relative.generic_string());
+			continue;
+		}
+		auto check = CheckPlacement(*child);
+		switch (check.state) {
+			case Placement::New: Remember(*child); ++result.registered; break;
+			case Placement::Moved: Relocate(*child, check.registered); ++result.relocated; break;
+			case Placement::Duplicate:
+				++result.duplicates;
+				result.notes.push_back(label + ": also at " + check.registered.root.string() + ". Open the episode to choose.");
+				break;
+			case Placement::Registered: case Placement::Detached: break;
+		}
+	}
+	return result;
+}
+
 Manifest Index::AddEpisode(Manifest const& series, Manifest const& child, std::string const& label) {
 	CheckLocation();
 	std::vector<Location> others;

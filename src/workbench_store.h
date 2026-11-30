@@ -246,6 +246,26 @@ struct RegistrationOutput {
 	std::string sha256, file_id, stage;
 };
 
+// How a project or series folder that was just opened relates to the local registration of its ID.
+enum class Placement {
+	New,        // not registered here: on a new machine, or never registered
+	Registered, // registered at this folder
+	Moved,      // registered at a folder that no longer holds it
+	Duplicate,  // registered at another folder that still holds the same ID: one of them is a copy
+	Detached,   // removed from management here; registering it again brings back its paused tasks
+};
+struct PlacementCheck {
+	Placement state = Placement::New;
+	Location registered; // where it is registered, unless New
+};
+// What registering a series' episodes found.
+struct EpisodePlacement {
+	int64_t registered = 0, relocated = 0, missing = 0, duplicates = 0;
+	std::vector<std::string> notes; // one line for each episode that was not found or needs a choice
+};
+// Gives a copy of a project its own ID, so it and the original can both be registered.
+Manifest NewIdentity(Manifest const& copy);
+
 class Index {
 	struct CloseDatabase { void operator()(sqlite3 *db) const; };
 	std::unique_ptr<sqlite3, CloseDatabase> db;
@@ -267,6 +287,13 @@ public:
 	void ConfirmFolderRemoval(Location const& expected);
 	void RestoreFolderRemainder(Location const& expected);
 	void RegisterExisting(Manifest const& manifest);
+	PlacementCheck CheckPlacement(Manifest const& found) const;
+	// Moves the registration to the folder of `found` after the user chose it; the index of its files is read
+	// again from the new folder. Refused while one of its tasks is running.
+	void Relocate(Manifest const& found, Location const& expected);
+	// Registers or relocates each episode found at its place in the series folder. An episode registered at
+	// another folder that still holds it is left for the user to choose.
+	EpisodePlacement PlaceEpisodes(Manifest const& series);
 	Manifest AddEpisode(Manifest const& series, Manifest const& child, std::string const& label);
 	void Visit(Manifest const& project, std::string const& page);
 	std::vector<Location> List(int offset = 0, int count = 50, LibraryView view = LibraryView::All, std::string const& search = {}) const;

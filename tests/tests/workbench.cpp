@@ -663,6 +663,12 @@ struct FileHooks {
 	~FileHooks() { hooks = {}; }
 };
 
+std::string HistoryOperation(Manifest const& project, size_t from_end = 0) {
+	auto json = Decode(project.bytes);
+	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
+	return static_cast<json::String const&>(static_cast<json::Object const&>(history.at(history.size() - 1 - from_end)).at("operation"));
+}
+
 std::vector<std::string> IndexedFiles(Index const& index, Manifest const& project) {
 	std::vector<std::string> names;
 	for (auto const& entry : index.Files(project.id, 0, 100)) names.push_back(entry.relative.generic_string() + ":" + std::to_string(entry.bytes));
@@ -850,6 +856,122 @@ TEST_F(workbench_storage, search_finds_projects_series_tasks_and_file_names_in_o
 	EXPECT_EQ("6", sql.Query("PRAGMA user_version"));
 	EXPECT_EQ((std::vector<std::string>{"file:video/Straße.MKV"}), Found(upgraded, "strasse"));
 	EXPECT_EQ((std::vector<std::string>{"series:中文系列"}), Found(upgraded, "中文"));
+}
+
+TEST_F(workbench_storage, a_moved_folder_takes_over_its_registration_and_a_copy_waits_for_a_choice) {
+	auto file = root / "workbench.sqlite";
+	auto project = Create(root, "moving", Kind::Project, folders);
+	Put(project.root / "subtitles/a.srt", "a");
+	Index index(file);
+	index.Remember(project);
+	index.RebuildFiles(project);
+	auto task = index.QueueRegistration(project, {"subtitles/a.srt"});
+	EXPECT_EQ(Placement::Registered, index.CheckPlacement(project).state);
+
+	// Moved outside: the old folder no longer holds it.
+	auto moved_root = root / "moved";
+	fs::rename(project.root, moved_root);
+	auto moved = Open(moved_root);
+	auto check = index.CheckPlacement(moved);
+	ASSERT_EQ(Placement::Moved, check.state);
+	EXPECT_EQ(project.root, check.registered.root);
+	auto stale = check.registered; stale.generation -= 1;
+	EXPECT_ANY_THROW(index.Relocate(moved, stale));
+	SqlFixture sql(file);
+	sql.Exec("UPDATE tasks SET state='registering'");
+	EXPECT_ANY_THROW(index.Relocate(moved, check.registered));
+	sql.Exec("UPDATE tasks SET state='queued'");
+	index.Relocate(moved, check.registered);
+	EXPECT_EQ(moved_root, index.RegisteredLocation(project.id).root);
+	EXPECT_EQ(Placement::Registered, index.CheckPlacement(moved).state);
+	// The file list is read again from the new folder; the task stays with the project.
+	EXPECT_EQ(0, index.Scan(project.id).generation);
+	EXPECT_EQ(project.id, index.Registrations().at(0).project_id);
+	EXPECT_EQ(task, index.Registrations().at(0).id);
+	EXPECT_EQ(Path("subtitles/a.srt"), index.Outputs(task).at(0).relative);
+
+	// A copy: both folders hold the ID.
+	auto copy_root = root / "copy";
+	fs::copy(moved_root, copy_root, fs::copy_options::recursive);
+	auto copy = Open(copy_root);
+	ASSERT_EQ(Placement::Duplicate, index.CheckPlacement(copy).state);
+	EXPECT_EQ(moved_root, index.CheckPlacement(copy).registered.root);
+	auto separate = NewIdentity(copy);
+	EXPECT_NE(project.id, separate.id);
+	EXPECT_EQ("new_identity", HistoryOperation(separate));
+	EXPECT_EQ(Placement::New, index.CheckPlacement(separate).state);
+	EXPECT_EQ(Placement::Registered, index.CheckPlacement(Open(moved_root)).state);
+	index.Remember(separate);
+	EXPECT_EQ(2u, index.List().size());
+	EXPECT_ANY_THROW(NewIdentity(copy));
+
+	// The user can also pick the copy: the registration and its task move there, the other folder stays on disk.
+	auto second_root = root / "second";
+	fs::copy(moved_root, second_root, fs::copy_options::recursive);
+	auto second = Open(second_root);
+	check = index.CheckPlacement(second);
+	ASSERT_EQ(Placement::Duplicate, check.state);
+	index.Relocate(second, check.registered);
+	EXPECT_EQ(second_root, index.RegisteredLocation(project.id).root);
+	EXPECT_EQ(Placement::Duplicate, index.CheckPlacement(Open(moved_root)).state);
+	EXPECT_EQ("a", Bytes(moved_root / "subtitles/a.srt"));
+
+	index.Unmanage(index.RegisteredLocation(project.id));
+	EXPECT_EQ(Placement::Detached, index.CheckPlacement(second).state);
+}
+
+TEST_F(workbench_storage, a_series_brings_its_episodes_on_a_new_machine_and_after_it_moved) {
+	fs::create_directories(root / "library");
+	auto series = Create(root / "library", "季", Kind::Series, DefaultFolders(Kind::Series));
+	auto one = CreateEpisodeProject(series, "一", folders);
+	auto two = CreateEpisodeProject(series, "二", folders);
+	auto three = CreateEpisodeProject(series, "三", folders);
+	{
+		Index first(root / "first.sqlite");
+		series = first.AddEpisode(series, one, "01");
+		series = first.AddEpisode(series, two, "02");
+		series = first.AddEpisode(series, three, "03");
+	}
+	// Another machine without the first library: the series and its episodes keep their IDs.
+	Index index(root / "second.sqlite");
+	EXPECT_EQ(Placement::New, index.CheckPlacement(series).state);
+	EXPECT_ANY_THROW(index.PlaceEpisodes(series));
+	index.Remember(series);
+	auto placed = index.PlaceEpisodes(series);
+	EXPECT_EQ(3, placed.registered);
+	EXPECT_EQ(0, placed.missing);
+	EXPECT_EQ(one.root, index.RegisteredLocation(one.id).root);
+	EXPECT_EQ(4u, index.List().size());
+	EXPECT_EQ(0, index.PlaceEpisodes(series).registered);
+
+	// The whole series moves; one episode is gone and one was copied out and registered elsewhere.
+	auto moved_root = root / "elsewhere";
+	fs::rename(series.root, moved_root);
+	auto moved = Open(moved_root);
+	auto check = index.CheckPlacement(moved);
+	ASSERT_EQ(Placement::Moved, check.state);
+	index.Relocate(moved, check.registered);
+	auto moved_three = moved_root / three.root.lexically_relative(series.root);
+	fs::remove_all(moved_root / one.root.lexically_relative(series.root));
+	auto outside = root / "outside-two";
+	fs::copy(moved_root / two.root.lexically_relative(series.root), outside, fs::copy_options::recursive);
+	{
+		auto copy = Open(outside);
+		auto at = index.CheckPlacement(copy);
+		ASSERT_EQ(Placement::Moved, at.state);
+		index.Relocate(copy, at.registered);
+	}
+	placed = index.PlaceEpisodes(moved);
+	EXPECT_EQ(0, placed.registered);
+	EXPECT_EQ(1, placed.relocated);
+	EXPECT_EQ(1, placed.missing);
+	EXPECT_EQ(1, placed.duplicates);
+	ASSERT_EQ(2u, placed.notes.size());
+	EXPECT_EQ(Path(moved_three), index.RegisteredLocation(three.id).root);
+	// The missing episode stays registered at its old place, offline, and nothing is created for it.
+	EXPECT_EQ(one.root, index.RegisteredLocation(one.id).root);
+	EXPECT_FALSE(fs::exists(one.root));
+	EXPECT_EQ(outside, index.RegisteredLocation(two.id).root);
 }
 
 TEST_F(workbench_storage, native_file_scans_and_paged_reads_cover_ten_thousand_paths) {
@@ -1752,12 +1874,6 @@ TEST_F(workbench_storage, removing_files_unregisters_trashes_or_deletes_and_late
 }
 
 // Clears the test hooks of file operations when a test ends.
-std::string HistoryOperation(Manifest const& project, size_t from_end = 0) {
-	auto json = Decode(project.bytes);
-	auto const& history = static_cast<json::Array const&>(static_cast<json::Object const&>(json).at("history"));
-	return static_cast<json::String const&>(static_cast<json::Object const&>(history.at(history.size() - 1 - from_end)).at("operation"));
-}
-
 TEST_F(workbench_storage, undo_reverses_renames_and_moves_only_while_the_entry_and_its_old_place_are_unchanged) {
 	auto file = root / "workbench.sqlite";
 	auto project = Create(root, "undo", Kind::Project, folders);
@@ -2143,12 +2259,20 @@ struct InputDialogs : wxModalDialogHook {
 	std::function<int(wxDialog*)> history;
 	// The search dialog, driven by the test.
 	std::function<int(wxDialog*)> search;
+	// The answer to the questions about a moved folder or a copy, and what each asked.
+	int placement_answer = wxID_CANCEL;
+	std::vector<wxString> placements;
 	int undo_answer = wxID_YES;
 	std::vector<wxString> undo_questions;
 	InputDialogs() { Register(); }
 	int Enter(wxDialog *dialog) override {
 		if (dialog->GetName() == "workbench-file-history" && history) return history(dialog);
 		if (dialog->GetName() == "workbench-search" && search) return search(dialog);
+		if (auto message = dynamic_cast<wxMessageDialog*>(dialog);
+		    message && (message->GetCaption() == "Folder Moved" || message->GetCaption() == "Same ID in Two Folders")) {
+			placements.push_back(message->GetCaption() + ": " + message->GetMessage());
+			return placement_answer;
+		}
 		if (auto message = dynamic_cast<wxMessageDialog*>(dialog); message && message->GetCaption() == "Undo") {
 			undo_questions.push_back(message->GetMessage());
 			return undo_answer;
@@ -3065,6 +3189,53 @@ TEST_F(workbench_home, search_opens_a_found_file_in_its_folder_and_a_found_proje
 	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
 	ASSERT_NE(nullptr, details);
 	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(other.root))) << details->GetLabelText();
+}
+
+TEST_F(workbench_home, a_moved_project_is_located_again_and_a_copy_becomes_a_separate_project_by_choice) {
+	auto project = Create(root, "Alpha", Kind::Project, folders);
+	auto frame = Launch();
+	{
+		InputDialogs dialogs;
+		dialogs.directory = project.root;
+		Click(frame, "workbench-open-project");
+	}
+	auto moved = root / "moved-alpha";
+	fs::rename(project.root, moved);
+	auto list = dynamic_cast<wxListBox*>(frame->FindWindow("workbench-projects"));
+	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
+	auto locate = frame->FindWindow("workbench-locate-folder");
+	ASSERT_TRUE(list && details && locate);
+	ASSERT_EQ(1u, list->GetCount());
+	SelectItem(list, 0);
+	ASSERT_TRUE(locate->IsShown());
+	EXPECT_TRUE(details->GetLabelText().Contains("not available")) << details->GetLabelText();
+	{
+		InputDialogs dialogs;
+		dialogs.directory = moved;
+		Click(frame, "workbench-locate-folder");
+		// The user chose the folder for this project; nothing more is asked.
+		EXPECT_TRUE(dialogs.placements.empty());
+	}
+	EXPECT_FALSE(locate->IsShown());
+	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(moved))) << details->GetLabelText();
+
+	auto copy = root / "copy-alpha";
+	fs::copy(moved, copy, fs::copy_options::recursive);
+	{
+		InputDialogs dialogs;
+		dialogs.directory = copy;
+		dialogs.placement_answer = wxID_CANCEL;
+		Click(frame, "workbench-open-project");
+		ASSERT_EQ(1u, dialogs.placements.size());
+		EXPECT_TRUE(dialogs.placements[0].StartsWith("Same ID in Two Folders: Alpha is also registered")) << dialogs.placements[0];
+		EXPECT_EQ(1u, list->GetCount());
+		dialogs.placement_answer = wxID_NO;
+		Click(frame, "workbench-open-project");
+	}
+	EXPECT_EQ(2u, list->GetCount());
+	EXPECT_NE(project.id, Open(copy).id);
+	EXPECT_EQ(project.id, Open(moved).id);
+	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(copy))) << details->GetLabelText();
 }
 
 TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {
