@@ -7719,6 +7719,39 @@ TEST_F(ordinary_edit, compare_window_simplifies_override_tags_as_the_grid_does) 
     EXPECT_EQ(0, full);
     OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(1);
 }
+TEST_F(ordinary_edit, compare_window_hits_override_chips_on_their_wrapped_lines) {
+    OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(1);
+    auto text = "{\\fad(100,100)}" + std::string(100, 'W') + "\\N{\\fad(300,300)}current";
+    Input(text);
+    auto path = WriteBaseline(*c, "compare-wrapped-tags.ass", [&](AssFile& f) {
+        f.Events.front().Text = text + " from baseline";
+    });
+    CompareHook hook([&](wxWindow* dialog) {
+        auto right = dialog->FindWindow("compare-right"); ASSERT_NE(nullptr, right);
+        auto size = right->GetClientSize();
+        auto hover = [&](int x, int y) {
+            wxMouseEvent event(wxEVT_MOTION); event.SetPosition({x, y}); event.SetEventObject(right);
+            right->GetEventHandler()->ProcessEvent(event);
+            return right->GetToolTipText();
+        };
+        int chip_x = -1;
+        for (int x = 0; x < size.GetWidth(); ++x) {
+            if (hover(x, 12).StartsWith("Fade: in 100 ms")) { chip_x = x; break; }
+        }
+        ASSERT_GE(chip_x, 0);
+        bool passed_plain_text = false, found_second_chip = false;
+        for (int y = 13; y < size.GetHeight(); ++y) {
+            auto tip = hover(chip_x, y);
+            if (tip.StartsWith("Fade: in 300 ms")) { found_second_chip = true; break; }
+            if (!tip.StartsWith("Fade: in 100 ms")) passed_plain_text = true;
+            else EXPECT_FALSE(passed_plain_text) << "the first chip does not extend into later lines";
+        }
+        EXPECT_TRUE(passed_plain_text);
+        EXPECT_TRUE(found_second_chip);
+    });
+    RunCompare(c.get(), path);
+    EXPECT_EQ(1, hook.shown);
+}
 TEST_F(ordinary_edit, compare_window_shows_only_pending_differences_keeping_the_one_being_decided) {
     Input("current");
     auto path = WriteBaseline(*c, "compare-pending.ass", [](AssFile& f) {

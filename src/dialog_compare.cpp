@@ -1518,9 +1518,11 @@ const tag_summary::Piece* DiffPane::BlockAt(int row, wxPoint pt) {
     if (pt.x < g.content_x || pt.x >= g.content_right) return nullptr;
     wxClientDC dc(this);
     dc.SetFont(GetFont());
+    int y = pt.y - (ed.RowY(row) - ed.RowY(top));
+    int line = std::max(0, (y - (ed.row_h - ed.line_pitch) / 2) / ed.line_pitch);
     bool highlight = ed.ShownFields(lr.entry) & model::Text;
-    for (auto const& tp : LayText(dc, lr.entry, TextX(g), highlight, false))
-        if (tp.kind == TextPiece::Chip && pt.x >= tp.left - 1 && pt.x < tp.right + 1) return tp.block;
+    for (auto const& tp : LayText(dc, lr.entry, TextX(g), highlight, false, TextRight(g)))
+        if (tp.kind == TextPiece::Chip && tp.line == line && pt.x >= tp.left - 1 && pt.x < tp.right + 1) return tp.block;
     return nullptr;
 }
 
