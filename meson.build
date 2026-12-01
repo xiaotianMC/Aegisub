@@ -718,6 +718,9 @@ if get_option('tests')
         cpp_args: (get_option('b_pch') ? conf_defines : []) + aegisub_defines
             + ['-DAEGISUB_SOURCE_ROOT="@0@"'.format(meson.project_source_root())]
             + (cxx.get_argument_syntax() == 'msvc' ? ['/bigobj'] : []),
+        # Aegisub's manifest, so the tests run with its process code page, UTF-8, as the editor does
+        link_args: link_args,
+        link_depends: link_depends,
         win_subsystem: 'console')
     # Some 380 tests, a minute and more of them: more than meson's 30 s
     test('ordinary editing integration', find_program('tests/run_isolated.py'),

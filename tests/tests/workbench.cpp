@@ -29,12 +29,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+#include <cstdio>
 #include <cstring>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -112,13 +114,35 @@ public:
 	}
 };
 
+// The test's own name, shortened on Windows, where deep restores and moves under the build folder would pass
+// MAX_PATH: a prefix to recognise it by and a hash of the whole name to keep it apart from the others.
+std::string TestFolderName() {
+	std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+#ifdef _WIN32
+	if (name.size() > 32) {
+		uint32_t hash = 2166136261u;
+		for (unsigned char c : name) hash = (hash ^ c) * 16777619u;
+		char suffix[10];
+		std::snprintf(suffix, sizeof suffix, "-%08x", hash);
+		name = name.substr(0, 23) + suffix;
+	}
+#endif
+	return name;
+}
+
 class workbench_storage : public testing::Test {
 protected:
 	Path root;
 	Folders folders = DefaultFolders(Kind::Project);
 	void SetUp() override {
-		root = Path(fs::current_path()) / "workbench-storage" / ::testing::UnitTest::GetInstance()->current_test_info()->name();
+		root = Path(fs::current_path()) / "workbench-storage" / TestFolderName();
 		ASSERT_TRUE(fs::create_directories(root));
+#ifdef _WIN32
+		// The private temporary area lives in Local AppData on Windows: the test's own, not the account's.
+		auto local = root / "local-app-data";
+		fs::create_directories(local);
+		ASSERT_EQ(0, _wputenv_s(L"LOCALAPPDATA", local.wstring().c_str()));
+#endif
 	}
 };
 
@@ -724,7 +748,8 @@ TEST_F(workbench_storage, change_notices_read_only_the_named_places_again_and_ne
 	Put(project.root / ".aeg/extra", "data");
 	Create(project.root, "child", Kind::Project, folders);
 	Put(project.root / "child/video/inner.mkv", "child");
-	fs::create_symlink(project.root / "subtitles", project.root / "linked");
+	std::error_code no_link; // Windows lets only some accounts make links; the notice for a link is then for a missing name
+	fs::create_symlink(project.root / "subtitles", project.root / "linked", no_link);
 	EXPECT_TRUE(index.ApplyChanges(project, {"subtitles/a.srt", "subtitles/b.srt", "video/old", "video/new", ".aeg/extra", "child",
 	                                         "child/video/inner.mkv", "linked", "linked/a.srt", "missing/never", "../outside"}));
 	EXPECT_EQ((std::vector<std::string>{"subtitles/a.srt:6", "subtitles/b.srt:1", "video/new/clip.mkv:4"}), IndexedFiles(index, project));
@@ -2228,7 +2253,8 @@ TEST_F(workbench_storage, folder_listing_shows_ordinary_entries_and_new_folders_
 	Put(project.root / "video/.aegisub-import-x.tmp", "partial");
 	fs::create_directories(project.root / "video/inner/.aeg");
 	fs::create_directory(project.root / "video/plain");
-	fs::create_directory_symlink(root, project.root / "video/outside");
+	std::error_code no_link; // without the right to make links on Windows, the listing is the same
+	fs::create_directory_symlink(root, project.root / "video/outside", no_link);
 	auto rows = ListDirectory(project, "video");
 	ASSERT_EQ(2u, rows.size());
 	std::sort(rows.begin(), rows.end(), [](auto const& a, auto const& b) { return a.name < b.name; });
@@ -2310,8 +2336,9 @@ TEST_F(workbench_storage, renaming_carries_registered_assets_template_folders_an
 
 	fs::create_directories(project.root / "video/nested/.aeg");
 	EXPECT_ANY_THROW(index.RenameEntry(project, "video/nested", "other"));
-	fs::create_symlink(project.root / "subs/moved.txt", project.root / "video/link");
-	EXPECT_ANY_THROW(index.RenameEntry(project, "video/link", "other"));
+	std::error_code no_link;
+	fs::create_symlink(project.root / "subs/moved.txt", project.root / "video/link", no_link);
+	if (!no_link) { EXPECT_ANY_THROW(index.RenameEntry(project, "video/link", "other")); }
 	EXPECT_TRUE(fs::is_directory(project.root / "video/nested"));
 }
 
@@ -2323,7 +2350,8 @@ TEST_F(workbench_storage, imports_copy_into_a_folder_and_skip_or_number_conflict
 	Put(outside / "clip.mkv", "new clip");
 	Put(outside / "batch/a.srt", "a");
 	Put(outside / "batch/deeper/b.srt", "b");
-	fs::create_symlink(outside / "clip.mkv", outside / "batch/link.mkv");
+	std::error_code no_link; // Windows lets only some accounts make links: then only the other refusals are checked
+	fs::create_symlink(outside / "clip.mkv", outside / "batch/link.mkv", no_link);
 	fs::create_directories(outside / "batch/other-project/.aeg");
 	Put(project.root / "video/clip.mkv", "existing");
 	Index index(file); index.Remember(project); index.RebuildFiles(project);
@@ -2346,7 +2374,7 @@ TEST_F(workbench_storage, imports_copy_into_a_folder_and_skip_or_number_conflict
 	EXPECT_EQ("b", Bytes(project.root / "batch/deeper/b.srt"));
 	EXPECT_FALSE(fs::exists(fs::symlink_status(project.root / "batch/link.mkv")));
 	EXPECT_FALSE(fs::exists(project.root / "batch/other-project"));
-	EXPECT_NE(std::string::npos, folder.error.find("link.mkv"));
+	if (!no_link) { EXPECT_NE(std::string::npos, folder.error.find("link.mkv")); }
 	EXPECT_EQ(2u, folder.files.size());
 	EXPECT_EQ(Path("batch (2)"), ImportEntry(project, outside / "batch", "", NameConflict::KeepBoth).relative);
 
@@ -2355,7 +2383,7 @@ TEST_F(workbench_storage, imports_copy_into_a_folder_and_skip_or_number_conflict
 	EXPECT_EQ(EntryResult::Failed, stopped.outcome);
 	EXPECT_FALSE(fs::exists(project.root / "video/batch"));
 	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, project.root / "batch", "batch/deeper", NameConflict::KeepBoth).outcome);
-	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "batch/link.mkv", "video", NameConflict::KeepBoth).outcome);
+	if (!no_link) { EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "batch/link.mkv", "video", NameConflict::KeepBoth).outcome); }
 	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "batch/other-project", "video", NameConflict::KeepBoth).outcome);
 	EXPECT_EQ(EntryResult::Failed, ImportEntry(project, outside / "clip.mkv", ".aeg", NameConflict::KeepBoth).outcome);
 	for (auto const& entry : fs::directory_iterator(project.root / "video"))
@@ -2904,7 +2932,17 @@ protected:
 			wxYield();
 			wxMilliSleep(10);
 		}
-		return ready();
+		if (ready()) return true;
+		// What the windows said when it timed out, to tell a failure shown in a status line from one that never ended.
+		std::function<void(wxWindow*)> say = [&](wxWindow* window) {
+			if (window->IsShown() && window->GetName().Contains("status"))
+				if (auto text = dynamic_cast<wxStaticText*>(window); text && !text->GetLabelText().empty())
+					std::cerr << "  " << window->GetName().utf8_string() << ": " << text->GetLabelText().utf8_string() << "\n";
+			for (auto child : window->GetChildren()) say(child);
+		};
+		std::cerr << "Timed out; status lines:\n";
+		for (auto window : wxTopLevelWindows) say(window);
+		return false;
 	}
 };
 
@@ -3984,7 +4022,7 @@ TEST_F(workbench_home, move_folder_lists_outside_media_and_moves_the_project_aft
 	ASSERT_TRUE(WaitFor([&] { return status->GetLabelText().StartsWith("Moved to"); })) << status->GetLabelText();
 	EXPECT_FALSE(fs::exists(project.root));
 	EXPECT_EQ(project.id, Open(root / "dest/Alpha").id);
-	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(root / "dest/Alpha"))) << details->GetLabelText();
+	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(root / "dest" / "Alpha"))) << details->GetLabelText();
 	EXPECT_FALSE(frame->FindWindow("workbench-cancel-background")->IsShown());
 	EXPECT_TRUE(frame->FindWindow("workbench-move-folder")->IsEnabled());
 }
@@ -4131,6 +4169,9 @@ TEST_F(workbench_home, accounts_are_authorized_from_a_cookie_file_or_a_browser_p
 	EXPECT_TRUE(dialogs.consents[0].Contains("Only the cookies of Bilibili are kept.")) << dialogs.consents[0];
 	EXPECT_FALSE(fs::exists(bin / "runs.log")) << "yt-dlp is not even started";
 
+#ifdef _WIN32
+	GTEST_SKIP() << "reading the profile uses a POSIX shell stand-in for yt-dlp";
+#endif
 	// Agreeing with "do not ask again" reads, keeps only the site's cookies and remembers the profile.
 	dialogs.consent_answer = wxID_YES;
 	dialogs.consent_remember = true;
@@ -4306,6 +4347,9 @@ std::string const downloads_ok =
 }
 
 TEST_F(workbench_storage, a_download_is_run_archived_by_its_rule_and_registered_in_its_project) {
+#ifdef _WIN32
+	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
+#endif
 	auto series = Create(root, "系列甲", Kind::Series, DefaultFolders(Kind::Series));
 	auto project = CreateEpisodeProject(series, "第二集", folders);
 	Index index(root / "machine" / "workbench.sqlite");
@@ -4371,6 +4415,9 @@ TEST_F(workbench_storage, a_download_is_run_archived_by_its_rule_and_registered_
 }
 
 TEST_F(workbench_storage, a_download_without_a_project_waits_in_the_inbox_until_one_is_chosen) {
+#ifdef _WIN32
+	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
+#endif
 	Index index(root / "machine" / "workbench.sqlite");
 	DownloadEnvironment env;
 	env.tools = FakeDownloader(root / "bin", downloads_ok);
@@ -4393,6 +4440,9 @@ TEST_F(workbench_storage, a_download_without_a_project_waits_in_the_inbox_until_
 }
 
 TEST_F(workbench_storage, a_download_with_an_account_is_checked_with_the_site_first_and_never_falls_back) {
+#ifdef _WIN32
+	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
+#endif
 	auto file = root / "machine" / "workbench.sqlite";
 	Index index(file);
 	FakeKeychain keychain;
@@ -4452,6 +4502,9 @@ TEST_F(workbench_storage, a_download_with_an_account_is_checked_with_the_site_fi
 }
 
 TEST_F(workbench_storage, download_failures_are_retried_only_for_the_network_and_cancelling_ends_the_tool) {
+#ifdef _WIN32
+	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
+#endif
 	auto file = root / "machine" / "workbench.sqlite";
 	Index index(file);
 	DownloadEnvironment env;
@@ -4522,6 +4575,9 @@ TEST_F(workbench_storage, download_failures_are_retried_only_for_the_network_and
 }
 
 TEST_F(workbench_home, the_download_center_downloads_into_a_project_or_the_inbox_and_offers_the_editor) {
+#ifdef _WIN32
+	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
+#endif
 	auto config_file = root / "config.json";
 	options = std::make_unique<agi::Options>(config_file, GET_DEFAULT_CONFIG(default_config), agi::Options::FLUSH_SKIP);
 	options->Get("App/Auto/Save")->SetBool(false);
@@ -4587,6 +4643,9 @@ TEST_F(workbench_home, the_download_center_downloads_into_a_project_or_the_inbox
 }
 
 TEST_F(workbench_storage, an_interrupted_archive_takes_up_the_file_it_moved_and_a_restart_cleans_what_finished) {
+#ifdef _WIN32
+	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
+#endif
 	auto project = Create(root, "项目", Kind::Project, folders);
 	auto file = root / "machine" / "workbench.sqlite";
 	Index index(file);

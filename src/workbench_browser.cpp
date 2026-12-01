@@ -57,12 +57,23 @@ bool MakePrivate(Path const& folder) {
 Path PrivateArea(Path const& database) {
 #ifdef _WIN32
 	(void)database;
-	// Local AppData belongs to the user alone, also for a portable library on a shared or removable drive.
-	PWSTR local = nullptr;
-	if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)))
-		throw Error("Cannot locate Local AppData for private temporary files");
-	std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owner(local, &CoTaskMemFree);
-	auto area = Path(fs::path(local)) / "AegisubWorkbench" / "private-tmp";
+	// Local AppData belongs to the user alone, also for a portable library on a shared or removable drive. LOCALAPPDATA,
+	// when it names an existing absolute folder, is the user's word on where that is, as it is for other programs.
+	fs::path local;
+	if (auto size = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0); size > 1) {
+		std::wstring named(size, L'\0');
+		named.resize(GetEnvironmentVariableW(L"LOCALAPPDATA", named.data(), size));
+		std::error_code ec;
+		if (fs::path(named).is_absolute() && fs::is_directory(named, ec)) local = named;
+	}
+	if (local.empty()) {
+		PWSTR known = nullptr;
+		if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)))
+			throw Error("Cannot locate Local AppData for private temporary files");
+		std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owner(known, &CoTaskMemFree);
+		local = known;
+	}
+	auto area = Path(local) / "AegisubWorkbench" / "private-tmp";
 	std::error_code ec;
 	fs::create_directories(area, ec);
 	if (!fs::is_directory(area) || Linked(area)) throw Error("Cannot create the private temporary folder " + area.string());

@@ -97,10 +97,10 @@ class WorkbenchHome final : public wxPanel {
 			opened->RecoverInterrupted();
 			// The first start of a day backs the library up (Q04); a failure must not keep the workbench from opening.
 			try { opened->DailyBackup(); }
-			catch (std::exception const&) {}
+			catch (...) {}
 			// Cookie exports a crashed read or download left behind go before anything else runs.
 			try { SweepPrivateArea(PrivateArea(Roots::Resolve(*c->path).database)); }
-			catch (std::exception const&) {}
+			catch (...) {}
 			index = std::move(opened);
 		}
 		return *index;
