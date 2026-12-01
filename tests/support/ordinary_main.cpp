@@ -12,6 +12,7 @@
 #include <libaegisub/mru.h>
 #include <libaegisub/util.h>
 #include <wx/app.h>
+#include <wx/evtloop.h>
 #include <wx/image.h>
 #include <wx/log.h>
 #include <cstdio>
@@ -48,7 +49,14 @@ int main(int argc, char** argv) {
     libass::CacheFonts();
     hotkey::init(); cmd::init_builtin_commands();
     ::testing::InitGoogleTest(&argc, argv);
-    int result = RUN_ALL_TESTS();
+    // An active loop for the tests' yields to dispatch through, as the editor has one: without it wxMSW's Yield
+    // dispatches no window message, so timers never fire there.
+    int result;
+    {
+        wxGUIEventLoop loop;
+        wxEventLoopActivator active(&loop);
+        result = RUN_ALL_TESTS();
+    }
     cmd::clear();
     config::mru = nullptr; config::opt = nullptr; config::path = nullptr;
     wxEntryCleanup();

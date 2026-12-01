@@ -136,8 +136,9 @@ SweepResult SweepPrivateArea(Path const& area) {
 	for (auto const& entry : fs::directory_iterator(area, ec)) {
 		auto path = Path(entry.path());
 		if (path.extension() != ".lock" || fs::exists(area / path.stem(), ec)) continue;
-		detail::WriteLock owner(path, true);
-		if (owner.Acquired()) fs::remove(path, ec);
+		// Released before it goes: Windows does not delete a file this process holds open. No use starts on an old name.
+		if (!detail::WriteLock(path, true).Acquired()) continue;
+		fs::remove(path, ec);
 	}
 	return result;
 }
