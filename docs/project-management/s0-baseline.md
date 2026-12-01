@@ -670,3 +670,11 @@ Windows 回收接口已用 Clang 与 MinGW 交叉编译为 x64 目标文件，�
 Windows 10/11 x64 桌面行为、安装/便携形态、Windows 进程树和凭据保护尚缺验收结果。正式发行命名已按 Q01 落实（见 S8）。
 
 Windows 测试已准备专用用例 `lagi_fs.a_windows_sharing_violation_keeps_the_original_and_removes_the_temporary_file`。该用例通过 CRT 独占打开原文件，让最终替换遭遇共享冲突，并检查原文和目录内容。首次目标机验收还需在两种 Windows 版本分别跑 `workbench_window.*`，记录系统版本、图形驱动和构建配置。
+
+## Windows 工作台验收（2026-12-01，`58781f2d8`）
+
+Windows 11 25H2 x64、MSVC 增量编译通过。工作台专项 115 项中 101 项通过、0 失败、14 项跳过；全量回归中字幕比较 80 项、普通编辑与工作台集成 485 项（20 项跳过）全部通过，gtest main 的 6 项 `lagi_acs` 失败与工作台改动无关，随测试机运行环境变化（此前为 16 项、1 项）。备份包可被 Windows 自带的 `ZipFile` 打开。
+
+为此做的修复：编辑器与界面测试的进程代码页改为 UTF-8（清单 `activeCodePage`，中文 Windows 上源码中的“—”“·”“→”“…”原先按 936 代码页解码成乱码）；界面测试程序在活动的 GUI 事件循环中运行（否则 wxMSW 的 Yield 不分发窗口消息，定时器不触发）；私有临时区按 `LOCALAPPDATA` 定位；私有区清扫先释放残留锁再删除；首页打开本机库时，每日备份与清扫的任何异常都不再阻止打开。
+
+跳过的 14 项：依赖 POSIX shell、`/proc`、`kill` 或 Linux 浏览器目录的工具与浏览器测试 6 项，假 yt-dlp 为 shell 脚本的下载测试 6 项与账户页的读浏览器部分，以及测试账户不能建目录符号链接的 1 项。Windows 上的真实 yt-dlp 下载、Job Object 整树结束、浏览器 Cookie 读取仍未实测；首页分隔符等界面文字的肉眼检查也未做。
