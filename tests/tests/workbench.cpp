@@ -1110,10 +1110,15 @@ ProcessOptions Shell(std::string script, Path folder) {
 	options.folder = std::move(folder);
 	return options;
 }
+#ifndef _WIN32
 bool Running(std::string const& pid) { return !pid.empty() && kill(std::stoi(pid), 0) == 0; }
+#endif
 }
 
 TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separate_bounded_outputs) {
+#ifdef _WIN32
+	GTEST_SKIP() << "requires /bin/sh and /proc file descriptors";
+#else
 	auto relative = Shell("true", root);
 	relative.argv[0] = "sh";
 	EXPECT_ANY_THROW(RunProcess(relative));
@@ -1148,9 +1153,13 @@ TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separat
 	EXPECT_TRUE(result.Succeeded());
 	EXPECT_TRUE(result.truncated);
 	EXPECT_EQ((std::vector<std::string>{"498", "499", "xxxxxxxxxx"}), result.output);
+#endif
 }
 
 TEST_F(workbench_storage, a_tool_and_what_it_started_end_on_cancel_timeout_and_when_it_exits_first) {
+#ifdef _WIN32
+	GTEST_SKIP() << "requires POSIX shell jobs and kill";
+#else
 	auto pid_file = root / "child.pid";
 	auto child = [&] { std::ifstream in(pid_file); std::string pid; in >> pid; return pid; };
 	auto starts = [&](std::string const& tail) {
@@ -1185,9 +1194,13 @@ TEST_F(workbench_storage, a_tool_and_what_it_started_end_on_cancel_timeout_and_w
 	began = std::chrono::steady_clock::now();
 	EXPECT_TRUE(RunProcess(quiet).timed_out);
 	EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(10));
+#endif
 }
 
 TEST_F(workbench_storage, the_tools_are_found_on_the_search_path_or_chosen_and_checked_for_their_versions) {
+#ifdef _WIN32
+	GTEST_SKIP() << "requires executable POSIX shell scripts and a colon-separated PATH";
+#else
 	auto tool = [&](Path folder, std::string name, std::string script) {
 		fs::create_directories(folder);
 		auto path = folder / name;
@@ -1250,6 +1263,7 @@ TEST_F(workbench_storage, the_tools_are_found_on_the_search_path_or_chosen_and_c
 	EXPECT_FALSE(set.Ready());
 	EXPECT_NE(std::string::npos, set.yt_dlp.problem.find("not found")) << set.yt_dlp.problem;
 	EXPECT_NE(std::string::npos, set.runtime.problem.find("No JavaScript runtime")) << set.runtime.problem;
+#endif
 }
 
 // A stand-in for yt-dlp reading a browser: it records how it was run, then behaves as the script says.
@@ -1278,6 +1292,9 @@ std::string const two_sites = "printf '# Netscape HTTP Cookie File\\n"
 	"echo 'ERROR: You must provide at least one URL.' >&2; exit 2";
 
 TEST_F(workbench_storage, a_browser_profile_is_read_without_an_address_and_only_the_site_cookies_are_kept) {
+#ifdef _WIN32
+	GTEST_SKIP() << "requires a POSIX shell yt-dlp fixture and POSIX permissions";
+#else
 	auto area = PrivateArea(root / "machine" / "workbench.sqlite3");
 	EXPECT_EQ(fs::perms::owner_all, fs::status(area).permissions() & fs::perms::all);
 	auto profile = root / "profile";
@@ -1304,9 +1321,13 @@ TEST_F(workbench_storage, a_browser_profile_is_read_without_an_address_and_only_
 	out = out.substr(0, out.find('\n'));
 	auto run_folder = Path(out).parent_path().string();
 	EXPECT_NE(std::string::npos, log.find("TMPDIR=" + run_folder + " TEMP=" + run_folder + " PWD=" + run_folder + " PROXY=http://127.0.0.1:9")) << log;
+#endif
 }
 
 TEST_F(workbench_storage, a_failed_browser_read_says_why_and_leaves_nothing_behind) {
+#ifdef _WIN32
+	GTEST_SKIP() << "requires a POSIX shell yt-dlp fixture";
+#else
 	auto area = PrivateArea(root / "machine" / "workbench.sqlite3");
 	auto profile = root / "profile";
 	BrowserSource source{Browser::Chrome, profile};
@@ -1347,9 +1368,13 @@ TEST_F(workbench_storage, a_failed_browser_read_says_why_and_leaves_nothing_behi
 	later.join();
 	EXPECT_EQ(BrowserProblem::Cancelled, slow.problem);
 	EXPECT_TRUE(fs::is_empty(area));
+#endif
 }
 
 TEST_F(workbench_storage, browser_profiles_and_their_fields_are_checked_before_yt_dlp_sees_them) {
+#ifdef _WIN32
+	GTEST_SKIP() << "requires Linux HOME and XDG browser profile locations";
+#else
 	auto home = root / "home";
 	auto firefox = home / ".mozilla" / "firefox";
 	fs::create_directories(firefox / "abc.default-release");
@@ -1389,6 +1414,7 @@ TEST_F(workbench_storage, browser_profiles_and_their_fields_are_checked_before_y
 	         {Browser::Chrome, profile, "--exec"}, {Browser::Chrome, profile, "", "Work"},
 	         {Browser::Firefox, profile, "", "a:b"}, {Browser::Firefox, profile, "", "none"}, {Browser::Firefox, profile, "", " x"}})
 		EXPECT_THROW(BrowserSpec(bad), std::runtime_error) << bad.profile << " " << bad.keyring << " " << bad.container;
+#endif
 }
 
 TEST_F(workbench_storage, the_private_area_sweep_removes_what_ended_uses_left_and_keeps_running_ones) {

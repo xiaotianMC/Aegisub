@@ -123,7 +123,7 @@ std::optional<workbench::TrashedEntry> workbench::FindTrashed(Path const& origin
 		if (!name.starts_with(L"$R")) continue;
 		try { if (detail::Linked(item) || detail::EntryIdentity(item) != identity) continue; }
 		catch (std::exception const&) { continue; }
-		auto info = bin / (L"$I" + name.substr(2));
+		Path info(bin / (L"$I" + name.substr(2)));
 		auto recorded = RecordedPath(info);
 		if (!recorded.empty() && CompareStringOrdinal(recorded.c_str(), -1, original.c_str(), -1, TRUE) != CSTR_EQUAL) continue;
 		return TrashedEntry{item, detail::PathOccupied(info) ? info : Path()};
