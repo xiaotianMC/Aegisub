@@ -26,8 +26,10 @@ using namespace detail;
 using Error = std::runtime_error;
 
 namespace {
-constexpr char list_name[] = "aegisub-backup.json";
-constexpr int64_t format = 1;
+constexpr char legacy_list_name[] = "aegisub-backup.json";
+// Backup payloads can only contain project metadata and covers under .aeg.
+constexpr char list_name[] = ".aeg/aegisub-backup.json";
+constexpr int64_t legacy_format = 1, format = 2;
 constexpr size_t max_entries = 200000, max_name = 1024;
 
 // The standard path, which the file streams take on every platform.
@@ -415,11 +417,15 @@ Package ReadPackage(Path const& file) {
 	}
 	if (next != central_at) throw Error("The backup is damaged: there are bytes between its entries.");
 	auto const& last = package.entries.back();
-	if (last.name != list_name || last.size > 64 * 1024 * 1024) throw Error("This is not a workbench backup: it has no list.");
+	if (last.directory || (last.name != list_name && last.name != legacy_list_name) || last.size > 64 * 1024 * 1024)
+		throw Error("This is not a workbench backup: it has no list.");
 	auto bytes = read(last.data, static_cast<size_t>(last.size));
 	if (Crc(0, bytes.data(), bytes.size()) != last.crc) throw Error("The backup list is damaged.");
 	package.document = Parse(bytes);
-	if (Integer(package.list(), "format") != format) throw Error("This backup was made by a newer version. Update Aegisub to restore it.");
+	auto version = Integer(package.list(), "format");
+	if (version != legacy_format && version != format) throw Error("This backup was made by a newer version. Update Aegisub to restore it.");
+	if (last.name != (version == legacy_format ? legacy_list_name : list_name))
+		throw Error("The backup list is damaged.");
 	package.entries.pop_back();
 	for (auto const& entry : package.entries) CheckEntryName(entry.name, entry.directory);
 	return package;

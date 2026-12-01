@@ -11,8 +11,8 @@ namespace workbench {
 //
 // A backup is one zip file in a folder the user chose, outside the project. Its entries are the project's files
 // stored as they are, under their paths relative to the project or series folder, and a last entry,
-// aegisub-backup.json, which lists every file with its size and SHA-256, what was left out and why, and the
-// revisions of the manifests it holds.
+// .aeg/aegisub-backup.json, which lists every file with its size and SHA-256, what was left out and why, and
+// the revisions of the manifests it holds. Format 1 backups with a root-level list remain readable.
 
 struct BackupOptions {
 	bool light = false;         // only the manifests, covers and subtitle and text files

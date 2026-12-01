@@ -4873,6 +4873,19 @@ TEST_F(workbench_storage, a_backup_with_its_own_ids_only_comes_back_for_a_folder
 	EXPECT_EQ("two", Bytes(index.RegisteredLocation(two.id).root / "subtitles/2.ass"));
 }
 
+TEST_F(workbench_storage, a_backup_restores_a_user_file_named_aegisub_backup_json) {
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	auto filename = "aegisub-backup.json";
+	Put(project.root / filename, "user data");
+	fs::create_directories(root / "out");
+
+	auto written = WriteBackup(project, {}, root / "out");
+	auto copy = RestoreBackup(written.package, root / "work", "Alpha copy", RestoreIdentity::NewCopy);
+	EXPECT_EQ("user data", Bytes(copy.root / filename));
+	EXPECT_FALSE(fs::exists(copy.root / ".aeg" / filename));
+}
+
 TEST_F(workbench_storage, damaged_or_escaping_backups_are_refused_and_leave_nothing_behind) {
 	fs::create_directories(root / "work");
 	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
