@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -16,7 +17,10 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
+#ifdef __linux__
 #include <sys/syscall.h>
+#endif
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -92,6 +96,44 @@ std::vector<std::pair<std::string, std::string>> Environment(ProcessOptions cons
 }
 
 #ifndef _WIN32
+int CloseOnExecPipe(int (&fds)[2]) {
+#ifdef __linux__
+	return pipe2(fds, O_CLOEXEC);
+#else
+	if (pipe(fds) < 0) return -1;
+	if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0) return 0;
+	close(fds[0]);
+	close(fds[1]);
+	fds[0] = fds[1] = -1;
+	return -1;
+#endif
+}
+
+ssize_t WriteInput(int fd, char const* data, size_t size) {
+	// SIGPIPE belongs to the writing thread. Leave any preexisting signal pending.
+	sigset_t signal, old_mask, pending;
+	sigemptyset(&signal);
+	sigaddset(&signal, SIGPIPE);
+	if (int error = pthread_sigmask(SIG_BLOCK, &signal, &old_mask)) {
+		errno = error;
+		return -1;
+	}
+	sigpending(&pending);
+	bool already_pending = sigismember(&pending, SIGPIPE) == 1;
+	auto count = write(fd, data, size);
+	int error = errno;
+	if (count < 0 && error == EPIPE && !already_pending) {
+		sigpending(&pending);
+		if (sigismember(&pending, SIGPIPE) == 1) {
+			int received;
+			sigwait(&signal, &received);
+		}
+	}
+	pthread_sigmask(SIG_SETMASK, &old_mask, nullptr);
+	errno = error;
+	return count;
+}
+
 void SetNonBlocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
 
 // Whether any process of the group is left.
@@ -108,11 +150,20 @@ ProcessResult Run(ProcessOptions const& options, std::stop_token stop) {
 	envp.push_back(nullptr);
 	auto folder = options.folder.string();
 
-	int in[2], out[2], err[2], report[2];
-	if (pipe2(in, O_CLOEXEC) || pipe2(out, O_CLOEXEC) || pipe2(err, O_CLOEXEC) || pipe2(report, O_CLOEXEC))
+	int in[2]{-1, -1}, out[2]{-1, -1}, err[2]{-1, -1}, report[2]{-1, -1};
+	auto close_pipes = [&] {
+		for (int fd : {in[0], in[1], out[0], out[1], err[0], err[1], report[0], report[1]})
+			if (fd >= 0) close(fd);
+	};
+	if (CloseOnExecPipe(in) || CloseOnExecPipe(out) || CloseOnExecPipe(err) || CloseOnExecPipe(report)) {
+		close_pipes();
 		throw Error("Cannot create pipes for the tool.");
+	}
 	pid_t pid = fork();
-	if (pid < 0) throw Error("Cannot start the tool.");
+	if (pid < 0) {
+		close_pipes();
+		throw Error("Cannot start the tool.");
+	}
 	if (pid == 0) {
 		// Only async-signal-safe calls until exec.
 		setpgid(0, 0);
@@ -183,7 +234,7 @@ ProcessResult Run(ProcessOptions const& options, std::stop_token stop) {
 			}
 		}
 		if (input >= 0) {
-			auto count = write(input, options.input.data() + written, options.input.size() - written);
+			auto count = WriteInput(input, options.input.data() + written, options.input.size() - written);
 			if (count > 0) written += static_cast<size_t>(count);
 			if (written == options.input.size() || (count < 0 && errno != EAGAIN && errno != EINTR)) { close(input); input = -1; }
 		}
@@ -247,15 +298,6 @@ struct Handle {
 	~Handle() { Close(); }
 	void Close() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); h = nullptr; }
 };
-// Reads one pipe on its own thread until it ends.
-void Pump(HANDLE pipe, Lines& lines, std::mutex& lock) {
-	char buffer[16384];
-	DWORD count = 0;
-	while (ReadFile(pipe, buffer, sizeof buffer, &count, nullptr) && count) {
-		std::lock_guard guard(lock);
-		lines.Add(buffer, count);
-	}
-}
 DWORD ActiveProcesses(HANDLE job) {
 	JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
 	if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof info, nullptr)) return 0;
@@ -319,22 +361,47 @@ ProcessResult Run(ProcessOptions const& options, std::stop_token stop) {
 		TerminateProcess(process.h, 1);
 		throw Error("Cannot place the tool in a job.");
 	}
-	ResumeThread(thread.h);
 	in_read.Close(); out_write.Close(); err_write.Close();
 
 	ProcessResult result;
 	Lines lines_out(options, false), lines_err(options, true);
 	std::mutex lock;
-	std::thread out_reader([&] { Pump(out_read.h, lines_out, lock); });
-	std::thread err_reader([&] { Pump(err_read.h, lines_err, lock); });
-	std::thread writer([&] {
+	std::exception_ptr output_error;
+	auto pump = [&](HANDLE pipe, Lines& lines) {
+		char buffer[16384];
+		DWORD count = 0;
+		while (ReadFile(pipe, buffer, sizeof buffer, &count, nullptr) && count) {
+			std::lock_guard guard(lock);
+			if (output_error) return;
+			try {
+				lines.Add(buffer, count);
+			}
+			catch (...) {
+				output_error = std::current_exception();
+				TerminateJobObject(job.h, 1);
+				return;
+			}
+		}
+	};
+	auto write_input = [&] {
 		DWORD count = 0;
 		size_t done = 0;
 		while (done < options.input.size() &&
 		       WriteFile(in_write.h, options.input.data() + done, static_cast<DWORD>(std::min<size_t>(options.input.size() - done, 1 << 20)), &count, nullptr))
 			done += count;
 		in_write.Close();
-	});
+	};
+	std::jthread out_reader, err_reader, writer;
+	try {
+		out_reader = std::jthread([&] { pump(out_read.h, lines_out); });
+		err_reader = std::jthread([&] { pump(err_read.h, lines_err); });
+		writer = std::jthread(write_input);
+		if (ResumeThread(thread.h) == static_cast<DWORD>(-1)) throw Error("Cannot resume the tool.");
+	}
+	catch (...) {
+		TerminateJobObject(job.h, 1);
+		throw;
+	}
 	auto deadline = options.timeout.count() ? Clock::now() + options.timeout : Clock::time_point::max();
 	while (WaitForSingleObject(process.h, 50) == WAIT_TIMEOUT) {
 		if (stop.stop_requested()) { result.cancelled = true; break; }
@@ -348,6 +415,7 @@ ProcessResult Run(ProcessOptions const& options, std::stop_token stop) {
 	writer.join();
 	out_reader.join();
 	err_reader.join();
+	if (output_error) std::rethrow_exception(output_error);
 	if (left) throw Error("Processes the tool started did not end.");
 	DWORD code = 0;
 	GetExitCodeProcess(process.h, &code);

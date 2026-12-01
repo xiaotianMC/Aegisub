@@ -30,6 +30,7 @@
 #include <unistd.h>
 #endif
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <atomic>
@@ -40,6 +41,7 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -1142,7 +1144,7 @@ bool Running(std::string const& pid) { return !pid.empty() && kill(std::stoi(pid
 
 TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separate_bounded_outputs) {
 #ifdef _WIN32
-	GTEST_SKIP() << "requires /bin/sh and /proc file descriptors";
+	GTEST_SKIP() << "requires /bin/sh";
 #else
 	auto relative = Shell("true", root);
 	relative.argv[0] = "sh";
@@ -1153,7 +1155,10 @@ TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separat
 
 	setenv("AEGISUB_TEST_SECRET", "leaked", 1);
 	auto options = Shell("printf 'one\\r\\ntwo\\rthree\\n'; echo err >&2; cat; echo \"[$AEGISUB_TEST_SECRET][$GIVEN]\"; pwd; "
-	                     "ls /proc/$$/fd; exit 3", root);
+#ifdef __linux__
+	                     "ls /proc/$$/fd; "
+#endif
+	                     "exit 3", root);
 	options.environment = {{"GIVEN", "yes"}};
 	options.input = "from stdin\nlast";
 	std::vector<std::string> seen;
@@ -1163,11 +1168,12 @@ TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separat
 	EXPECT_EQ(3, result.exit_code);
 	EXPECT_FALSE(result.Succeeded());
 	EXPECT_EQ((std::vector<std::string>{"err"}), result.errors);
-	ASSERT_GE(result.output.size(), 7u);
-	EXPECT_EQ((std::vector<std::string>(result.output.begin(), result.output.begin() + 7)),
-	          (std::vector<std::string>{"one", "two", "three", "from stdin", "last[][yes]", fs::canonical(root).string(), "0"}));
+	std::vector<std::string> expected{"one", "two", "three", "from stdin", "last[][yes]", fs::canonical(root).string()};
+#ifdef __linux__
 	// Only the three standard streams reach the tool.
-	EXPECT_EQ((std::vector<std::string>{"1", "2"}), std::vector<std::string>(result.output.begin() + 7, result.output.end()));
+	expected.insert(expected.end(), {"0", "1", "2"});
+#endif
+	EXPECT_EQ(expected, result.output);
 	EXPECT_NE(std::find(seen.begin(), seen.end(), "E:err"), seen.end());
 	EXPECT_NE(std::find(seen.begin(), seen.end(), "O:three"), seen.end());
 
@@ -1180,6 +1186,31 @@ TEST_F(workbench_storage, a_tool_runs_with_its_own_environment_input_and_separat
 	EXPECT_EQ((std::vector<std::string>{"498", "499", "xxxxxxxxxx"}), result.output);
 #endif
 }
+
+#ifndef _WIN32
+TEST_F(workbench_storage, a_tool_can_close_stdin_before_reading_all_input) {
+	auto options = Shell("exec 0<&-; echo closed; exit 3", root);
+	options.input.assign(1024 * 1024, 'x');
+	options.timeout = std::chrono::seconds(5);
+	auto result = RunProcess(options);
+	EXPECT_EQ(3, result.exit_code);
+	EXPECT_EQ((std::vector<std::string>{"closed"}), result.output);
+}
+#else
+TEST_F(workbench_storage, a_throwing_tool_output_callback_cancels_the_tool_and_propagates) {
+	auto system_root = std::getenv("SystemRoot");
+	ASSERT_NE(nullptr, system_root);
+	ProcessOptions options;
+	options.argv = {(Path(system_root) / "System32/cmd.exe").string(), "/D", "/Q", "/S", "/C",
+	                "echo ready & for /L %i in (1,1,2147483647) do @rem"};
+	options.folder = root;
+	options.timeout = std::chrono::seconds(15);
+	options.on_line = [](bool, std::string_view) { throw std::logic_error("output callback failed"); };
+	auto began = std::chrono::steady_clock::now();
+	EXPECT_THROW(RunProcess(options), std::logic_error);
+	EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(10));
+}
+#endif
 
 TEST_F(workbench_storage, a_tool_and_what_it_started_end_on_cancel_timeout_and_when_it_exits_first) {
 #ifdef _WIN32
