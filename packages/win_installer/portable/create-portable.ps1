@@ -49,6 +49,17 @@ if (-not $GitVersionMatch) {
 $GitVersion = $GitVersionMatch.Matches[0].Groups[1].Value
 $PortableZipPath = Join-Path $BuildRoot "Aegisub-Workbench-$GitVersion-$Architecture-portable.zip"
 
+# What the installer step fetches and compiles, which a portable package built without it (or without Inno
+# Setup) still needs: the dictionaries, VSFilter, the VC++ runtime, DependencyControl and the translations.
+$NeededDeps = @("dictionaries\en_US.aff", "dictionaries\en_US.dic", "VC_redist\VC_redist.$Architecture.exe",
+                "DependencyControl\automation")
+if ($Architecture -eq 'x64') { $NeededDeps += "VSFilter\x64\VSFilter.dll" }
+if ($NeededDeps | Where-Object { -not (Test-Path -LiteralPath (Join-Path $InstallerDepsDir $_)) }) {
+    Write-Host 'Fetching the packaging dependencies'
+    & (Join-Path $SourceRoot 'tools\win-installer-setup.ps1') $BuildRoot $SourceRoot $Architecture -NoInstaller
+    if ($LASTEXITCODE -ne 0) { throw "Fetching the packaging dependencies failed (exit $LASTEXITCODE)" }
+}
+
 Write-Step 'Removing previous output'
 Remove-Item -LiteralPath $PortableOutputDir -Force -Recurse -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $InstallerDir -Force -Recurse -ErrorAction SilentlyContinue

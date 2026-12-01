@@ -13,7 +13,9 @@ param (
   [ValidateNotNullOrEmpty()]
   [string]$DepCtrlVersion = "0.8.1",
   # Skip compiling translations, to package without a Meson build tree
-  [switch]$NoBuild
+  [switch]$NoBuild,
+  # Fetch the dependencies and compile the translations only, as the portable package needs, without Inno Setup
+  [switch]$NoInstaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -145,6 +147,8 @@ if (!$NoBuild) {
 	meson compile -C $BuildRoot aegisub-gmo
 	if(!$?) { Exit $LASTEXITCODE }
 }
+
+if ($NoInstaller) { Exit 0 }
 
 # Invoke InnoSetup
 $IssUrl = Join-Path $InstallerDir "aegisub_depctrl.iss"
