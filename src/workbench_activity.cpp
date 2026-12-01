@@ -769,7 +769,11 @@ class Activity final : public wxDialog {
 	void Noticed(wxFileSystemWatcherEvent& e) {
 		if (!project || !indexer) return;
 		auto type = e.GetChangeType();
-		if (type == wxFSW_EVENT_WARNING || type == wxFSW_EVENT_ERROR || type == wxFSW_EVENT_UNMOUNT) {
+		if (type == wxFSW_EVENT_WARNING || type == wxFSW_EVENT_ERROR
+#if defined(wxHAS_INOTIFY) || defined(wxHAVE_FSEVENTS_FILE_NOTIFICATIONS)
+		    || type == wxFSW_EVENT_UNMOUNT
+#endif
+		) {
 			// Lost notices leave only a full scan to tell what changed.
 			if (type != wxFSW_EVENT_WARNING || e.GetWarningType() != wxFSW_WARNING_NONE) {
 				if (type != wxFSW_EVENT_WARNING) watch_lost = true;
