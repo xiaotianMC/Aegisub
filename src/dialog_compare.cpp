@@ -244,9 +244,13 @@ class DiffPane final : public wxWindow {
     ComparePanel& ed;
     Side side;
     wxScrollBar *vbar;
-    /// The first row in view. Long lines wrap rather than scroll sideways,
-    /// so nothing does: xoff stays 0.
-    int top = 0, xoff = 0;
+    /// The first row in view and how far its top is above the viewport.
+    int top = 0, row_offset = 0;
+    std::vector<int> scroll_stops;
+    int scroll_pos = 0, last_stop = 0;
+    void ScrollTo(int position, bool notify);
+    bool ScrollWithinRow(int steps);
+    int PageStep() const;
     Part hover_part = Part::None;
     int tip_row = -1;
     Part tip_part = Part::None;
@@ -339,10 +343,10 @@ public:
     void Redraw();
     DiffPane(wxWindow* parent, ComparePanel& ed, Side side);
     Side GetSide() const { return side; }
-    /// The column header above this pane, which follows its sideways scrolling.
+    /// The column header above this pane.
     void SetHeader(wxWindow* w) { header = w; }
     /// Client x where the first column's text starts, and where the columns end.
-    int ColumnsX() const { return RowsX() + Geo().content_x + 6 - xoff; }
+    int ColumnsX() const { return RowsX() + Geo().content_x + 6; }
     int ColumnsLeft() const { return RowsX() + Geo().content_x; }
     int ColumnsRight() const { return RowsX() + Geo().content_right; }
     int Top() const { return top; }
@@ -350,17 +354,16 @@ public:
     int RowsX() const;
     /// Height of the row area (without the horizontal scroll bar).
     int ViewHeight() const { return Geo().height; }
-    int XOffset() const { return xoff; }
+    int RowOffset() const { return row_offset; }
+    int ViewY(int row) const;
     /// The row at @p y in the rows' area, or -1.
     int RowAt(int y) const;
     /// How many rows from the top start within the view (the last perhaps in part).
     int VisibleRows() const;
-    /// The last row that can be the top one, the view then reaching the end.
-    int LastTop() const;
     /// How many lines @p row takes on this side once its text wraps.
     int RowLines(wxDC& dc, int row) const;
-    /// Clamp and apply a scroll position; @p notify tells the editor (for sync).
-    void SetView(int new_top, int new_x, bool notify = false);
+    /// Clamp and apply the top row and its offset.
+    void SetView(int new_top, int offset = 0);
     /// Scroll so that rows @p first to @p last are visible, if they were not.
     void Reveal(int first, int last = -1);
     void UpdateBars();
@@ -829,34 +832,53 @@ DiffPane::Geometry DiffPane::Geo() const {
 }
 
 int DiffPane::VisibleRows() const {
-    int rows = (int)ed.layout.size(), h = Geo().height, base = ed.RowY(top), n = 0;
-    for (int r = top; r < rows && ed.RowY(r) - base < h; ++r) ++n;
+    int rows = (int)ed.layout.size(), h = Geo().height, n = 0;
+    for (int r = top; r < rows && ViewY(r) < h; ++r) ++n;
     return std::max(1, n);
 }
 
-int DiffPane::LastTop() const {
-    int rows = (int)ed.layout.size();
-    if (rows <= 0 || (int)ed.row_y.size() != rows + 1) return 0;
-    // the first row from which the rest fits
-    auto it = std::lower_bound(ed.row_y.begin(), ed.row_y.begin() + rows, ed.row_y[rows] - Geo().height);
-    return std::clamp(int(it - ed.row_y.begin()), 0, rows - 1);
+int DiffPane::ViewY(int row) const {
+    return ed.RowY(row) - ed.RowY(top) - row_offset;
 }
 
 void DiffPane::UpdateBars() {
-    int rows = (int)ed.layout.size(), last = LastTop();
-    top = std::clamp(top, 0, last);
-    xoff = 0;
-    // The bar's range is the rows, its thumb what is left once the last can be the top.
-    int thumb = std::max(1, rows - last);
-    vbar->SetScrollbar(top, thumb, std::max(rows, 1), std::max(1, VisibleRows() - 1));
+    int rows = (int)ed.layout.size(), height = std::max(1, ViewHeight());
+    scroll_stops.clear();
+    if ((int)ed.row_y.size() == rows + 1) {
+        for (int row = 0; row < rows; ++row) {
+            int start = ed.RowY(row);
+            scroll_stops.push_back(start);
+            // Ordinary rows still scroll as a unit. For a taller row, add
+            // visual-line steps up to the point where its end is visible.
+            int overflow = ed.RowH(row) - height;
+            for (int y = ed.line_pitch; y < overflow; y += ed.line_pitch)
+                scroll_stops.push_back(start + y);
+            if (overflow > 0) scroll_stops.push_back(start + overflow);
+        }
+    }
+    if (scroll_stops.empty()) scroll_stops.push_back(0);
+    auto end = std::lower_bound(scroll_stops.begin(), scroll_stops.end(), ed.RowY(rows) - height);
+    last_stop = std::min(int(end - scroll_stops.begin()), int(scroll_stops.size()) - 1);
+    SetView(top, row_offset);
 }
 
-void DiffPane::SetView(int new_top, int new_x, bool notify) {
-    int old_top = top, old_x = xoff;
-    top = new_top; xoff = new_x;
-    (void)old_x;
-    UpdateBars();
-    if (top != old_top || xoff != old_x) {
+void DiffPane::SetView(int new_top, int offset) {
+    int row = std::clamp(new_top, 0, std::max(0, int(ed.layout.size()) - 1));
+    int y = ed.RowY(row) + std::clamp(offset, 0, std::max(0, ed.RowH(row) - ViewHeight()));
+    auto stop = std::upper_bound(scroll_stops.begin(), scroll_stops.end(), y);
+    ScrollTo(std::max(0, int(stop - scroll_stops.begin()) - 1), false);
+}
+
+void DiffPane::ScrollTo(int position, bool notify) {
+    int old_top = top, old_offset = row_offset;
+    scroll_pos = std::clamp(position, 0, last_stop);
+    int y = scroll_stops.empty() ? 0 : scroll_stops[scroll_pos];
+    auto row = std::upper_bound(ed.row_y.begin(), ed.row_y.end(), y);
+    top = std::clamp(int(row - ed.row_y.begin()) - 1, 0, std::max(0, int(ed.layout.size()) - 1));
+    row_offset = y - ed.RowY(top);
+    int range = std::max(1, int(scroll_stops.size()));
+    vbar->SetScrollbar(scroll_pos, range - last_stop, range, PageStep());
+    if (top != old_top || row_offset != old_offset) {
         Redraw();
         if (notify) ed.Scrolled(side);
     }
@@ -868,19 +890,26 @@ void DiffPane::Reveal(int first, int last) {
     last = std::clamp(last, first, rows - 1);
     int h = Geo().height;
     auto fits = [&](int t) { return t <= first && ed.RowY(last + 1) - ed.RowY(t) <= h; };
-    if (fits(top)) return;
-    if (ed.RowY(last + 1) - ed.RowY(first) >= h) { SetView(first, xoff); return; }
+    if (ViewY(first) >= 0 && ViewY(last + 1) <= h) return;
+    if (ed.RowY(last + 1) - ed.RowY(first) >= h) {
+        if (first != top) SetView(first);
+        return;
+    }
     // A third of the view above it where there is room.
     int t = first;
     while (t > 0 && ed.RowY(first) - ed.RowY(t - 1) <= h / 3) --t;
     while (!fits(t)) ++t;
-    SetView(t, xoff);
+    SetView(t);
 }
 
 void DiffPane::OnSize(wxSizeEvent&) {
     // Wrapped lines take as many lines as the new width leaves them.
     ed.MeasureRows();
     UpdateBars();
+    if (auto other = ed.PaneFor(view::Other(side))) {
+        other->UpdateBars();
+        other->Redraw();
+    }
     Redraw();
 }
 
@@ -904,18 +933,34 @@ void DiffPane::Wheel(wxMouseEvent& event) {
     if (!steps) return;
     rest -= steps * delta;
     if (zoom) { ed.Zoom(steps); return; }
-    int lines = steps * std::max(1, event.GetLinesPerAction());
-    SetView(top - lines, xoff, true);
+    int lines = -steps * std::max(1, event.GetLinesPerAction());
+    if (!ScrollWithinRow(lines)) ScrollTo(scroll_pos + lines, true);
 }
 
-void DiffPane::OnScroll(wxScrollEvent&) {
-    SetView(vbar->GetThumbPosition(), xoff, true);
+void DiffPane::OnScroll(wxScrollEvent& event) {
+    if (event.GetEventType() == wxEVT_SCROLL_PAGEUP && ScrollWithinRow(-PageStep())) return;
+    if (event.GetEventType() == wxEVT_SCROLL_PAGEDOWN && ScrollWithinRow(PageStep())) return;
+    ScrollTo(vbar->GetThumbPosition(), true);
+}
+
+int DiffPane::PageStep() const {
+    return std::max(1, ed.RowH(top) > ViewHeight() ? ViewHeight() / ed.line_pitch - 1 : VisibleRows() - 1);
+}
+
+bool DiffPane::ScrollWithinRow(int steps) {
+    int overflow = ed.RowH(top) - ViewHeight();
+    if (overflow <= 0 || (steps < 0 ? row_offset == 0 : row_offset >= overflow)) return false;
+    int end = ed.RowY(top) + (steps < 0 ? 0 : overflow);
+    int boundary = int(std::lower_bound(scroll_stops.begin(), scroll_stops.end(), end) - scroll_stops.begin());
+    int target = scroll_pos + steps;
+    ScrollTo(steps < 0 ? std::max(target, boundary) : std::min(target, boundary), true);
+    return true;
 }
 
 int DiffPane::RowAt(int y) const {
     int rows = (int)ed.layout.size();
     if (y < 0 || y >= Geo().height || (int)ed.row_y.size() != rows + 1) return -1;
-    auto it = std::upper_bound(ed.row_y.begin(), ed.row_y.end(), ed.RowY(top) + y);
+    auto it = std::upper_bound(ed.row_y.begin(), ed.row_y.end(), ed.RowY(top) + row_offset + y);
     int row = int(it - ed.row_y.begin()) - 1;
     return row >= 0 && row < rows ? row : -1;
 }
@@ -943,12 +988,13 @@ void DiffPane::OnMouse(wxMouseEvent& event) {
     }
     // The track: dragging the thumb keeps hold where it was taken; a click
     // elsewhere centres the view there and holds the thumb by its middle.
-    int rows_n = (int)ed.layout.size();
-    double scale = rows_n && g.height > 0 ? double(g.height) / std::max(rows_n, VisibleRows()) : 0;
-    int thumb_y = int(top * scale), thumb_h = std::max(FromDIP(16), int(VisibleRows() * scale));
+    int range = std::max(1, vbar->GetRange());
+    int thumb_h = std::min(g.height, std::max(FromDIP(16), g.height * vbar->GetThumbSize() / range));
+    double scale = last_stop ? double(g.height - thumb_h) / last_stop : 0;
+    int thumb_y = int(scroll_pos * scale);
     auto overview_jump = [&] {
-        if (!rows_n || scale <= 0) return;
-        SetView(int((pt.y - drag_offset) / scale + 0.5), xoff, true);
+        if (scale <= 0) return;
+        ScrollTo(int((pt.y - drag_offset) / scale + 0.5), true);
     };
     if (event.GetEventType() == wxEVT_LEFT_UP) {
         if (dragging_overview && HasCapture()) ReleaseMouse();
@@ -981,7 +1027,7 @@ void DiffPane::OnMouse(wxMouseEvent& event) {
             dragging_overview = true;
             if (!HasCapture()) CaptureMouse();
             bool on_thumb = pt.y >= thumb_y && pt.y < thumb_y + thumb_h;
-            drag_offset = on_thumb ? pt.y - thumb_y : int(VisibleRows() * scale / 2);
+            drag_offset = on_thumb ? pt.y - thumb_y : thumb_h / 2;
             if (!on_thumb) overview_jump();
             return;
         }
@@ -1022,12 +1068,12 @@ void DiffPane::OnKey(wxKeyEvent& event) {
     if (event.HasAnyModifiers()) { event.Skip(); return; }
     // Up and down move the keyboard's line, the view following it.
     switch (event.GetKeyCode()) {
-        case WXK_UP: ed.MoveCursor(-1, side); break;
-        case WXK_DOWN: ed.MoveCursor(1, side); break;
-        case WXK_PAGEUP: ed.MoveCursor(-vis, side); break;
-        case WXK_PAGEDOWN: ed.MoveCursor(vis, side); break;
-        case WXK_HOME: ed.PlaceCursor(0, side); break;
-        case WXK_END: ed.PlaceCursor((int)ed.layout.size() - 1, side); break;
+        case WXK_UP: if (!ScrollWithinRow(-1)) ed.MoveCursor(-1, side); break;
+        case WXK_DOWN: if (!ScrollWithinRow(1)) ed.MoveCursor(1, side); break;
+        case WXK_PAGEUP: if (!ScrollWithinRow(-PageStep())) ed.MoveCursor(-vis, side); break;
+        case WXK_PAGEDOWN: if (!ScrollWithinRow(PageStep())) ed.MoveCursor(vis, side); break;
+        case WXK_HOME: ScrollTo(0, true); ed.PlaceCursor(0, side); break;
+        case WXK_END: ScrollTo(last_stop, true); ed.PlaceCursor((int)ed.layout.size() - 1, side); break;
         case WXK_RETURN:
         case WXK_NUMPAD_ENTER: ed.ActivateCursor(side); break;
         case WXK_SPACE: ed.CheckCursor(); break;
@@ -1048,7 +1094,7 @@ void DiffPane::OnPaint(wxPaintEvent&) {
         // Rows stop where the scroll bar starts: one that floats over the
         // pane (GTK's overlay bars) must not cover a row's text.
         wxDCClipper rows_clip(dc, wxRect(0, 0, g.width, g.height));
-        for (int row = top, y = 0; row < rows && y < g.height; y += ed.RowH(row), ++row) {
+        for (int row = top, y = -row_offset; row < rows && y < g.height; y += ed.RowH(row), ++row) {
             DrawRow(dc, g, row, y);
             if (row == ed.cursor_row) DrawCursor(dc, g, row, y);
         }
@@ -1426,7 +1472,7 @@ int DiffPane::DrawText(wxDC& dc, size_t entry, int x, int y0, bool highlight, bo
 int DiffPane::TextX(Geometry const& g) const {
     int time_w = ed.time_w + (side == Side::Right ? ed.delta_w : 0);
     auto [style_w, actor_w] = LabelColumns();
-    return g.content_x + 6 - xoff + time_w * 2 + style_w + actor_w;
+    return g.content_x + 6 + time_w * 2 + style_w + actor_w;
 }
 
 std::pair<int, int> DiffPane::LabelColumns() const {
@@ -1448,7 +1494,7 @@ int DiffPane::TextRight(Geometry const& g) const {
     return g.content_right - (side == Side::Right ? ed.card_inset : 0) - 8;
 }
 
-int DiffPane::DetailX(Geometry const& g) const { return g.content_x + 6 - xoff + ed.label_w; }
+int DiffPane::DetailX(Geometry const& g) const { return g.content_x + 6 + ed.label_w; }
 
 std::vector<DiffPane::Trail> DiffPane::Trailing(size_t entry) const {
     // The other changed fields as one quiet chip: the field and its value when
@@ -1518,7 +1564,7 @@ const tag_summary::Piece* DiffPane::BlockAt(int row, wxPoint pt) {
     if (pt.x < g.content_x || pt.x >= g.content_right) return nullptr;
     wxClientDC dc(this);
     dc.SetFont(GetFont());
-    int y = pt.y - (ed.RowY(row) - ed.RowY(top));
+    int y = pt.y - ViewY(row);
     int line = std::max(0, (y - (ed.row_h - ed.line_pitch) / 2) / ed.line_pitch);
     bool highlight = ed.ShownFields(lr.entry) & model::Text;
     for (auto const& tp : LayText(dc, lr.entry, TextX(g), highlight, false, TextRight(g)))
@@ -1547,7 +1593,7 @@ int DiffPane::DrawLine(wxDC& dc, Geometry const& g, size_t entry, int y) {
     auto const& line = *e.Get(side);
     int row_h_all = ed.RowH(ed.row_of[entry]);
     wxDCClipper clip(dc, wxRect(g.content_x, y, std::max(0, g.content_right - g.content_x), row_h_all));
-    int x = g.content_x + 6 - xoff;
+    int x = g.content_x + 6;
     int text_y = y + (ed.row_h - dc.GetCharHeight()) / 2;
     model::Fields shown = ed.ShownFields(entry);
     bool diff = ed.ShownDiff(entry);
@@ -1659,7 +1705,7 @@ void DiffPane::DrawDetail(wxDC& dc, Geometry const& g, int row, int y) {
         int inner = side == Side::Left ? ed.card_inset + 1 : 0;
         int inner_right = side == Side::Right ? g.width - ed.card_inset - 1 : g.width;
         wxDCClipper clip(dc, wxRect(inner, y, std::max(0, inner_right - inner), ed.RowH(row)));
-        int x = g.content_x + 6 - xoff;
+        int x = g.content_x + 6;
         int text_y = y + (ed.row_h - dc.GetCharHeight()) / 2;
         dc.SetFont(ed.small_font);
         dc.SetTextForeground(p.gutter_text);
@@ -1730,13 +1776,15 @@ void DiffPane::DrawOverview(wxDC& dc, Geometry const& g) {
     dc.DrawRectangle(x, 0, w, g.height);
     int rows = (int)ed.layout.size();
     if (!rows || g.height <= 0) return;
-    double scale = double(g.height) / std::max(rows, VisibleRows());
+    int range = std::max(1, vbar->GetRange());
     bool hot = hover_part == Part::Overview || dragging_overview;
-    int thumb_y = int(top * scale), thumb_h = std::max(FromDIP(16), int(VisibleRows() * scale));
-    if (rows > VisibleRows()) {
+    int thumb_h = std::min(g.height, std::max(FromDIP(16), g.height * vbar->GetThumbSize() / range));
+    if (last_stop) {
+        int thumb_y = int(double(scroll_pos) * (g.height - thumb_h) / last_stop);
         dc.SetBrush(wxBrush(mix(p.bg, p.text, hot ? 0.28 : 0.16)));
-        dc.DrawRoundedRectangle(x + 3, thumb_y, w - 6, std::min(thumb_h, g.height - thumb_y), (w - 6) / 2.0);
+        dc.DrawRoundedRectangle(x + 3, thumb_y, w - 6, thumb_h, (w - 6) / 2.0);
     }
+    double scale = double(g.height) / range;
     int mark_h = std::max(2, (int)scale);
     for (int r = 0; r < rows; ++r) {
         auto const& lr = ed.layout[r];
@@ -1747,7 +1795,8 @@ void DiffPane::DrawOverview(wxDC& dc, Geometry const& g) {
         dc.SetBrush(wxBrush(c));
         // On the outer half, so the thumb stays readable over them.
         int mx = side == Side::Right ? x + w / 2 : x + 1;
-        dc.DrawRectangle(mx, int(r * scale), w / 2 - 1, mark_h);
+        auto stop = std::lower_bound(scroll_stops.begin(), scroll_stops.end(), ed.RowY(r));
+        dc.DrawRectangle(mx, int((stop - scroll_stops.begin()) * scale), w / 2 - 1, mark_h);
     }
 }
 
@@ -1863,7 +1912,7 @@ void DiffGutter::OnPaint(wxPaintEvent&) {
     auto [left_first, left_last] = pane_rows(Side::Left);
     auto [right_first, right_last] = pane_rows(Side::Right);
     int off_l = Offset(Side::Left), off_r = Offset(Side::Right);
-    auto y_of = [&](Side s, int row) { return (s == Side::Left ? off_l : off_r) + ed.RowY(row) - ed.RowY(ed.PaneFor(s)->Top()); };
+    auto y_of = [&](Side s, int row) { return (s == Side::Left ? off_l : off_r) + ed.PaneFor(s)->ViewY(row); };
 
     // The lane between the numbers: the colour of added and removed runs
     // and of the current difference, carried from one side to the other,
@@ -2495,7 +2544,7 @@ ComparePanel::ComparePanel(wxWindow* parent, agi::Context *c, SubtitleComparison
     };
     sync_box->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
         sync = sync_box->GetValue();
-        if (sync) left->SetView(right->Top(), right->XOffset());
+        if (sync) left->SetView(right->Top(), right->RowOffset());
     });
     swap->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         state.SetProjectSide(view::Other(state.ProjectSide()));
@@ -2608,7 +2657,7 @@ void ComparePanel::Started() {
         int last = row;
         while (!GroupEnd(last)) ++last;
         right->Reveal(row, last);
-        left->SetView(right->Top(), right->XOffset());
+        left->SetView(right->Top(), right->RowOffset());
         cursor_row = row;
     }
     else if (!layout.empty()) cursor_row = 0;
@@ -2786,9 +2835,10 @@ void ComparePanel::Relayout(std::optional<size_t> anchor) {
     MeasureRows();
     int top_r = anchor ? row_of[*anchor] - off_r : 0;
     int top_l = anchor ? row_of[*anchor] - off_l : 0;
-    right->SetView(top_r, right->XOffset());
-    left->SetView(sync ? top_r : top_l, left->XOffset());
+    int offset_r = right->RowOffset(), offset_l = left->RowOffset();
     left->UpdateBars(); right->UpdateBars();
+    right->SetView(top_r, offset_r);
+    left->SetView(sync ? right->Top() : top_l, sync ? right->RowOffset() : offset_l);
     left->Refresh(false); right->Refresh(false); gutter->Refresh(false);
     PlaceCard();
 }
@@ -2806,7 +2856,7 @@ std::pair<int, int> ComparePanel::CardRows() const {
 void ComparePanel::PlaceCard() {
     auto [first, foot] = CardRows();
     auto place = [&](DiffPane* pane, std::initializer_list<FlatButton*> buttons, bool from_right) {
-        int y = RowY(foot) - RowY(pane->Top());
+        int y = pane->ViewY(foot);
         bool shown = foot >= 0 && foot >= pane->Top() && y + row_h <= pane->ViewHeight();
         int h = row_h - 8;
         // from the gutter outwards
@@ -2825,7 +2875,7 @@ void ComparePanel::PlaceCard() {
     // the keys, after the reset to the pane's end
     int x = reset_current->GetRect().GetRight() + 1 + FromDIP(12);
     int w = right->ColumnsRight() - FromDIP(10) - x;
-    int y = RowY(foot) - RowY(right->Top());
+    int y = right->ViewY(foot);
     bool shown = reset_current->IsShown() && w > FromDIP(40);
     if (shown) {
         int h = hint->GetBestSize().GetHeight();
@@ -2868,7 +2918,7 @@ void ComparePanel::ApplyFilter() {
     }
     else if (!current && !shown.empty()) current = shown.front();
     Relayout(current);
-    if (auto e = CurrentEntry()) { right->Reveal(row_of[*e]); if (sync) left->SetView(right->Top(), right->XOffset()); }
+    if (auto e = CurrentEntry()) { right->Reveal(row_of[*e]); if (sync) left->SetView(right->Top(), right->RowOffset()); }
     Changed();
 }
 
@@ -3128,7 +3178,7 @@ void ComparePanel::Go(int delta) {
     cursor_row = row;
     while (!GroupEnd(last)) ++last;
     right->Reveal(row, last); left->Reveal(row, last);
-    if (sync) left->SetView(right->Top(), right->XOffset());
+    if (sync) left->SetView(right->Top(), right->RowOffset());
     Changed();
 }
 
@@ -3140,7 +3190,7 @@ void ComparePanel::Select(size_t entry, Side from) {
         int row = row_of[entry], last = row;
         while (!GroupEnd(last)) ++last;
         PaneFor(from)->Reveal(row, last);
-        if (sync) PaneFor(view::Other(from))->SetView(PaneFor(from)->Top(), PaneFor(from)->XOffset());
+        if (sync) PaneFor(view::Other(from))->SetView(PaneFor(from)->Top(), PaneFor(from)->RowOffset());
     }
     // Locate the line on the other side too (the only way they line up when not syncing).
     auto other = PaneFor(view::Other(from));
@@ -3148,7 +3198,7 @@ void ComparePanel::Select(size_t entry, Side from) {
     int row = row_of[entry];
     // Put it at the same height as on the clicked side.
     if (!sync && (row < other->Top() || row >= other->Top() + other->VisibleRows()))
-        other->SetView(here->Top(), other->XOffset());
+        other->SetView(here->Top(), here->RowOffset());
     Changed();
 }
 
@@ -3185,7 +3235,7 @@ void ComparePanel::SetFieldCursor(std::optional<model::Field> field) {
         for (int r = 0; r < (int)layout.size(); ++r)
             if (layout[r].IsDetail() && layout[r].field == field) {
                 right->Reveal(r); left->Reveal(r);
-                if (sync) left->SetView(right->Top(), right->XOffset());
+                if (sync) left->SetView(right->Top(), right->RowOffset());
             }
     }
     UpdateKeyLine();
@@ -3228,7 +3278,7 @@ void ComparePanel::PlaceCursor(int row, Side from) {
     cursor_row = std::clamp(row, 0, (int)layout.size() - 1);
     auto pane = PaneFor(from);
     pane->Reveal(cursor_row);
-    if (sync) PaneFor(view::Other(from))->SetView(pane->Top(), pane->XOffset());
+    if (sync) PaneFor(view::Other(from))->SetView(pane->Top(), pane->RowOffset());
     else PaneFor(view::Other(from))->Reveal(cursor_row);
     left->Refresh(false); right->Refresh(false);
 }
@@ -3272,7 +3322,7 @@ std::vector<tag_summary::Piece> const& ComparePanel::Summary(std::string const& 
 void ComparePanel::Scrolled(Side from) {
     if (sync) {
         auto src = PaneFor(from);
-        PaneFor(view::Other(from))->SetView(src->Top(), src->XOffset());
+        PaneFor(view::Other(from))->SetView(src->Top(), src->RowOffset());
     }
     // Painted now, both sides and the gutter together, rather than each
     // when the toolkit gets to it: in sync they would show apart a moment.

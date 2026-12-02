@@ -7719,6 +7719,68 @@ TEST_F(ordinary_edit, compare_window_simplifies_override_tags_as_the_grid_does) 
     EXPECT_EQ(0, full);
     OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(1);
 }
+TEST_F(ordinary_edit, compare_window_scrolls_inside_a_row_taller_than_the_view) {
+    OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(1);
+    std::string text = "{\\fad(100,100)}";
+    for (int i = 0; i < 90; ++i) text += "WWWWWWWW\\N";
+    text += "{\\fad(900,900)}END";
+    Input(text);
+    auto path = WriteBaseline(*c, "compare-oversize.ass", [&](AssFile& f) {
+        f.Events.front().Text = text + " from baseline";
+    });
+    CompareHook hook([&](wxWindow* dialog) {
+        auto right = dialog->FindWindow("compare-right"), left = dialog->FindWindow("compare-left");
+        ASSERT_NE(nullptr, right); ASSERT_NE(nullptr, left);
+        auto bar = RowsBar(right), left_bar = RowsBar(left);
+        ASSERT_NE(nullptr, bar); ASSERT_NE(nullptr, left_bar);
+        auto hover = [](wxWindow* pane, int x, int y) {
+            wxMouseEvent event(wxEVT_MOTION); event.SetPosition({x, y}); event.SetEventObject(pane);
+            pane->GetEventHandler()->ProcessEvent(event);
+            return pane->GetToolTipText();
+        };
+        auto first_chip = [&](wxWindow* pane) {
+            int width = pane->GetClientSize().GetWidth();
+            for (int x = 0; x < width; ++x)
+                if (hover(pane, x, 12).StartsWith("Fade: in 100 ms")) return x;
+            return -1;
+        };
+        int right_x = first_chip(right), left_x = first_chip(left);
+        ASSERT_GE(right_x, 0); ASSERT_GE(left_x, 0);
+        auto sees_tail = [&](wxWindow* pane, int x) {
+            for (int y = 0; y < pane->GetClientSize().GetHeight(); y += 5)
+                if (hover(pane, x, y).StartsWith("Fade: in 900 ms")) return true;
+            return false;
+        };
+        auto key = [&](int code) {
+            wxKeyEvent event(wxEVT_KEY_DOWN); event.m_keyCode = code; event.SetEventObject(right);
+            right->GetEventHandler()->ProcessEvent(event);
+        };
+        EXPECT_FALSE(sees_tail(right, right_x));
+        for (int i = 0; i < 90 && !sees_tail(right, right_x); ++i) key(WXK_PAGEDOWN);
+        EXPECT_TRUE(sees_tail(right, right_x)) << "Page Down reaches the row tail";
+        EXPECT_TRUE(sees_tail(left, left_x)) << "the other pane follows within the row";
+
+        key(WXK_HOME);
+        EXPECT_FALSE(sees_tail(right, right_x));
+        for (int i = 0; i < 90 && !sees_tail(right, right_x); ++i) Wheel(right, -120);
+        EXPECT_TRUE(sees_tail(right, right_x)) << "the wheel reaches the row tail";
+        EXPECT_EQ(bar->GetThumbPosition(), left_bar->GetThumbPosition());
+
+        key(WXK_HOME);
+        int last = bar->GetRange() - bar->GetThumbSize();
+        bool reached_tail = false;
+        for (int pos = 0; pos <= last && !reached_tail; ++pos) {
+            bar->SetThumbPosition(pos);
+            wxScrollEvent event(wxEVT_SCROLL_THUMBTRACK, bar->GetId(), pos, wxVERTICAL);
+            event.SetEventObject(bar);
+            bar->GetEventHandler()->ProcessEvent(event);
+            reached_tail = sees_tail(right, right_x);
+        }
+        EXPECT_TRUE(reached_tail) << "the scroll bar reaches the row tail";
+    });
+    RunCompare(c.get(), path);
+    EXPECT_EQ(1, hook.shown);
+}
 TEST_F(ordinary_edit, compare_window_hits_override_chips_on_their_wrapped_lines) {
     OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(1);
     auto text = "{\\fad(100,100)}" + std::string(100, 'W') + "\\N{\\fad(300,300)}current";
