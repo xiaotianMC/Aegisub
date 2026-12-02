@@ -532,9 +532,7 @@ DownloadTask RunDownload(Index& index, DownloadClaim const& claim, DownloadEnvir
 
 		if (run.cancelled || stop.stop_requested()) {
 			end.cancelled = true;
-			auto ended = finish();
-			if (ended.state == "cancelled") { std::error_code ec; fs::remove_all(staging, ec); }
-			return ended;
+			return finish();
 		}
 		if (run.Succeeded() && file) {
 			index.SetDownloadPhase(claim, "verifying");
@@ -547,15 +545,6 @@ DownloadTask RunDownload(Index& index, DownloadClaim const& claim, DownloadEnvir
 				return finish();
 			}
 			fs::remove_all(parts, ec);
-			if (task.project_id.empty()) {
-				// Without a project the file waits in the Inbox, which a cancelled or failed download does not touch.
-				auto inbox = index.InboxFolder(task.id);
-				fs::create_directories(inbox);
-				auto target = inbox / found.filename();
-				fs::rename(found, target);
-				fs::remove_all(staging, ec);
-				found = target;
-			}
 			end.file = found;
 			return finish();
 		}

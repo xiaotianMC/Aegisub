@@ -2046,6 +2046,21 @@ void EndAttempt(sqlite3* db, std::string const& attempt, std::string const& stat
 }
 // The waits before automatic retries of a network failure: one, five, then fifteen minutes.
 int64_t RetryWait(int64_t retry) { return retry <= 1 ? 60 : retry == 2 ? 300 : 900; }
+
+void ResetCancelledDownload(sqlite3* db, std::string const& id) {
+	// Keep the archive checkpoint if registration failed after the file reached the project.
+	Update(db, "UPDATE downloads SET stage='none',staged='',downloaded=-1,total=-1 "
+	           "WHERE task_id=? AND stage IN ('none','partial','downloaded')", {id});
+}
+
+void CleanDownloadArtifacts(Index const& index, DownloadTask const& task) {
+	std::error_code ec;
+	if (task.state == "cancelled" || task.state == "awaiting_assignment")
+		fs::remove_all(index.DownloadFolder(task.id), ec);
+	if ((task.state == "cancelled" || task.state == "interrupted") &&
+	    task.stage != "downloaded" && task.stage != "archived")
+		fs::remove_all(index.InboxFolder(task.id), ec);
+}
 }
 
 Path Index::DownloadFolder(std::string const& id) const {
@@ -2180,13 +2195,25 @@ DownloadTask Index::FinishDownload(DownloadClaim const& claim, DownloadEnd const
 	Transaction write(db.get());
 	auto task = LoadDownload(db.get(), claim.task.id);
 	auto const& id = task.id;
+	{
+		auto active = Prepare(db.get(), "SELECT 1 FROM attempts WHERE attempt_id=? AND task_id=? AND finished_at IS NULL");
+		Bind(active, 1, claim.attempt);
+		Bind(active, 2, id);
+		if (!Row(active)) return task;
+	}
+	Path inbox_file;
 	if (end.cancelled || task.cancel_requested) {
 		EndAttempt(db.get(), claim.attempt, "cancelled");
 		SetTask(db.get(), id, "cancelled", "");
+		ResetCancelledDownload(db.get(), id);
 	}
 	else if (end.problem.empty() && !end.file.empty()) {
+		// Hold the same write transaction used by CancelDownload while publishing the Inbox file.
+		if (task.project_id.empty())
+			inbox_file = InboxFolder(id) / end.file.filename();
 		EndAttempt(db.get(), claim.attempt, "succeeded");
-		Update(db.get(), "UPDATE downloads SET stage='downloaded',staged=?,problem='',retries=0 WHERE task_id=?", {end.file.string(), id});
+		Update(db.get(), "UPDATE downloads SET stage='downloaded',staged=?,problem='',retries=0 WHERE task_id=?",
+		       {(inbox_file.empty() ? end.file : inbox_file).string(), id});
 		SetTask(db.get(), id, task.project_id.empty() ? "awaiting_assignment" : "archiving", "");
 	}
 	else {
@@ -2206,8 +2233,23 @@ DownloadTask Index::FinishDownload(DownloadClaim const& claim, DownloadEnd const
 			SetTask(db.get(), id, attention ? "needs_attention" : "failed", end.reason);
 		}
 	}
-	write.Commit();
-	return LoadDownload(db.get(), id);
+	if (!inbox_file.empty()) {
+		fs::create_directories(inbox_file.parent_path());
+		fs::rename(end.file, inbox_file);
+	}
+	try { write.Commit(); }
+	catch (...) {
+		if (!inbox_file.empty()) {
+			std::error_code ec;
+			fs::rename(inbox_file, end.file, ec);
+		}
+		throw;
+	}
+	// Recheck the committed state under the write lock before deleting files a retry might need.
+	Transaction cleanup(db.get());
+	auto finished = LoadDownload(db.get(), id);
+	CleanDownloadArtifacts(*this, finished);
+	return finished;
 }
 
 namespace {
@@ -2368,7 +2410,10 @@ DownloadTask Index::CancelDownload(std::string const& id) {
 	CheckLocation();
 	Transaction write(db.get());
 	auto task = LoadDownload(db.get(), id);
-	if (task.Finished()) return task;
+	if (task.Finished()) {
+		CleanDownloadArtifacts(*this, task);
+		return task;
+	}
 	if (task.state == "paused_project") throw Error("Register the original project before changing this task.");
 	if (task.state == "archiving" || task.state == "registering") {
 		// A file on its way into the project finishes first; cancelling it now could leave it half recorded.
@@ -2376,14 +2421,15 @@ DownloadTask Index::CancelDownload(std::string const& id) {
 	}
 	Update(db.get(), "UPDATE tasks SET cancel_requested=1 WHERE task_id=?", {id});
 	bool running = task.state == "resolving" || task.state == "running" || task.state == "postprocessing" || task.state == "verifying";
-	if (!running) SetTask(db.get(), id, "cancelled", "");
-	write.Commit();
 	if (!running) {
-		std::error_code ec;
-		fs::remove_all(DownloadFolder(id), ec);
-		if (task.stage == "downloaded") fs::remove_all(InboxFolder(id), ec);
+		SetTask(db.get(), id, "cancelled", "");
+		ResetCancelledDownload(db.get(), id);
 	}
-	return LoadDownload(db.get(), id);
+	write.Commit();
+	Transaction cleanup(db.get());
+	auto cancelled = LoadDownload(db.get(), id);
+	CleanDownloadArtifacts(*this, cancelled);
+	return cancelled;
 }
 
 void Index::RetryDownload(std::string const& id) {
@@ -2394,6 +2440,11 @@ void Index::RetryDownload(std::string const& id) {
 		throw Error("Only a stopped download can be started again.");
 	std::error_code ec;
 	bool have_file = (task.stage == "downloaded" && fs::is_regular_file(task.staged, ec)) || task.stage == "archived";
+	if (!have_file) {
+		// A crash during publication can leave a file with no committed Inbox record.
+		fs::remove_all(InboxFolder(id));
+		if (task.state == "cancelled") fs::remove_all(DownloadFolder(id));
+	}
 	Update(db.get(), "UPDATE tasks SET cancel_requested=0 WHERE task_id=?", {id});
 	Update(db.get(), "UPDATE downloads SET retries=0,retry_at=0,problem='' WHERE task_id=?", {id});
 	if (have_file) SetTask(db.get(), id, task.project_id.empty() ? "awaiting_assignment" : "archiving", "");
@@ -2406,6 +2457,7 @@ void Index::RetryDownload(std::string const& id) {
 
 int64_t Index::CleanDownloadFolders() {
 	CheckLocation();
+	Transaction write(db.get());
 	std::error_code ec;
 	auto root = file.parent_path() / "downloads";
 	if (!fs::is_directory(root, ec)) return 0;
@@ -2434,6 +2486,9 @@ void Index::RecoverDownloads() {
 	WriteLock owner(file.parent_path() / "downloads.lock", true);
 	if (!owner.Acquired()) return; // another instance runs them
 	Transaction write(db.get());
+	auto cancelled = Prepare(db.get(), "SELECT task_id FROM tasks WHERE source_kind='web' AND cancel_requested "
+	                                  "AND state IN ('resolving','running','postprocessing','verifying')");
+	while (Row(cancelled)) ResetCancelledDownload(db.get(), Text(cancelled, 0));
 	Sql(db.get(), "UPDATE attempts SET state='interrupted',finished_at=CAST(strftime('%s','now') AS INTEGER) "
 	              "WHERE finished_at IS NULL AND task_id IN (SELECT task_id FROM tasks WHERE source_kind='web' "
 	              "AND state IN ('resolving','running','postprocessing','verifying'));"
@@ -2441,6 +2496,10 @@ void Index::RecoverDownloads() {
 	              "updated_at=CAST(strftime('%s','now') AS INTEGER) "
 	              "WHERE source_kind='web' AND state IN ('resolving','running','postprocessing','verifying')");
 	write.Commit();
+	Transaction cleanup(db.get());
+	auto pending = Prepare(db.get(), "SELECT task_id FROM tasks WHERE source_kind='web' "
+	                                "AND state IN ('cancelled','interrupted','awaiting_assignment')");
+	while (Row(pending)) CleanDownloadArtifacts(*this, LoadDownload(db.get(), Text(pending, 0)));
 }
 }
 

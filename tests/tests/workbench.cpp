@@ -4470,6 +4470,78 @@ TEST_F(workbench_storage, a_download_without_a_project_waits_in_the_inbox_until_
 	EXPECT_EQ(project.id, done.project_id);
 }
 
+TEST_F(workbench_storage, cancelling_at_download_completion_reclaims_only_that_tasks_files) {
+	auto database = root / "machine" / "workbench.sqlite";
+	Index index(database);
+	auto other = index.QueueDownload({"", "https://example.org/other.mp4"});
+	auto other_inbox = index.InboxFolder(other);
+	fs::create_directories(other_inbox);
+	Put(other_inbox / "other.mp4", "other video");
+	auto id = index.QueueDownload({"", "https://example.org/movie.mp4"});
+	auto staging = index.DownloadFolder(id);
+	auto inbox = index.InboxFolder(id);
+	auto file = staging / "media.mp4";
+	auto prepare = [&] {
+		fs::create_directories(staging);
+		Put(file, "video");
+		auto claim = index.ClaimDownload(id, 0);
+		if (claim) index.SetDownloadPhase(*claim, "verifying");
+		return claim;
+	};
+	DownloadEnd end;
+	end.file = file;
+	auto claim = prepare();
+	ASSERT_TRUE(claim);
+	Index cancel(database);
+	EXPECT_EQ("verifying", cancel.CancelDownload(id).state);
+	auto cancelled = index.FinishDownload(*claim, end);
+	EXPECT_EQ("cancelled", cancelled.state);
+	EXPECT_EQ("none", cancelled.stage);
+	EXPECT_TRUE(cancelled.staged.empty());
+	EXPECT_FALSE(fs::exists(staging));
+	EXPECT_FALSE(fs::exists(inbox));
+
+	cancel.RetryDownload(id);
+	EXPECT_EQ("queued", index.GetDownload(id).state);
+	claim = prepare();
+	ASSERT_TRUE(claim);
+	auto complete = index.FinishDownload(*claim, end);
+	EXPECT_EQ("awaiting_assignment", complete.state);
+	EXPECT_EQ(inbox / "media.mp4", complete.staged);
+	EXPECT_EQ("video", Bytes(complete.staged));
+	EXPECT_EQ("cancelled", cancel.CancelDownload(id).state);
+	EXPECT_FALSE(fs::exists(inbox));
+
+	cancel.RetryDownload(id);
+	claim = prepare();
+	ASSERT_TRUE(claim);
+	Put(staging / "sidecar", "partial data");
+	fs::create_directories(inbox);
+	fs::rename(file, inbox / "media.mp4");
+	index.RecoverDownloads();
+	EXPECT_EQ("interrupted", index.GetDownload(id).state);
+	EXPECT_FALSE(fs::exists(inbox));
+	EXPECT_EQ("partial data", Bytes(staging / "sidecar"));
+	cancel.RetryDownload(id);
+	claim = prepare();
+	ASSERT_TRUE(claim);
+	auto retried = index.FinishDownload(*claim, end);
+	EXPECT_EQ("awaiting_assignment", retried.state);
+	EXPECT_FALSE(fs::exists(staging));
+	EXPECT_EQ("video", Bytes(retried.staged));
+	EXPECT_EQ("cancelled", cancel.CancelDownload(id).state);
+
+	cancel.RetryDownload(id);
+	claim = prepare();
+	ASSERT_TRUE(claim);
+	EXPECT_EQ("verifying", cancel.CancelDownload(id).state);
+	index.RecoverDownloads();
+	EXPECT_EQ("cancelled", index.GetDownload(id).state);
+	EXPECT_FALSE(fs::exists(staging));
+	EXPECT_FALSE(fs::exists(inbox));
+	EXPECT_EQ("other video", Bytes(other_inbox / "other.mp4"));
+}
+
 TEST_F(workbench_storage, a_download_with_an_account_is_checked_with_the_site_first_and_never_falls_back) {
 #ifdef _WIN32
 	GTEST_SKIP() << "the stand-in for yt-dlp is a POSIX shell script";
