@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -54,6 +55,8 @@
 namespace {
 namespace model = agi::ass::compare;
 namespace view = subtitle_compare_view;
+using TagSummary = std::vector<tag_summary::Piece>;
+using TagBlock = std::shared_ptr<tag_summary::Piece const>;
 using view::Side;
 using view::Change;
 using view::Decision;
@@ -256,7 +259,7 @@ class DiffPane final : public wxWindow {
     Part tip_part = Part::None;
     bool dragging_overview = false;
     int drag_offset = 0; // where in the thumb the drag took hold
-    const tag_summary::Piece* tip_block = nullptr;
+    TagBlock tip_block;
     int wheel_rest = 0, zoom_rest = 0; // what the wheel turned short of a step, scrolling and with Ctrl
 
     struct Geometry {
@@ -293,7 +296,7 @@ class DiffPane final : public wxWindow {
         int left = 0, right = 0;    // x
         bool changed = false;       // touches a changed token
         int line = 0;               // of the row's wrapped lines, from 0
-        const tag_summary::Piece* block = nullptr;
+        TagBlock block;
         wxString label;
         /// A changed chip: the values of the tags in it that changed, written after its icons
         wxString values;
@@ -302,7 +305,7 @@ class DiffPane final : public wxWindow {
     /// What changed in @p block of @p entry's text on this side against the
     /// block in the same place on the other side: the values of its tags
     /// that differ ("640,60"), or empty when the blocks do not pair up.
-    wxString ChangedValues(size_t entry, tag_summary::Piece const& block) const;
+    wxString ChangedValues(size_t entry, TagSummary const& summary, tag_summary::Piece const& block) const;
     /// Lay the text of @p entry on this side out from @p x, as the tag mode
     /// shows it (@p full: tags as written whatever the mode), wrapping onto
     /// further lines from @p x where it reaches @p wrap_right (0: never),
@@ -333,7 +336,7 @@ private:
     int PlaceTrailing(wxDC& dc, std::vector<Trail> const& chips, int x, int line, int left, int right,
         std::function<void(Trail const&, int x, int line, int w)> const& place) const;
     /// The tag block under @p pt on @p row, when tags are simplified.
-    const tag_summary::Piece* BlockAt(int row, wxPoint pt);
+    TagBlock BlockAt(int row, wxPoint pt);
     void DrawDelta(wxDC& dc, size_t entry, model::Field f, int x, int y);
     void DrawOverview(wxDC& dc, Geometry const& g);
     wxWindow* header = nullptr;
@@ -631,7 +634,7 @@ class ComparePanel final : public ComparisonPage {
     // override tags as the subtitle grid shows them: in full, simplified, hidden
     const agi::OptionValue* tag_mode;
     agi::signal::Connection tag_mode_changed;
-    mutable std::unordered_map<std::string, std::vector<tag_summary::Piece>> summaries;
+    mutable std::unordered_map<std::string, std::shared_ptr<TagSummary const>> summaries;
     tag_chips::Painter chips_painter;
     FlatSwitch* tags_switch;
 
@@ -749,7 +752,7 @@ public:
     void CheckCursor();
     /// 0 tags in full, 1 simplified, 2 hidden.
     int TagMode() const { return tag_mode->GetInt(); }
-    std::vector<tag_summary::Piece> const& Summary(std::string const& text) const;
+    std::shared_ptr<TagSummary const> Summary(std::string const& text) const;
     void Scrolled(Side from);
     void ContextMenu(DiffPane* pane, size_t entry, wxPoint pos);
     wxString Tooltip(int row, Side side) const;
@@ -1269,14 +1272,15 @@ std::vector<DiffPane::TextPiece> DiffPane::LayText(wxDC& dc, size_t entry, int x
     }
     tag_chips::Metrics m(dc);
     // A block ending a drawing has no piece: nothing is drawn for its bytes.
-    for (auto const& piece : ed.Summary(text)) {
+    auto summary = ed.Summary(text);
+    for (auto const& piece : *summary) {
         if (piece.begin >= limit) break;
         TextPiece tp;
         tp.begin = piece.begin;
         tp.end = std::min(piece.end, limit);
         tp.changed = touched(piece.begin, piece.end);
         if (piece.block) {
-            tp.block = &piece;
+            tp.block = TagBlock(summary, &piece);
             if (mode == 2) {
                 // Hidden, but a changed block keeps a mark where it was.
                 tp.kind = TextPiece::Gap;
@@ -1289,7 +1293,7 @@ std::vector<DiffPane::TextPiece> DiffPane::LayText(wxDC& dc, size_t entry, int x
                 tp.kind = TextPiece::Chip;
                 int icons = std::max(1, ed.chips_painter.Width(dc, m, piece));
                 // A changed block says what changed in it after its icons.
-                if (tp.changed) tp.values = ChangedValues(entry, piece);
+                if (tp.changed) tp.values = ChangedValues(entry, *summary, piece);
                 int values = 0;
                 if (!tp.values.empty()) {
                     dc.SetFont(ed.small_font);
@@ -1344,7 +1348,7 @@ wxString tag_value(std::string const& tag) {
 }
 }
 
-wxString DiffPane::ChangedValues(size_t entry, tag_summary::Piece const& block) const {
+wxString DiffPane::ChangedValues(size_t entry, TagSummary const& summary, tag_summary::Piece const& block) const {
     auto const& e = ed.state.Entries()[entry];
     auto const& other_line = e.Get(view::Other(side));
     if (!e.Get(side) || !other_line) return {};
@@ -1353,8 +1357,9 @@ wxString DiffPane::ChangedValues(size_t entry, tag_summary::Piece const& block) 
         for (auto const& piece : pieces) if (piece.block) out.push_back(&piece);
         return out;
     };
-    auto mine = blocks(ed.Summary(e.Get(side)->Value(model::Text)));
-    auto theirs = blocks(ed.Summary(other_line->Value(model::Text)));
+    auto mine = blocks(summary);
+    auto other_summary = ed.Summary(other_line->Value(model::Text));
+    auto theirs = blocks(*other_summary);
     // Blocks pair up in order, only while both sides have as many.
     if (mine.size() != theirs.size()) return {};
     auto at = std::find(mine.begin(), mine.end(), &block);
@@ -1556,7 +1561,7 @@ int DiffPane::RowLines(wxDC& dc, int row) const {
     return PlaceTrailing(dc, Trailing(lr.entry), x, line, text_x, right, nullptr) + 1;
 }
 
-const tag_summary::Piece* DiffPane::BlockAt(int row, wxPoint pt) {
+TagBlock DiffPane::BlockAt(int row, wxPoint pt) {
     if (ed.TagMode() != 1 || row < 0 || row >= (int)ed.layout.size()) return nullptr;
     auto const& lr = ed.layout[row];
     if (lr.IsFold() || lr.InCard() || !ed.state.Entries()[lr.entry].Get(side)) return nullptr;
@@ -2700,7 +2705,7 @@ void ComparePanel::Measure() {
             actors.insert(line->Value(model::Actor));
             int w = 0;
             if (TagMode() == 0) w = estimate(line->Value(model::Text));
-            else for (auto const& piece : Summary(line->Value(model::Text)))
+            else for (auto summary = Summary(line->Value(model::Text)); auto const& piece : *summary)
                 w += piece.block ? (TagMode() == 1 ? char_w * 10 : 0) : estimate(from_wx(tag_summary::PlainText(piece)));
             for (auto f : view::FieldOrder())
                 if (!is_column(f) && (e.changed & f)) w += estimate(line->Value(f)) + char_w * 16;
@@ -3311,12 +3316,12 @@ void ComparePanel::CheckCursor() {
     if (auto entry = CurrentEntry()) ToggleCheck(*entry);
 }
 
-std::vector<tag_summary::Piece> const& ComparePanel::Summary(std::string const& text) const {
+std::shared_ptr<TagSummary const> ComparePanel::Summary(std::string const& text) const {
     auto it = summaries.find(text);
     if (it != summaries.end()) return it->second;
     // Only those lately drawn, as in the grid
     if (summaries.size() > 4000) summaries.clear();
-    return summaries.emplace(text, tag_summary::Summarize(text)).first->second;
+    return summaries.emplace(text, std::make_shared<TagSummary const>(tag_summary::Summarize(text))).first->second;
 }
 
 void ComparePanel::Scrolled(Side from) {
