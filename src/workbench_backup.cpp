@@ -584,7 +584,10 @@ BackupResult WriteOnce(Manifest const& expected, BackupOptions const& options, P
 	for (int n = 1; n < 1000; ++n) {
 		auto target = destination / (Numbered(base, true, n) + ".zip");
 		bool placed = false;
-		try { placed = MoveNoReplace(temp, target); }
+		try {
+			CheckStop(stop);
+			placed = MoveNoReplace(temp, target);
+		}
 		catch (...) { discard(); throw; }
 		if (placed) return {target, static_cast<int64_t>(plan.files.size()), plan.bytes};
 	}
@@ -720,6 +723,7 @@ Manifest RestoreBackup(Path const& package_file, Path const& parent, std::string
 			if (hash.HexDigest() != files.at(entry.name).second) throw Error("The backup does not match its list at " + entry.name);
 		}
 		if (progress) progress(done, info.bytes);
+		CheckStop(stop);
 		auto restored = Open(temp);
 		if (restored.kind != info.kind || restored.id != info.id) throw Error("The backup's manifest does not match its list.");
 		fs::create_directories(temp / ".aeg/backups/config");
@@ -742,6 +746,7 @@ Manifest RestoreBackup(Path const& package_file, Path const& parent, std::string
 			Rewrite(temp / ".aeg/series.json", "series_id", identity == RestoreIdentity::NewCopy ? NewId() : info.id, info.id, name, ids);
 		}
 		else Rewrite(temp / ".aeg/project.json", "project_id", identity == RestoreIdentity::NewCopy ? NewId() : info.id, info.id, name, {});
+		CheckStop(stop);
 		if (!MoveNoReplace(temp, target)) throw Error(folder_name + " appeared there during the restore. Nothing was restored.");
 	}
 	catch (...) { discard(); throw; }

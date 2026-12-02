@@ -4958,6 +4958,30 @@ TEST_F(workbench_storage, a_backup_restores_a_user_file_named_aegisub_backup_jso
 	EXPECT_FALSE(fs::exists(copy.root / ".aeg" / filename));
 }
 
+TEST_F(workbench_storage, cancelling_at_final_progress_leaves_no_backup_or_restore) {
+	fs::create_directories(root / "work");
+	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
+	Put(project.root / "subtitles/a.ass", "subtitle");
+	auto out = root / "out";
+	auto to = root / "to";
+	fs::create_directories(out);
+	fs::create_directories(to);
+
+	std::stop_source writing;
+	EXPECT_THROW(WriteBackup(project, {}, out, writing.get_token(), [&](int64_t done, int64_t total) {
+		if (done == total) writing.request_stop();
+	}), agi::UserCancelException);
+	EXPECT_TRUE(fs::is_empty(out));
+
+	auto written = WriteBackup(project, {}, out);
+	std::stop_source restoring;
+	EXPECT_THROW(RestoreBackup(written.package, to, "Alpha copy", RestoreIdentity::NewCopy,
+		                        restoring.get_token(), [&](int64_t done, int64_t total) {
+		if (done == total) restoring.request_stop();
+	}), agi::UserCancelException);
+	EXPECT_TRUE(fs::is_empty(to));
+}
+
 TEST_F(workbench_storage, damaged_or_escaping_backups_are_refused_and_leave_nothing_behind) {
 	fs::create_directories(root / "work");
 	auto project = Create(root / "work", "Alpha", Kind::Project, folders);
