@@ -84,7 +84,12 @@ src/visual_tool_drag.cpp
 src/visual_tool_vector_clip.cpp
 src/workbench_home.cpp
 src/workbench_activity.cpp
+src/workbench_accounts_page.cpp
+src/workbench_downloads_page.cpp
+src/workbench_history.cpp
 src/workbench_metadata.cpp
 src/workbench_series.cpp
+src/workbench_search.cpp
+src/workbench_tool_settings.cpp
 src/workbench_trash.cpp
 src/workbench_trash_win.cpp

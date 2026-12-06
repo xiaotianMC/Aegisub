@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Aegisub 3.5.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-07-26 14:45+0200\n"
-"PO-Revision-Date: 2026-08-31 07:30+0800\n"
+"PO-Revision-Date: 2026-12-06 23:32+0800\n"
 "Last-Translator: op200 <op200_reek@qq.com>\n"
 "Language-Team: \n"
 "Language: zh_CN\n"
@@ -12569,3 +12569,1638 @@ msgstr "文件夹移除已中断"
 #: src/workbench_home.cpp
 msgid "Confirm that the permanent deletion is complete."
 msgstr "请确认永久删除已完成。"
+
+#: src/workbench_accounts_page.cpp:43
+msgid "No authorization"
+msgstr "未授权"
+
+#: src/workbench_accounts_page.cpp:45
+msgid "Not checked"
+msgstr "未检查"
+
+#: src/workbench_accounts_page.cpp:46
+msgid "Signed in"
+msgstr "已登录"
+
+#: src/workbench_accounts_page.cpp:47
+msgid "Expired"
+msgstr "已过期"
+
+#: src/workbench_accounts_page.cpp:48
+msgid "Cleared"
+msgstr "已清除"
+
+#: src/workbench_accounts_page.cpp:49
+msgid "Needs authorization again"
+msgstr "需要重新授权"
+
+#: src/workbench_accounts_page.cpp:57
+msgid "yt-dlp is needed to read a browser. Choose it under Download Tools, or import a cookie file instead."
+msgstr "读取浏览器需要 yt-dlp。请在“下载工具”中选择它，或导入 Cookie 文件。"
+
+#: src/workbench_accounts_page.cpp:58
+msgid "No cookies were found in this browser profile or container. Check that you chose the profile you signed in with."
+msgstr "此浏览器配置或容器中未找到 Cookie。请确认选择的是已登录账号的配置。"
+
+#: src/workbench_accounts_page.cpp:59
+msgid "The browser keeps its cookie database locked. Close the browser yourself and read again, or import a cookie file."
+msgstr "浏览器锁定了 Cookie 数据库。请自行关闭浏览器后重试，或导入 Cookie 文件。"
+
+#: src/workbench_accounts_page.cpp:60
+msgid "The browser's cookies could not be decrypted. Newer Chrome and Edge on Windows protect them; use Firefox or import a cookie file."
+msgstr "无法解密浏览器的 Cookie。新版 Windows Chrome 和 Edge 会保护这些数据；请使用 Firefox 或导入 Cookie 文件。"
+
+#: src/workbench_accounts_page.cpp:61
+msgid "Some cookies could not be decrypted, so the site's sign-in may be incomplete. Nothing was kept. Read again, use another browser or import a cookie file."
+msgstr "部分 Cookie 无法解密，网站登录信息可能不完整。本次未保存任何内容。请重试、使用其他浏览器或导入 Cookie 文件。"
+
+#: src/workbench_accounts_page.cpp:62
+msgid "This profile has no cookies for the site. Sign in to the site in this browser profile first."
+msgstr "此浏览器配置没有该网站的 Cookie。请先在该配置中登录网站。"
+
+#: src/workbench_accounts_page.cpp:63
+msgid "Reading the browser failed."
+msgstr "读取浏览器失败。"
+
+#: src/workbench_accounts_page.cpp:64
+msgid "Reading the browser was cancelled."
+msgstr "已取消读取浏览器。"
+
+#: src/workbench_accounts_page.cpp:103
+msgid "Cookie file"
+msgstr "Cookie 文件"
+
+#: src/workbench_accounts_page.cpp:104
+msgid "Remembered"
+msgstr "长期保存"
+
+#: src/workbench_accounts_page.cpp:104
+msgid "This session"
+msgstr "本次会话"
+
+#: src/workbench_accounts_page.cpp:111
+#, c-format
+msgid "%zu cookies: %s"
+msgstr "%zu 个 Cookie：%s"
+
+#: src/workbench_accounts_page.cpp:112
+msgid "(no sign-in cookie)"
+msgstr "（无登录 Cookie）"
+
+#: src/workbench_accounts_page.cpp:125
+#: src/workbench_accounts_page.cpp:133
+msgid "New Account"
+msgstr "新建账号"
+
+#: src/workbench_accounts_page.cpp:125
+msgid "Which site is the account for?"
+msgstr "此账号属于哪个网站？"
+
+#: src/workbench_accounts_page.cpp:133
+msgid "A name to tell this account apart, such as the account's user name"
+msgstr "用于区分此账号的名称，例如账号用户名"
+
+#: src/workbench_accounts_page.cpp:134
+#, c-format
+msgid "My %s account"
+msgstr "我的 %s 账号"
+
+#: src/workbench_accounts_page.cpp:138
+msgid "Account added. Import a cookie file or read a browser profile to authorize it."
+msgstr "账号已添加。请导入 Cookie 文件或读取浏览器配置以授权。"
+
+#: src/workbench_accounts_page.cpp:143
+msgid "Account name"
+msgstr "账号名称"
+
+#: src/workbench_accounts_page.cpp:143
+msgid "Rename Account"
+msgstr "重命名账号"
+
+#: src/workbench_accounts_page.cpp:152
+msgid "Remember in the system keychain"
+msgstr "保存到系统密钥环"
+
+#: src/workbench_accounts_page.cpp:153
+msgid "Use for this session only"
+msgstr "仅在本次会话中使用"
+
+#: src/workbench_accounts_page.cpp:154
+msgid "How should this authorization be kept? A remembered one stays in the system keychain until you clear it; a session one is forgotten when Aegisub closes."
+msgstr "如何保存此授权？长期授权会保留在系统密钥环中，直到手动清除；会话授权会在关闭 Aegisub 时清除。"
+
+#: src/workbench_accounts_page.cpp:155
+#: src/workbench_accounts_page.cpp:171
+msgid "Keep Authorization"
+msgstr "保存授权"
+
+#: src/workbench_accounts_page.cpp:170
+msgid "The authorization could not be saved in the system keychain, so it was not remembered."
+msgstr "无法将授权保存到系统密钥环，因此未能长期保存。"
+
+#: src/workbench_accounts_page.cpp:172
+msgid "Use it for this session only instead?"
+msgstr "是否改为仅在本次会话中使用？"
+
+#: src/workbench_accounts_page.cpp:173
+msgid "Use for This Session"
+msgstr "仅本次会话使用"
+
+#: src/workbench_accounts_page.cpp:180
+msgid "Authorization saved. It is checked with the site before the first download that uses it."
+msgstr "授权已保存。首次使用此授权下载前，会向网站检查登录状态。"
+
+#: src/workbench_accounts_page.cpp:181
+msgid "Authorization saved, but it has no sign-in cookie of the site. Sign in to the site and authorize again if downloads need the account."
+msgstr "授权已保存，但不包含该网站的登录 Cookie。如果下载需要账号，请先登录网站，再重新授权。"
+
+#: src/workbench_accounts_page.cpp:185
+#: src/workbench_accounts_page.cpp:235
+msgid "Choose an account first."
+msgstr "请先选择账号。"
+
+#: src/workbench_accounts_page.cpp:188
+msgid "Cookie files"
+msgstr "Cookie 文件"
+
+#: src/workbench_accounts_page.cpp:188
+msgid "Import Cookie File"
+msgstr "导入 Cookie 文件"
+
+#: src/workbench_accounts_page.cpp:209
+#, c-format
+msgid "The file has no current cookies for %s (%zu for other sites, %zu expired)."
+msgstr "文件中没有 %s 的有效 Cookie（其他网站 %zu 个，已过期 %zu 个）。"
+
+#: src/workbench_accounts_page.cpp:218
+#, c-format
+msgid "yt-dlp will read the cookies of every site in the profile %s."
+msgstr "yt-dlp 将读取浏览器配置 %s 中所有网站的 Cookie。"
+
+#: src/workbench_accounts_page.cpp:220
+#: src/workbench_accounts_page.cpp:259
+msgid "Read Browser Cookies"
+msgstr "读取浏览器 Cookie"
+
+#: src/workbench_accounts_page.cpp:221
+#, c-format
+msgid "Only the cookies of %s are kept. The read happens without network access in a private temporary folder, and the cookies of other sites are deleted as soon as it ends. If you do not want the whole profile read, import a cookie file of the site instead."
+msgstr "仅保留 %s 的 Cookie。读取在私有临时文件夹中进行，期间不访问网络；结束后立即删除其他网站的 Cookie。如果不希望读取整个浏览器配置，请改为导入该网站的 Cookie 文件。"
+
+#: src/workbench_accounts_page.cpp:224
+msgid "Import a File Instead"
+msgstr "改为导入文件"
+
+#: src/workbench_accounts_page.cpp:224
+msgid "Read Cookies"
+msgstr "读取 Cookie"
+
+#: src/workbench_accounts_page.cpp:225
+msgid "Do not ask again for this browser profile"
+msgstr "不再询问此浏览器配置"
+
+#: src/workbench_accounts_page.cpp:244
+msgid "Reading the browser profile…"
+msgstr "正在读取浏览器配置…"
+
+#: src/workbench_accounts_page.cpp:257
+msgid "The temporary export could not be removed yet; it is removed at the next start."
+msgstr "暂时无法删除临时导出文件，将在下次启动时删除。"
+
+#: src/workbench_accounts_page.cpp:272
+msgid "Clear Authorization"
+msgstr "清除授权"
+
+#: src/workbench_accounts_page.cpp:272
+#, c-format
+msgid "Clear the authorization of %s?"
+msgstr "清除 %s 的授权？"
+
+#: src/workbench_accounts_page.cpp:274
+msgid "The saved cookies are deleted from this computer at once. This does not sign the account out on the site."
+msgstr "此计算机上保存的 Cookie 将立即删除。这不会使网站上的账号退出登录。"
+
+#: src/workbench_accounts_page.cpp:276
+#, c-format
+msgid "%zu unfinished tasks use this account and will wait for a new authorization:"
+msgstr "有 %zu 个未完成任务使用此账号，它们将等待重新授权："
+
+#: src/workbench_accounts_page.cpp:284
+msgid "Authorization cleared."
+msgstr "授权已清除。"
+
+#: src/workbench_accounts_page.cpp:285
+msgid "Authorization cleared and no longer used, but removing it from the keychain failed. Use Retry Cleanup."
+msgstr "授权已清除且不再使用，但无法从密钥环中删除。请点击“重试清理”。"
+
+#: src/workbench_accounts_page.cpp:291
+msgid "Delete Account"
+msgstr "删除账号"
+
+#: src/workbench_accounts_page.cpp:291
+#, c-format
+msgid "Delete the account %s?"
+msgstr "删除账号 %s？"
+
+#: src/workbench_accounts_page.cpp:293
+msgid "Its authorization is cleared too. Tasks that use the account must be finished or cancelled first."
+msgstr "同时会清除此账号的授权。请先完成或取消使用此账号的任务。"
+
+#: src/workbench_accounts_page.cpp:298
+msgid "Account deleted."
+msgstr "账号已删除。"
+
+#: src/workbench_accounts_page.cpp:303
+msgid "Choose an authorized account first."
+msgstr "请先选择已授权的账号。"
+
+#: src/workbench_accounts_page.cpp:306
+msgid "Checking with the site…"
+msgstr "正在向网站检查…"
+
+#: src/workbench_accounts_page.cpp:318
+msgid "The site confirms the sign-in."
+msgstr "网站已确认账号登录。"
+
+#: src/workbench_accounts_page.cpp:319
+msgid "The site says this authorization is not signed in. Authorize the account again."
+msgstr "网站提示此授权未登录。请重新授权账号。"
+
+#: src/workbench_accounts_page.cpp:320
+msgid "The sign-in could not be confirmed."
+msgstr "无法确认登录状态。"
+
+#: src/workbench_accounts_page.cpp:326
+#: src/workbench_accounts_page.cpp:336
+msgid "Browser Permissions"
+msgstr "浏览器权限"
+
+#: src/workbench_accounts_page.cpp:326
+msgid "Reading a browser asks first for every profile."
+msgstr "读取任何浏览器配置前均会询问。"
+
+#: src/workbench_accounts_page.cpp:335
+msgid "These browser profiles are read without asking. Select those that should ask again."
+msgstr "读取以下浏览器配置时不会询问。请选择需要恢复询问的配置。"
+
+#: src/workbench_accounts_page.cpp:346
+#: src/workbench_home.cpp:932
+msgid "Accounts"
+msgstr "账号"
+
+#: src/workbench_accounts_page.cpp:350
+msgid "Accounts let downloads use your sign-in on a site. Only the site's cookies are kept, never shown and never written in plain text."
+msgstr "账号授权可让下载使用网站上的登录状态。仅保存该网站的 Cookie，不显示内容，也不以明文写入文件。"
+
+#: src/workbench_accounts_page.cpp:356
+msgid "Kept"
+msgstr "保存方式"
+
+#: src/workbench_accounts_page.cpp:356
+msgid "Site"
+msgstr "网站"
+
+#: src/workbench_accounts_page.cpp:356
+msgid "Source"
+msgstr "来源"
+
+#: src/workbench_accounts_page.cpp:357
+msgid "Checked"
+msgstr "检查时间"
+
+#: src/workbench_accounts_page.cpp:357
+msgid "Covers"
+msgstr "授权范围"
+
+#: src/workbench_accounts_page.cpp:357
+#: src/workbench_downloads_page.cpp:346
+msgid "State"
+msgstr "状态"
+
+#: src/workbench_accounts_page.cpp:360
+msgid "Removing an old or cleared authorization from the keychain failed. It is no longer used, and removing it is tried again."
+msgstr "无法从密钥环中删除旧授权或已清除的授权。这些授权已不再使用，后续将再次尝试删除。"
+
+#: src/workbench_accounts_page.cpp:374
+msgid "New Account…"
+msgstr "新建账号…"
+
+#: src/workbench_accounts_page.cpp:375
+msgid "Rename…"
+msgstr "重命名…"
+
+#: src/workbench_accounts_page.cpp:376
+msgid "Import Cookie File…"
+msgstr "导入 Cookie 文件…"
+
+#: src/workbench_accounts_page.cpp:377
+msgid "Read from Browser…"
+msgstr "从浏览器读取…"
+
+#: src/workbench_accounts_page.cpp:378
+msgid "Check Sign-in"
+msgstr "检查登录状态"
+
+#: src/workbench_accounts_page.cpp:379
+msgid "Clear Authorization…"
+msgstr "清除授权…"
+
+#: src/workbench_accounts_page.cpp:380
+msgid "Delete…"
+msgstr "删除…"
+
+#: src/workbench_accounts_page.cpp:381
+msgid "Retry Cleanup"
+msgstr "重试清理"
+
+#: src/workbench_accounts_page.cpp:387
+#, c-format
+msgid "%lld authorizations still could not be removed."
+msgstr "仍有 %lld 项授权无法删除。"
+
+#: src/workbench_accounts_page.cpp:388
+msgid "Old authorizations removed."
+msgstr "旧授权已删除。"
+
+#: src/workbench_accounts_page.cpp:392
+msgid "Browser Permissions…"
+msgstr "浏览器权限…"
+
+#: src/workbench_accounts_page.cpp:393
+#: src/workbench_downloads_page.cpp:388
+msgid "Download Tools…"
+msgstr "下载工具…"
+
+#: src/workbench_accounts_page.cpp:417
+msgid "Read from Browser"
+msgstr "从浏览器读取"
+
+#: src/workbench_accounts_page.cpp:420
+#, c-format
+msgid "1. Open the %s sign-in page in the browser and profile below, and sign in there yourself.\n2. Choose that browser and profile here, then click Read Authorization."
+msgstr "1. 在下方指定的浏览器及配置中打开 %s 登录页面，并自行登录。\n2. 在此选择对应的浏览器和配置，然后点击“读取授权”。"
+
+#: src/workbench_accounts_page.cpp:432
+msgid "Other Folder…"
+msgstr "其他文件夹…"
+
+#: src/workbench_accounts_page.cpp:436
+msgid "Firefox container name, if any"
+msgstr "Firefox 容器名称（如有）"
+
+#: src/workbench_accounts_page.cpp:461
+msgid "Choose the browser profile folder"
+msgstr "选择浏览器配置文件夹"
+
+#: src/workbench_accounts_page.cpp:467
+msgid "Browser"
+msgstr "浏览器"
+
+#: src/workbench_accounts_page.cpp:469
+msgid "Profile"
+msgstr "浏览器配置"
+
+#: src/workbench_accounts_page.cpp:474
+msgid "Container"
+msgstr "容器"
+
+#: src/workbench_accounts_page.cpp:476
+msgid "Keyring"
+msgstr "密钥环"
+
+#: src/workbench_accounts_page.cpp:479
+#, c-format
+msgid "Open %s Sign-in Page"
+msgstr "打开 %s 登录页面"
+
+#: src/workbench_accounts_page.cpp:483
+msgid "The sign-in page opens in your default browser. If that is not the browser chosen above, open the page there yourself. Aegisub never closes your browser."
+msgstr "登录页面会在默认浏览器中打开。如果与上方选择的浏览器不同，请自行在相应浏览器中打开。Aegisub 不会关闭浏览器。"
+
+#: src/workbench_accounts_page.cpp:488
+msgid "Read Authorization"
+msgstr "读取授权"
+
+#: src/workbench_accounts_page.cpp:495
+msgid "Choose the browser profile to read."
+msgstr "请选择要读取的浏览器配置。"
+
+#: src/workbench_activity.cpp:55
+#: src/workbench_downloads_page.cpp:186
+msgid "Checking"
+msgstr "正在检查"
+
+#: src/workbench_activity.cpp:56
+#: src/workbench_downloads_page.cpp:187
+msgid "Downloading"
+msgstr "正在下载"
+
+#: src/workbench_activity.cpp:57
+#: src/workbench_downloads_page.cpp:188
+#: src/workbench_downloads_page.cpp:274
+msgid "Processing"
+msgstr "正在处理"
+
+#: src/workbench_activity.cpp:58
+#: src/workbench_downloads_page.cpp:189
+msgid "Verifying"
+msgstr "正在校验"
+
+#: src/workbench_activity.cpp:59
+#: src/workbench_downloads_page.cpp:190
+msgid "Downloaded, waiting for a project"
+msgstr "已下载，等待分配项目"
+
+#: src/workbench_activity.cpp:60
+#: src/workbench_downloads_page.cpp:191
+msgid "Putting into the project"
+msgstr "正在归档到项目"
+
+#: src/workbench_activity.cpp:61
+#: src/workbench_downloads_page.cpp:195
+#: src/workbench_downloads_page.cpp:212
+msgid "Failed"
+msgstr "失败"
+
+#: src/workbench_activity.cpp:69
+msgid "Registration removed"
+msgstr "已移除登记"
+
+#: src/workbench_activity.cpp:237
+#, c-format
+msgid "%zu folders, %zu files"
+msgstr "%zu 个文件夹，%zu 个文件"
+
+#: src/workbench_activity.cpp:238
+#, c-format
+msgid " (filtered from %zu)"
+msgstr "（从 %zu 项中筛选）"
+
+#: src/workbench_activity.cpp:285
+msgid "New name:"
+msgstr "新名称："
+
+#: src/workbench_activity.cpp:285
+#: src/workbench_activity.cpp:690
+#: src/workbench_history.cpp:19
+msgid "Rename"
+msgstr "重命名"
+
+#: src/workbench_activity.cpp:291
+#, c-format
+msgid "Renamed to %s."
+msgstr "已重命名为 %s。"
+
+#: src/workbench_activity.cpp:296
+msgid "Folder name:"
+msgstr "文件夹名称："
+
+#: src/workbench_activity.cpp:296
+#: src/workbench_activity.cpp:689
+msgid "New Folder"
+msgstr "新建文件夹"
+
+#: src/workbench_activity.cpp:301
+#, c-format
+msgid "Created %s."
+msgstr "已创建 %s。"
+
+#: src/workbench_activity.cpp:311
+msgid "Cancel Import"
+msgstr "取消导入"
+
+#: src/workbench_activity.cpp:311
+msgid "Import Conflict"
+msgstr "导入冲突"
+
+#: src/workbench_activity.cpp:312
+msgid "Import cancelled. Nothing was copied."
+msgstr "已取消导入，未复制任何内容。"
+
+#: src/workbench_activity.cpp:316
+msgid "Importing files…"
+msgstr "正在导入文件…"
+
+#: src/workbench_activity.cpp:343
+#, c-format
+msgid "\"%s\" already exists in this folder."
+msgstr "此文件夹中已存在“%s”。"
+
+#: src/workbench_activity.cpp:346
+msgid "Keep Both gives the new copy a numbered name. Replace removes the existing file once the new one is in place."
+msgstr "“保留两者”会为新副本添加编号。“替换”会在新文件就位后移除原有文件。"
+
+#: src/workbench_activity.cpp:347
+msgid "Keep Both gives the new copy a numbered name. Nothing in the folder is replaced."
+msgstr "“保留两者”会为新副本添加编号，不会替换文件夹中的任何内容。"
+
+#: src/workbench_activity.cpp:348
+msgid "Keep Both"
+msgstr "保留两者"
+
+#: src/workbench_activity.cpp:348
+msgid "Skip"
+msgstr "跳过"
+
+#: src/workbench_activity.cpp:350
+msgid "Do this for the remaining conflicts"
+msgstr "将此选择应用于剩余冲突"
+
+#: src/workbench_activity.cpp:379
+msgid "Choose a folder inside this project."
+msgstr "请选择此项目内的文件夹。"
+
+#: src/workbench_activity.cpp:387
+msgid "Copy to Folder"
+msgstr "复制到文件夹"
+
+#: src/workbench_activity.cpp:391
+msgid "Cancel Copy"
+msgstr "取消复制"
+
+#: src/workbench_activity.cpp:391
+msgid "Copy Conflict"
+msgstr "复制冲突"
+
+#: src/workbench_activity.cpp:392
+msgid "Copy cancelled. Nothing was copied."
+msgstr "已取消复制，未复制任何内容。"
+
+#: src/workbench_activity.cpp:394
+msgid "Copying files…"
+msgstr "正在复制文件…"
+
+#: src/workbench_activity.cpp:410
+msgid "Move to Folder"
+msgstr "移动到文件夹"
+
+#: src/workbench_activity.cpp:416
+msgid "Already in this folder."
+msgstr "已位于此文件夹中。"
+
+#: src/workbench_activity.cpp:422
+msgid "Cancel Move"
+msgstr "取消移动"
+
+#: src/workbench_activity.cpp:422
+msgid "Move Conflict"
+msgstr "移动冲突"
+
+#: src/workbench_activity.cpp:423
+msgid "Move cancelled. Nothing was moved."
+msgstr "已取消移动，未移动任何内容。"
+
+#: src/workbench_activity.cpp:428
+msgid "Close it in the editor before moving it."
+msgstr "移动前请先在编辑器中关闭此文件。"
+
+#: src/workbench_activity.cpp:435
+msgid "Moving files…"
+msgstr "正在移动文件…"
+
+#: src/workbench_activity.cpp:447
+msgid "Changed while it was copied, so it stays at the old place too:"
+msgstr "以下文件在复制期间发生变化，因此也保留在原位置："
+
+#: src/workbench_activity.cpp:451
+msgid "Cancelled. Nothing of it was moved."
+msgstr "已取消，未移动此项中的任何内容。"
+
+#: src/workbench_activity.cpp:463
+#, c-format
+msgid "Moving item %zu of %zu…"
+msgstr "正在移动第 %zu 项，共 %zu 项…"
+
+#: src/workbench_activity.cpp:464
+#, c-format
+msgid "(%lld of %lld files copied to the other drive)"
+msgstr "（已向另一磁盘复制 %lld 个文件，共 %lld 个）"
+
+#: src/workbench_activity.cpp:474
+#, c-format
+msgid "\"%s\""
+msgstr "“%s”"
+
+#: src/workbench_activity.cpp:475
+#, c-format
+msgid "the %zu selected items"
+msgstr "选中的 %zu 项"
+
+#: src/workbench_activity.cpp:476
+#: src/workbench_home.cpp:404
+#, c-format
+msgid "How should %s be removed?"
+msgstr "如何移除%s？"
+
+#: src/workbench_activity.cpp:476
+msgid "Remove Files"
+msgstr "移除文件"
+
+#: src/workbench_activity.cpp:477
+msgid "Remove the registration only"
+msgstr "仅移除登记"
+
+#: src/workbench_activity.cpp:478
+msgid "The files stay in the project folder as ordinary files. Scans do not register them again."
+msgstr "文件会作为普通文件保留在项目文件夹中。扫描不会再次登记它们。"
+
+#: src/workbench_activity.cpp:479
+msgid "Move to the system Trash"
+msgstr "移至系统回收站"
+
+#: src/workbench_activity.cpp:479
+msgid "The files can be restored from the system Trash."
+msgstr "可以从系统回收站中还原这些文件。"
+
+#: src/workbench_activity.cpp:480
+#: src/workbench_history.cpp:22
+msgid "Permanently delete"
+msgstr "永久删除"
+
+#: src/workbench_activity.cpp:481
+msgid "Use this choice by default for files"
+msgstr "将此选项设为文件的默认移除方式"
+
+#: src/workbench_activity.cpp:484
+msgid "Remove Registration"
+msgstr "移除登记"
+
+#: src/workbench_activity.cpp:487
+#, c-format
+msgid "and %zu more"
+msgstr "以及另外 %zu 项"
+
+#: src/workbench_activity.cpp:489
+#, c-format
+msgid "Remove the registration of %zu assets?"
+msgstr "移除 %zu 项素材的登记？"
+
+#: src/workbench_activity.cpp:490
+#, c-format
+msgid "Move %s to the system Trash?"
+msgstr "将%s移至系统回收站？"
+
+#: src/workbench_activity.cpp:491
+#, c-format
+msgid "Permanently delete %s?"
+msgstr "永久删除%s？"
+
+#: src/workbench_activity.cpp:494
+msgid "The files stay where they are. Scans list them as ordinary files."
+msgstr "文件保留在原位置，扫描时将显示为普通文件。"
+
+#: src/workbench_activity.cpp:496
+#, c-format
+msgid "%zu registered assets will be removed with them."
+msgstr "同时会移除 %zu 项素材的登记。"
+
+#: src/workbench_activity.cpp:501
+msgid "Nothing was removed."
+msgstr "未移除任何内容。"
+
+#: src/workbench_activity.cpp:514
+msgid "Not removed."
+msgstr "未移除。"
+
+#: src/workbench_activity.cpp:514
+msgid "Nothing here is registered."
+msgstr "此处没有已登记的素材。"
+
+#: src/workbench_activity.cpp:532
+#, c-format
+msgid "%s: saved as %s"
+msgstr "%s：已保存为 %s"
+
+#: src/workbench_activity.cpp:536
+#, c-format
+msgid "%s: skipped, the folder already has one"
+msgstr "%s：已跳过，文件夹中已存在"
+
+#: src/workbench_activity.cpp:536
+msgid "skipped"
+msgstr "已跳过"
+
+#: src/workbench_activity.cpp:538
+msgid "failed"
+msgstr "失败"
+
+#: src/workbench_activity.cpp:543
+msgid "Import Results"
+msgstr "导入结果"
+
+#: src/workbench_activity.cpp:543
+#, c-format
+msgid "Imported %zu, skipped %zu, failed %zu."
+msgstr "已导入 %zu 项，跳过 %zu 项，失败 %zu 项。"
+
+#: src/workbench_activity.cpp:544
+#, c-format
+msgid "Copied %zu, skipped %zu, failed %zu."
+msgstr "已复制 %zu 项，跳过 %zu 项，失败 %zu 项。"
+
+#: src/workbench_activity.cpp:544
+msgid "Copy Results"
+msgstr "复制结果"
+
+#: src/workbench_activity.cpp:545
+msgid "Move Results"
+msgstr "移动结果"
+
+#: src/workbench_activity.cpp:545
+#, c-format
+msgid "Moved %zu, skipped %zu, failed %zu."
+msgstr "已移动 %zu 项，跳过 %zu 项，失败 %zu 项。"
+
+#: src/workbench_activity.cpp:546
+msgid "Remove Results"
+msgstr "移除结果"
+
+#: src/workbench_activity.cpp:546
+#, c-format
+msgid "Removed %zu, skipped %zu, failed %zu."
+msgstr "已移除 %zu 项，跳过 %zu 项，失败 %zu 项。"
+
+#: src/workbench_activity.cpp:638
+msgid "Folders"
+msgstr "文件夹"
+
+#: src/workbench_activity.cpp:646
+msgid "Up"
+msgstr "上一级"
+
+#: src/workbench_activity.cpp:651
+msgid "Filter by name"
+msgstr "按名称筛选"
+
+#: src/workbench_activity.cpp:663
+msgid "Modified"
+msgstr "修改时间"
+
+#: src/workbench_activity.cpp:691
+msgid "Copy To…"
+msgstr "复制到…"
+
+#: src/workbench_activity.cpp:692
+msgid "Move To…"
+msgstr "移动到…"
+
+#: src/workbench_activity.cpp:693
+#: src/workbench_home.cpp:1035
+msgid "Remove…"
+msgstr "移除…"
+
+#: src/workbench_activity.cpp:694
+msgid "History…"
+msgstr "历史记录…"
+
+#: src/workbench_activity.cpp:700
+msgid "Import Files…"
+msgstr "导入文件…"
+
+#: src/workbench_activity.cpp:701
+msgid "Import Files"
+msgstr "导入文件"
+
+#: src/workbench_activity.cpp:737
+#, c-format
+msgid "Scanning project files… The last complete scan found %lld files."
+msgstr "正在扫描项目文件…上次完整扫描找到 %lld 个文件。"
+
+#: src/workbench_activity.cpp:740
+#, c-format
+msgid "Showing the last complete scan, %lld files."
+msgstr "正在显示上次完整扫描的 %lld 个文件。"
+
+#: src/workbench_activity.cpp:741
+#, c-format
+msgid "The index could not be updated: %s"
+msgstr "无法更新索引：%s"
+
+#: src/workbench_activity.cpp:745
+msgid "(updating)"
+msgstr "（正在更新）"
+
+#: src/workbench_activity.cpp:746
+msgid "changes made outside are not being followed; rebuild the index to update it"
+msgstr "未监视外部更改；请重建索引以更新"
+
+#: src/workbench_activity.cpp:880
+#, c-format
+msgid "%zu interrupted file operations need checking. Open History to review them."
+msgstr "有 %zu 项中断的文件操作需要检查。请打开历史记录核查。"
+
+#: src/workbench_activity.cpp:881
+#, c-format
+msgid "Finished %zu interrupted file operations."
+msgstr "已完成 %zu 项中断的文件操作。"
+
+#: src/workbench_downloads_page.cpp:185
+msgid "Waiting to retry"
+msgstr "等待重试"
+
+#: src/workbench_downloads_page.cpp:206
+msgid "Network problem"
+msgstr "网络问题"
+
+#: src/workbench_downloads_page.cpp:207
+msgid "Sign-in needed"
+msgstr "需要登录"
+
+#: src/workbench_downloads_page.cpp:208
+msgid "Not available"
+msgstr "无法获取"
+
+#: src/workbench_downloads_page.cpp:209
+msgid "Unsupported address"
+msgstr "不支持的地址"
+
+#: src/workbench_downloads_page.cpp:210
+msgid "Disk full"
+msgstr "磁盘已满"
+
+#: src/workbench_downloads_page.cpp:211
+msgid "Tool problem"
+msgstr "工具问题"
+
+#: src/workbench_downloads_page.cpp:212
+msgid "Could not put into the project"
+msgstr "无法归档到项目"
+
+#: src/workbench_downloads_page.cpp:257
+msgid "Inbox"
+msgstr "收件箱"
+
+#: src/workbench_downloads_page.cpp:307
+#, c-format
+msgid "%s was downloaded into %s and registered. Open it in the editor?"
+msgstr "%s 已下载到 %s 并完成登记。是否在编辑器中打开？"
+
+#: src/workbench_downloads_page.cpp:311
+#, c-format
+msgid "%s was downloaded to the Inbox. Choose a project for it."
+msgstr "%s 已下载到收件箱，请为其选择项目。"
+
+#: src/workbench_downloads_page.cpp:326
+#, c-format
+msgid "Downloads — %s"
+msgstr "下载 — %s"
+
+#: src/workbench_downloads_page.cpp:346
+msgid "Progress"
+msgstr "进度"
+
+#: src/workbench_downloads_page.cpp:346
+msgid "Title"
+msgstr "标题"
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Attempts"
+msgstr "尝试次数"
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Problem"
+msgstr "问题"
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Remaining"
+msgstr "剩余时间"
+
+#: src/workbench_downloads_page.cpp:360
+msgid "Add Download…"
+msgstr "添加下载…"
+
+#: src/workbench_downloads_page.cpp:366
+msgid "Cancel Download"
+msgstr "取消下载"
+
+#: src/workbench_downloads_page.cpp:366
+msgid "Cancel this download and delete its file from the Inbox?"
+msgstr "取消此下载并从收件箱中删除对应文件？"
+
+#: src/workbench_downloads_page.cpp:368
+msgid "Delete the File"
+msgstr "删除文件"
+
+#: src/workbench_downloads_page.cpp:368
+msgid "Keep It"
+msgstr "保留文件"
+
+#: src/workbench_downloads_page.cpp:375
+msgid "Retry"
+msgstr "重试"
+
+#: src/workbench_downloads_page.cpp:378
+msgid "Choose Project…"
+msgstr "选择项目…"
+
+#: src/workbench_downloads_page.cpp:379
+msgid "Open Folder"
+msgstr "打开文件夹"
+
+#: src/workbench_downloads_page.cpp:411
+msgid "Another Aegisub window runs the downloads of this library. They are listed here, but start only there."
+msgstr "此资料库的下载由另一个 Aegisub 窗口运行。此处可查看任务，但任务只会在那个窗口中启动。"
+
+#: src/workbench_downloads_page.cpp:420
+msgid "Add Download"
+msgstr "添加下载"
+
+#: src/workbench_downloads_page.cpp:423
+msgid "Addresses, one on each line"
+msgstr "下载地址，每行一个"
+
+#: src/workbench_downloads_page.cpp:433
+msgid "Inbox (choose a project later)"
+msgstr "收件箱（稍后选择项目）"
+
+#: src/workbench_downloads_page.cpp:443
+msgid "Without an account"
+msgstr "不使用账号"
+
+#: src/workbench_downloads_page.cpp:452
+#: src/workbench_downloads_page.cpp:505
+msgid "By platform: video/<site>/"
+msgstr "按平台：video/<site>/"
+
+#: src/workbench_downloads_page.cpp:453
+#: src/workbench_downloads_page.cpp:506
+msgid "By series: video/<series>/"
+msgstr "按系列：video/<series>/"
+
+#: src/workbench_downloads_page.cpp:454
+#: src/workbench_downloads_page.cpp:507
+msgid "By episode: video/<series>/<episode>/"
+msgstr "按分集：video/<series>/<episode>/"
+
+#: src/workbench_downloads_page.cpp:458
+msgid "Account"
+msgstr "账号"
+
+#: src/workbench_downloads_page.cpp:458
+msgid "Put into"
+msgstr "保存到"
+
+#: src/workbench_downloads_page.cpp:459
+msgid "File name"
+msgstr "文件名"
+
+#: src/workbench_downloads_page.cpp:459
+msgid "Folder"
+msgstr "文件夹"
+
+#: src/workbench_downloads_page.cpp:464
+msgid "The file name may use {episode}, {title}, {site} and {id}. Without an account, only what the site offers to everyone is downloaded; a download with an account never goes on without it."
+msgstr "文件名可使用 {episode}、{title}、{site} 和 {id}。不使用账号时，只下载网站公开提供的内容；指定账号的下载不会在缺少该账号授权时继续。"
+
+#: src/workbench_downloads_page.cpp:500
+msgid "Create or open a project first."
+msgstr "请先创建或打开项目。"
+
+#: src/workbench_downloads_page.cpp:501
+#: src/workbench_downloads_page.cpp:508
+msgid "Choose Project"
+msgstr "选择项目"
+
+#: src/workbench_downloads_page.cpp:501
+msgid "Which project should the file go into?"
+msgstr "将此文件归档到哪个项目？"
+
+#: src/workbench_downloads_page.cpp:508
+msgid "Which folder of its video folder?"
+msgstr "放入该项目视频目录中的哪个文件夹？"
+
+#: src/workbench_downloads_page.cpp:534
+msgid "yt-dlp was not found, so downloads cannot start. Get it and choose it under Download Tools."
+msgstr "未找到 yt-dlp，无法开始下载。请先获取 yt-dlp，再在“下载工具”中选择它。"
+
+#: src/workbench_downloads_page.cpp:537
+msgid "FFmpeg was not found: videos whose picture and sound come separately cannot be joined."
+msgstr "未找到 FFmpeg：无法合并音视频分离的视频。"
+
+#: src/workbench_history.cpp:23
+msgid "Remove registration"
+msgstr "移除登记"
+
+#: src/workbench_history.cpp:24
+msgid "Undo rename"
+msgstr "撤销重命名"
+
+#: src/workbench_history.cpp:25
+msgid "Undo move"
+msgstr "撤销移动"
+
+#: src/workbench_history.cpp:26
+msgid "Restore from Trash"
+msgstr "从回收站还原"
+
+#: src/workbench_history.cpp:78
+msgid "Needs checking: compare both places, then mark it as checked."
+msgstr "需要检查：请对比两个位置，然后标记为已检查。"
+
+#: src/workbench_history.cpp:87
+#, c-format
+msgid " (%zu assets)"
+msgstr "（%zu 项素材）"
+
+#: src/workbench_history.cpp:89
+msgid "Can be undone"
+msgstr "可撤销"
+
+#: src/workbench_history.cpp:89
+msgid "Undone"
+msgstr "已撤销"
+
+#: src/workbench_history.cpp:92
+msgid "No file operations recorded yet."
+msgstr "尚无文件操作记录。"
+
+#: src/workbench_history.cpp:100
+#, c-format
+msgid "Rename \"%s\" back to \"%s\"?"
+msgstr "将“%s”重命名回“%s”？"
+
+#: src/workbench_history.cpp:102
+#, c-format
+msgid "Move \"%s\" back to \"%s\"?"
+msgstr "将“%s”移回“%s”？"
+
+#: src/workbench_history.cpp:103
+msgid "the project folder"
+msgstr "项目文件夹"
+
+#: src/workbench_history.cpp:104
+#, c-format
+msgid "Restore \"%s\" from the system Trash?"
+msgstr "从系统回收站中还原“%s”？"
+
+#: src/workbench_history.cpp:106
+msgid "Nothing that now has the old name is replaced."
+msgstr "不会替换当前已使用原名称的文件。"
+
+#: src/workbench_history.cpp:114
+#, c-format
+msgid "Restored %s from the system Trash."
+msgstr "已从系统回收站还原 %s。"
+
+#: src/workbench_history.cpp:115
+#, c-format
+msgid "Moved back to %s."
+msgstr "已移回 %s。"
+
+#: src/workbench_history.cpp:120
+msgid "File History"
+msgstr "文件历史记录"
+
+#: src/workbench_history.cpp:124
+msgid "Renames, moves on one volume and moves to the system Trash can be undone while the item is still where they left it. Permanent deletion cannot be undone."
+msgstr "重命名、同一磁盘内的移动和移至系统回收站操作，在文件仍处于操作后的位置时可以撤销。永久删除无法撤销。"
+
+#: src/workbench_history.cpp:131
+msgid "Operation"
+msgstr "操作"
+
+#: src/workbench_history.cpp:132
+msgid "Item"
+msgstr "条目"
+
+#: src/workbench_history.cpp:141
+msgid "Undo…"
+msgstr "撤销…"
+
+#: src/workbench_history.cpp:144
+msgid "Mark as Checked"
+msgstr "标记为已检查"
+
+#: src/workbench_history.cpp:150
+msgid "Marked as checked."
+msgstr "已标记为已检查。"
+
+#: src/workbench_home.cpp:209
+msgid "This folder is not available. If it was moved, use Locate Folder to choose where it is now."
+msgstr "此文件夹不可用。如果已移动，请使用“定位文件夹”选择当前位置。"
+
+#: src/workbench_home.cpp:306
+msgid "Registered at"
+msgstr "已登记位置"
+
+#: src/workbench_home.cpp:306
+msgid "This folder"
+msgstr "此文件夹"
+
+#: src/workbench_home.cpp:309
+#, c-format
+msgid "%s was registered at a folder that no longer holds it. Use this folder from now on?"
+msgstr "%s 原登记位置的文件夹中已不再包含该项目。今后使用此文件夹？"
+
+#: src/workbench_home.cpp:310
+msgid "Folder Moved"
+msgstr "文件夹已移动"
+
+#: src/workbench_home.cpp:312
+#: src/workbench_home.cpp:326
+#: src/workbench_home.cpp:327
+msgid "Use This Folder"
+msgstr "使用此文件夹"
+
+#: src/workbench_home.cpp:320
+#, c-format
+msgid "%s is also registered at another folder that still holds it. One of the two is a copy."
+msgstr "%s 也登记在另一个仍包含该项目的文件夹中。其中一份是副本。"
+
+#: src/workbench_home.cpp:321
+msgid "Same ID in Two Folders"
+msgstr "两个文件夹使用相同 ID"
+
+#: src/workbench_home.cpp:323
+msgid "Using this folder moves the registration, its tasks and its history here; the other folder stays on disk but is no longer managed."
+msgstr "使用此文件夹会将登记、任务和历史记录转移到此处；另一文件夹仍保留在磁盘上，但不再受工作台管理。"
+
+#: src/workbench_home.cpp:325
+msgid "A separate project gets a new ID and starts without tasks."
+msgstr "独立项目会获得新的 ID，且不继承任务。"
+
+#: src/workbench_home.cpp:326
+msgid "Make It a Separate Project"
+msgstr "设为独立项目"
+
+#: src/workbench_home.cpp:339
+#, c-format
+msgid "Where is %s now?"
+msgstr "%s 现在位于何处？"
+
+#: src/workbench_home.cpp:366
+#, c-format
+msgid "Episodes: %lld registered, %lld moved with the series, %lld not found, %lld also in another folder."
+msgstr "分集：%lld 个已登记，%lld 个随系列移动，%lld 个未找到，%lld 个也存在于其他文件夹中。"
+
+#: src/workbench_home.cpp:403
+msgid "Remove Project"
+msgstr "移除项目"
+
+#: src/workbench_home.cpp:403
+msgid "Remove Series"
+msgstr "移除系列"
+
+#: src/workbench_home.cpp:405
+msgid "Remove from this workbench only"
+msgstr "仅从此工作台移除"
+
+#: src/workbench_home.cpp:406
+msgid "The folder, its files and series membership stay. Unfinished tasks pause until it is registered again."
+msgstr "文件夹、文件及系列归属保持不变。未完成任务将暂停，直到重新登记。"
+
+#: src/workbench_home.cpp:407
+msgid "Move the project folder to the system Trash"
+msgstr "将项目文件夹移至系统回收站"
+
+#: src/workbench_home.cpp:408
+msgid "The folder can be restored from the system Trash. Unfinished tasks pause."
+msgstr "可以从系统回收站中还原此文件夹。未完成任务将暂停。"
+
+#: src/workbench_home.cpp:409
+msgid "Permanently delete the project folder"
+msgstr "永久删除项目文件夹"
+
+#: src/workbench_home.cpp:410
+msgid "Use this choice by default for projects"
+msgstr "将此选项设为项目的默认移除方式"
+
+#: src/workbench_home.cpp:442
+msgid "Close the open subtitles, audio or video from this folder before moving it."
+msgstr "移动前请先关闭此文件夹中已打开的字幕、音频或视频。"
+
+#: src/workbench_home.cpp:450
+#, c-format
+msgid "Move %s into"
+msgstr "将 %s 移动到"
+
+#: src/workbench_home.cpp:453
+#, c-format
+msgid "Move %s to %s?"
+msgstr "将 %s 移动到 %s？"
+
+#: src/workbench_home.cpp:454
+msgid "Move Folder"
+msgstr "移动文件夹"
+
+#: src/workbench_home.cpp:455
+#, c-format
+msgid "%lld files"
+msgstr "%lld 个文件"
+
+#: src/workbench_home.cpp:456
+#, c-format
+msgid "%zu episodes inside the series folder move with it."
+msgstr "系列文件夹内的 %zu 个分集将随之移动。"
+
+#: src/workbench_home.cpp:458
+msgid "The destination is on another drive. Every file is copied and checked first; the old folder is removed afterwards, except files that change while the move runs."
+msgstr "目标位于另一磁盘。将先复制并校验每个文件，再移除原文件夹；移动期间发生变化的文件会保留。"
+
+#: src/workbench_home.cpp:461
+msgid "Subtitles name media outside the folder, which stays where it is:"
+msgstr "字幕引用的以下媒体位于文件夹外，将保留在原位置："
+
+#: src/workbench_home.cpp:473
+msgid "Move cancelled. The folder stays where it was."
+msgstr "已取消移动，文件夹保留在原位置。"
+
+#: src/workbench_home.cpp:473
+#, c-format
+msgid "Moving %s…"
+msgstr "正在移动 %s…"
+
+#: src/workbench_home.cpp:476
+#, c-format
+msgid "Moving: %lld of %lld files copied to the other drive…"
+msgstr "正在移动：已向另一磁盘复制 %lld 个文件，共 %lld 个…"
+
+#: src/workbench_home.cpp:482
+#, c-format
+msgid "Moved to %s."
+msgstr "已移动到 %s。"
+
+#: src/workbench_home.cpp:484
+msgid "These changed during the move and stayed at the old place:"
+msgstr "以下文件在移动期间发生变化，已保留在原位置："
+
+#: src/workbench_home.cpp:496
+msgid "Wait for the running move, backup or restore to finish, or cancel it."
+msgstr "请等待正在进行的移动、备份或还原完成，或先将其取消。"
+
+#: src/workbench_home.cpp:535
+#, c-format
+msgid "Back Up %s"
+msgstr "备份 %s"
+
+#: src/workbench_home.cpp:538
+msgid "Full backup: the project's files, its settings, history and covers"
+msgstr "完整备份：项目文件、设置、历史记录和封面"
+
+#: src/workbench_home.cpp:540
+msgid "Include video files"
+msgstr "包含视频文件"
+
+#: src/workbench_home.cpp:542
+msgid "Light backup: settings, covers, subtitles and text only"
+msgstr "轻量备份：仅设置、封面、字幕和文本"
+
+#: src/workbench_home.cpp:551
+#: src/workbench_home.cpp:1004
+msgid "Back Up…"
+msgstr "备份…"
+
+#: src/workbench_home.cpp:560
+#, c-format
+msgid "%zu files, %s, go into the backup."
+msgstr "将备份 %zu 个文件，共 %s。"
+
+#: src/workbench_home.cpp:564
+msgid "video files"
+msgstr "视频文件"
+
+#: src/workbench_home.cpp:565
+msgid "files a light backup leaves out"
+msgstr "轻量备份不包含的文件"
+
+#: src/workbench_home.cpp:566
+msgid "automatic settings snapshots"
+msgstr "自动设置快照"
+
+#: src/workbench_home.cpp:567
+msgid "unfinished downloads and copies"
+msgstr "未完成的下载和复制"
+
+#: src/workbench_home.cpp:568
+msgid "links, which are not followed"
+msgstr "链接（不跟随链接）"
+
+#: src/workbench_home.cpp:569
+msgid "other projects inside the folder"
+msgstr "文件夹内的其他项目"
+
+#: src/workbench_home.cpp:570
+msgid "other workbench files"
+msgstr "其他工作台文件"
+
+#: src/workbench_home.cpp:572
+msgid "Left out:"
+msgstr "不包含："
+
+#: src/workbench_home.cpp:574
+#, c-format
+msgid "%s: %d, %s"
+msgstr "%s：%d 项，%s"
+
+#: src/workbench_home.cpp:575
+msgid "Media outside the project folder is not copied; the backup keeps only the reference to it. Account credentials are never in a backup."
+msgstr "不会复制项目文件夹外的媒体，备份仅保留其引用。备份不包含账号凭据。"
+
+#: src/workbench_home.cpp:577
+msgid "Subtitles open in the editor go in as last saved. Save them first to include your changes."
+msgstr "编辑器中打开的字幕将按上次保存的内容备份。请先保存以包含最新修改。"
+
+#: src/workbench_home.cpp:594
+msgid "Save the backup in"
+msgstr "将备份保存到"
+
+#: src/workbench_home.cpp:597
+#, c-format
+msgid "Backing up %s…"
+msgstr "正在备份 %s…"
+
+#: src/workbench_home.cpp:597
+msgid "Backup cancelled. Nothing was saved."
+msgstr "已取消备份，未保存任何内容。"
+
+#: src/workbench_home.cpp:600
+#, c-format
+msgid "Backing up: %s of %s…"
+msgstr "正在备份：%s / %s…"
+
+#: src/workbench_home.cpp:603
+#, c-format
+msgid "Backed up %lld files, %s, to %s. Every file was read back and checked."
+msgstr "已备份 %lld 个文件，共 %s，保存到 %s。所有文件均已回读并校验。"
+
+#: src/workbench_home.cpp:610
+#: src/workbench_home.cpp:616
+msgid "Restore Backup"
+msgstr "还原备份"
+
+#: src/workbench_home.cpp:610
+msgid "Workbench backups (*.zip)|*.zip"
+msgstr "工作台备份 (*.zip)|*.zip"
+
+#: src/workbench_home.cpp:616
+#, c-format
+msgid "Restore %s from its backup of %s?"
+msgstr "从 %s 的备份（%s）中还原？"
+
+#: src/workbench_home.cpp:618
+#, c-format
+msgid "%lld files, %s"
+msgstr "%lld 个文件，%s"
+
+#: src/workbench_home.cpp:619
+msgid "A light backup: media and other files are not in it."
+msgstr "这是轻量备份，不包含媒体及其他文件。"
+
+#: src/workbench_home.cpp:620
+msgid "Video files are not in it."
+msgstr "不包含视频文件。"
+
+#: src/workbench_home.cpp:621
+msgid "It is restored into a new folder you choose; nothing existing is replaced."
+msgstr "将还原到您选择的新文件夹，不会替换任何现有内容。"
+
+#: src/workbench_home.cpp:623
+msgid "Restoring with its own ID brings the project back as it was registered, for a folder that is gone. A separate copy gets a new ID and starts without tasks."
+msgstr "使用原 ID 还原可恢复原有登记，适用于原文件夹已不存在的情况；还原为独立副本会获得新的 ID，且不继承任务。"
+
+#: src/workbench_home.cpp:625
+#: src/workbench_home.cpp:629
+msgid "Restore as a Separate Copy"
+msgstr "还原为独立副本"
+
+#: src/workbench_home.cpp:625
+msgid "Restore with Its Own ID"
+msgstr "使用原 ID 还原"
+
+#: src/workbench_home.cpp:635
+msgid "Restore into"
+msgstr "还原到"
+
+#: src/workbench_home.cpp:644
+msgid "Restore cancelled. Nothing was restored."
+msgstr "已取消还原，未还原任何内容。"
+
+#: src/workbench_home.cpp:644
+#, c-format
+msgid "Restoring %s…"
+msgstr "正在还原 %s…"
+
+#: src/workbench_home.cpp:647
+#, c-format
+msgid "Restoring: %s of %s…"
+msgstr "正在还原：%s / %s…"
+
+#: src/workbench_home.cpp:652
+#, c-format
+msgid "Restored to %s. Every file was checked against the backup."
+msgstr "已还原到 %s。所有文件均已与备份校验。"
+
+#: src/workbench_home.cpp:657
+#: src/workbench_home.cpp:936
+msgid "Library Backups"
+msgstr "资料库备份"
+
+#: src/workbench_home.cpp:660
+msgid "The library records where projects are, their tasks, downloads and accounts. It is backed up at the first start of each day, and the newest 7 of those are kept. Credentials are never in a backup: after a restore, accounts are checked or authorized again."
+msgstr "资料库记录项目位置、任务、下载和账号。每天首次启动时自动备份，保留最近 7 份每日备份。备份不包含凭据：还原后需重新检查或授权账号。"
+
+#: src/workbench_home.cpp:667
+msgid "Made"
+msgstr "创建时间"
+
+#: src/workbench_home.cpp:668
+msgid "Kind"
+msgstr "类型"
+
+#: src/workbench_home.cpp:674
+msgid "Back Up Now"
+msgstr "立即备份"
+
+#: src/workbench_home.cpp:675
+msgid "Restore Selected…"
+msgstr "还原所选备份…"
+
+#: src/workbench_home.cpp:687
+msgid "Daily"
+msgstr "每日自动备份"
+
+#: src/workbench_home.cpp:687
+msgid "Made by hand"
+msgstr "手动备份"
+
+#: src/workbench_home.cpp:688
+msgid "Before a restore"
+msgstr "还原前备份"
+
+#: src/workbench_home.cpp:688
+msgid "Before an upgrade"
+msgstr "升级前备份"
+
+#: src/workbench_home.cpp:706
+#, c-format
+msgid "Backed up to %s."
+msgstr "已备份到 %s。"
+
+#: src/workbench_home.cpp:713
+#, c-format
+msgid "Replace the library with its backup of %s?"
+msgstr "使用 %s 的备份替换当前资料库？"
+
+#: src/workbench_home.cpp:714
+msgid "Restore Library"
+msgstr "还原资料库"
+
+#: src/workbench_home.cpp:715
+msgid "The library as it is now is backed up first. Downloads stop; projects registered since the backup are no longer listed until they are registered again; accounts must be checked again."
+msgstr "将先备份当前资料库。下载会停止；备份之后登记的项目将不再显示，直到重新登记；账号需要重新检查。"
+
+#: src/workbench_home.cpp:717
+msgid "Restore"
+msgstr "还原"
+
+#: src/workbench_home.cpp:727
+msgid "The library was restored. Check the accounts before downloading with them."
+msgstr "资料库已还原。请先检查账号，再使用账号下载。"
+
+#: src/workbench_home.cpp:933
+#: src/workbench_tool_settings.cpp:69
+#: src/workbench_tool_settings.cpp:76
+msgid "Download Tools"
+msgstr "下载工具"
+
+#: src/workbench_home.cpp:934
+msgid "Search…"
+msgstr "搜索…"
+
+#: src/workbench_home.cpp:935
+msgid "Restore Backup…"
+msgstr "还原备份…"
+
+#: src/workbench_home.cpp:1002
+msgid "Move Folder…"
+msgstr "移动文件夹…"
+
+#: src/workbench_home.cpp:1006
+msgid "Cancelling…"
+msgstr "正在取消…"
+
+#: src/workbench_home.cpp:1037
+msgid "Locate Folder…"
+msgstr "定位文件夹…"
+
+#: src/workbench_removal.cpp:47
+msgid "Continue…"
+msgstr "继续…"
+
+#: src/workbench_search.cpp:26
+msgid "Download task"
+msgstr "下载任务"
+
+#: src/workbench_search.cpp:26
+msgid "Registration task"
+msgstr "登记任务"
+
+#: src/workbench_search.cpp:27
+msgid "File"
+msgstr "文件"
+
+#: src/workbench_search.cpp:69
+#: src/workbench_search.cpp:110
+msgid "Searching…"
+msgstr "正在搜索…"
+
+#: src/workbench_search.cpp:85
+msgid "(offline)"
+msgstr "（离线）"
+
+#: src/workbench_search.cpp:92
+msgid "Nothing matches."
+msgstr "没有匹配结果。"
+
+#: src/workbench_search.cpp:92
+#, c-format
+msgid "Showing %zu results from %d."
+msgstr "显示 %zu 条结果，起始位置为第 %d 项。"
+
+#: src/workbench_search.cpp:95
+#, c-format
+msgid "Files of %lld projects are not searched because they have not been scanned yet."
+msgstr "有 %lld 个项目尚未扫描，其文件未纳入搜索。"
+
+#: src/workbench_search.cpp:98
+#, c-format
+msgid "%lld project folders are offline; their files are from the last scan."
+msgstr "有 %lld 个项目文件夹离线，其文件来自上次扫描。"
+
+#: src/workbench_search.cpp:117
+msgid "Search Projects, Tasks and Files"
+msgstr "搜索项目、任务和文件"
+
+#: src/workbench_search.cpp:124
+msgid "Names, details, tasks and file names"
+msgstr "名称、详情、任务和文件名"
+
+#: src/workbench_search.cpp:128
+msgid "Projects"
+msgstr "项目"
+
+#: src/workbench_search.cpp:128
+msgid "Tasks"
+msgstr "任务"
+
+#: src/workbench_search.cpp:132
+msgid "File contents are not searched."
+msgstr "不搜索文件内容。"
+
+#: src/workbench_search.cpp:136
+msgid "Type"
+msgstr "类型"
+
+#: src/workbench_search.cpp:138
+msgid "Where"
+msgstr "位置"
+
+#: src/workbench_tool_settings.cpp:44
+#, c-format
+msgid "%s %s — %s%s"
+msgstr "%s %s — %s%s"
+
+#: src/workbench_tool_settings.cpp:45
+msgid " (chosen)"
+msgstr "（手动选择）"
+
+#: src/workbench_tool_settings.cpp:46
+#, c-format
+msgid "%s: not usable. %s"
+msgstr "%s：不可用。%s"
+
+#: src/workbench_tool_settings.cpp:57
+msgid "JavaScript runtime"
+msgstr "JavaScript 运行时"
+
+#: src/workbench_tool_settings.cpp:63
+msgid "Choose the program"
+msgstr "选择程序"
+
+#: src/workbench_tool_settings.cpp:80
+msgid "Downloads use yt-dlp, FFmpeg and, for YouTube, a JavaScript runtime installed on this computer. The workbench looks for them on the search path or uses the programs you choose here. It does not install or update them: get them from their official pages below."
+msgstr "下载需要此计算机上安装的 yt-dlp 和 FFmpeg；下载 YouTube 还需要 JavaScript 运行时。工作台会从系统搜索路径中查找，或使用在此选择的程序。工作台不会安装或更新这些工具，请通过下方的官方网站获取。"
+
+#: src/workbench_tool_settings.cpp:93
+msgid "Choose…"
+msgstr "选择…"
+
+#: src/workbench_tool_settings.cpp:97
+msgid "Use Search Path"
+msgstr "使用系统搜索路径"
+
+#: src/workbench_tool_settings.cpp:107
+msgid "Get yt-dlp (version 2025.11.12 or newer)"
+msgstr "获取 yt-dlp（2025.11.12 或更新版本）"
+
+#: src/workbench_tool_settings.cpp:108
+msgid "Get FFmpeg with ffprobe (both in one folder)"
+msgstr "获取 FFmpeg 及 ffprobe（需位于同一文件夹）"
+
+#: src/workbench_tool_settings.cpp:109
+msgid "Get a JavaScript runtime for YouTube (Deno is recommended)"
+msgstr "获取 YouTube 所需的 JavaScript 运行时（推荐 Deno）"
+
+#: src/workbench_tool_settings.cpp:112
+msgid "Check Again"
+msgstr "重新检查"

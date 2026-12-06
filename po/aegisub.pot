@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Aegisub 3.5.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-07-26 14:45+0200\n"
+"POT-Creation-Date: 2026-12-06 23:32+0800\n"
 "PO-Revision-Date: 2005-2014-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7304,4 +7304,2466 @@ msgstr ""
 
 #: ../packages/desktop/aegisub.metainfo.xml.in.in:51
 msgid "Audio timing"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:43
+msgid "No authorization"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:45
+msgid "Not checked"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:46
+msgid "Signed in"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:47
+msgid "Expired"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:48
+msgid "Cleared"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:49
+msgid "Needs authorization again"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:57
+msgid ""
+"yt-dlp is needed to read a browser. Choose it under Download Tools, or "
+"import a cookie file instead."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:58
+msgid ""
+"No cookies were found in this browser profile or container. Check that you "
+"chose the profile you signed in with."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:59
+msgid ""
+"The browser keeps its cookie database locked. Close the browser yourself and "
+"read again, or import a cookie file."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:60
+msgid ""
+"The browser's cookies could not be decrypted. Newer Chrome and Edge on "
+"Windows protect them; use Firefox or import a cookie file."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:61
+msgid ""
+"Some cookies could not be decrypted, so the site's sign-in may be "
+"incomplete. Nothing was kept. Read again, use another browser or import a "
+"cookie file."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:62
+msgid ""
+"This profile has no cookies for the site. Sign in to the site in this "
+"browser profile first."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:63
+msgid "Reading the browser failed."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:64
+msgid "Reading the browser was cancelled."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:103
+msgid "Cookie file"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:104
+msgid "Remembered"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:104
+msgid "This session"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:111
+#, c-format
+msgid "%zu cookies: %s"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:112
+msgid "(no sign-in cookie)"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:125
+#: src/workbench_accounts_page.cpp:133
+msgid "New Account"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:125
+msgid "Which site is the account for?"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:133
+msgid "A name to tell this account apart, such as the account's user name"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:134
+#, c-format
+msgid "My %s account"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:138
+msgid ""
+"Account added. Import a cookie file or read a browser profile to authorize "
+"it."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:143
+msgid "Account name"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:143
+msgid "Rename Account"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:152
+msgid "Remember in the system keychain"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:153
+msgid "Use for this session only"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:154
+msgid ""
+"How should this authorization be kept? A remembered one stays in the system "
+"keychain until you clear it; a session one is forgotten when Aegisub closes."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:155
+#: src/workbench_accounts_page.cpp:171
+msgid "Keep Authorization"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:170
+msgid ""
+"The authorization could not be saved in the system keychain, so it was not "
+"remembered."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:172
+msgid "Use it for this session only instead?"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:173
+msgid "Use for This Session"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:180
+msgid ""
+"Authorization saved. It is checked with the site before the first download "
+"that uses it."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:181
+msgid ""
+"Authorization saved, but it has no sign-in cookie of the site. Sign in to "
+"the site and authorize again if downloads need the account."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:185
+#: src/workbench_accounts_page.cpp:235
+msgid "Choose an account first."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:188
+#: src/workbench_activity.cpp:638
+msgid "All files"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:188
+msgid "Cookie files"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:188
+msgid "Import Cookie File"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:209
+#, c-format
+msgid ""
+"The file has no current cookies for %s (%zu for other sites, %zu expired)."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:218
+#, c-format
+msgid "yt-dlp will read the cookies of every site in the profile %s."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:220
+#: src/workbench_accounts_page.cpp:259
+msgid "Read Browser Cookies"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:221
+#, c-format
+msgid ""
+"Only the cookies of %s are kept. The read happens without network access in "
+"a private temporary folder, and the cookies of other sites are deleted as "
+"soon as it ends. If you do not want the whole profile read, import a cookie "
+"file of the site instead."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:224
+msgid "Import a File Instead"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:224
+msgid "Read Cookies"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:225
+msgid "Do not ask again for this browser profile"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:244
+msgid "Reading the browser profile…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:257
+msgid ""
+"The temporary export could not be removed yet; it is removed at the next "
+"start."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:272
+msgid "Clear Authorization"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:272
+#, c-format
+msgid "Clear the authorization of %s?"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:274
+msgid ""
+"The saved cookies are deleted from this computer at once. This does not sign "
+"the account out on the site."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:276
+#, c-format
+msgid ""
+"%zu unfinished tasks use this account and will wait for a new authorization:"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:284
+msgid "Authorization cleared."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:285
+msgid ""
+"Authorization cleared and no longer used, but removing it from the keychain "
+"failed. Use Retry Cleanup."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:291
+msgid "Delete Account"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:291
+#, c-format
+msgid "Delete the account %s?"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:293
+msgid ""
+"Its authorization is cleared too. Tasks that use the account must be "
+"finished or cancelled first."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:298
+msgid "Account deleted."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:303
+msgid "Choose an authorized account first."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:306
+msgid "Checking with the site…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:318
+msgid "The site confirms the sign-in."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:319
+msgid ""
+"The site says this authorization is not signed in. Authorize the account "
+"again."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:320
+msgid "The sign-in could not be confirmed."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:326
+#: src/workbench_accounts_page.cpp:336
+msgid "Browser Permissions"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:326
+msgid "Reading a browser asks first for every profile."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:335
+msgid ""
+"These browser profiles are read without asking. Select those that should ask "
+"again."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:346
+#: src/workbench_home.cpp:932
+msgid "Accounts"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:350
+msgid ""
+"Accounts let downloads use your sign-in on a site. Only the site's cookies "
+"are kept, never shown and never written in plain text."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:356
+msgid "Kept"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:356
+msgid "Site"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:356
+msgid "Source"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:357
+msgid "Checked"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:357
+msgid "Covers"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:357
+#: src/workbench_downloads_page.cpp:346
+msgid "State"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:360
+msgid ""
+"Removing an old or cleared authorization from the keychain failed. It is no "
+"longer used, and removing it is tried again."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:374
+msgid "New Account…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:375
+msgid "Rename…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:376
+msgid "Import Cookie File…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:377
+msgid "Read from Browser…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:378
+msgid "Check Sign-in"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:379
+msgid "Clear Authorization…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:380
+msgid "Delete…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:381
+msgid "Retry Cleanup"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:387
+#, c-format
+msgid "%lld authorizations still could not be removed."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:388
+msgid "Old authorizations removed."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:392
+msgid "Browser Permissions…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:393
+#: src/workbench_downloads_page.cpp:388
+msgid "Download Tools…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:417
+msgid "Read from Browser"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:420
+#, c-format
+msgid ""
+"1. Open the %s sign-in page in the browser and profile below, and sign in "
+"there yourself.\n"
+"2. Choose that browser and profile here, then click Read Authorization."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:432
+msgid "Other Folder…"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:436
+msgid "Firefox container name, if any"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:461
+msgid "Choose the browser profile folder"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:467
+msgid "Browser"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:469
+msgid "Profile"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:474
+msgid "Container"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:476
+msgid "Keyring"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:479
+#, c-format
+msgid "Open %s Sign-in Page"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:483
+msgid ""
+"The sign-in page opens in your default browser. If that is not the browser "
+"chosen above, open the page there yourself. Aegisub never closes your "
+"browser."
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:488
+msgid "Read Authorization"
+msgstr ""
+
+#: src/workbench_accounts_page.cpp:495
+msgid "Choose the browser profile to read."
+msgstr ""
+
+#: src/workbench_activity.cpp:52
+#: src/workbench_downloads_page.cpp:185
+msgid "Queued"
+msgstr ""
+
+#: src/workbench_activity.cpp:53
+#: src/workbench_downloads_page.cpp:198
+msgid "Paused until the project is registered again"
+msgstr ""
+
+#: src/workbench_activity.cpp:54
+#: src/workbench_downloads_page.cpp:192
+msgid "Registering"
+msgstr ""
+
+#: src/workbench_activity.cpp:55
+#: src/workbench_downloads_page.cpp:186
+msgid "Checking"
+msgstr ""
+
+#: src/workbench_activity.cpp:56
+#: src/workbench_downloads_page.cpp:187
+msgid "Downloading"
+msgstr ""
+
+#: src/workbench_activity.cpp:57
+#: src/workbench_downloads_page.cpp:188
+#: src/workbench_downloads_page.cpp:274
+msgid "Processing"
+msgstr ""
+
+#: src/workbench_activity.cpp:58
+#: src/workbench_downloads_page.cpp:189
+msgid "Verifying"
+msgstr ""
+
+#: src/workbench_activity.cpp:59
+#: src/workbench_downloads_page.cpp:190
+msgid "Downloaded, waiting for a project"
+msgstr ""
+
+#: src/workbench_activity.cpp:60
+#: src/workbench_downloads_page.cpp:191
+msgid "Putting into the project"
+msgstr ""
+
+#: src/workbench_activity.cpp:61
+#: src/workbench_downloads_page.cpp:195
+#: src/workbench_downloads_page.cpp:212
+msgid "Failed"
+msgstr ""
+
+#: src/workbench_activity.cpp:62
+#: src/workbench_downloads_page.cpp:197
+#: src/workbench_history.cpp:75
+msgid "Interrupted"
+msgstr ""
+
+#: src/workbench_activity.cpp:63
+#: src/workbench_downloads_page.cpp:194
+msgid "Needs attention"
+msgstr ""
+
+#: src/workbench_activity.cpp:64
+#: src/workbench_downloads_page.cpp:196
+msgid "Cancelled"
+msgstr ""
+
+#: src/workbench_activity.cpp:65
+#: src/workbench_downloads_page.cpp:193
+#: src/workbench_metadata.cpp:19
+msgid "Completed"
+msgstr ""
+
+#: src/workbench_activity.cpp:66
+msgid "Awaiting verification"
+msgstr ""
+
+#: src/workbench_activity.cpp:67
+msgid "Verified in project"
+msgstr ""
+
+#: src/workbench_activity.cpp:68
+msgid "Registered"
+msgstr ""
+
+#: src/workbench_activity.cpp:69
+msgid "Registration removed"
+msgstr ""
+
+#: src/workbench_activity.cpp:147
+msgid "Operation stopped."
+msgstr ""
+
+#: src/workbench_activity.cpp:213
+msgid "Choose a project on the home page to view its files."
+msgstr ""
+
+#: src/workbench_activity.cpp:237
+#, c-format
+msgid "%zu folders, %zu files"
+msgstr ""
+
+#: src/workbench_activity.cpp:238
+#, c-format
+msgid " (filtered from %zu)"
+msgstr ""
+
+#: src/workbench_activity.cpp:285
+msgid "New name:"
+msgstr ""
+
+#: src/workbench_activity.cpp:285
+#: src/workbench_activity.cpp:690
+#: src/workbench_history.cpp:19
+msgid "Rename"
+msgstr ""
+
+#: src/workbench_activity.cpp:291
+#, c-format
+msgid "Renamed to %s."
+msgstr ""
+
+#: src/workbench_activity.cpp:296
+msgid "Folder name:"
+msgstr ""
+
+#: src/workbench_activity.cpp:296
+#: src/workbench_activity.cpp:689
+msgid "New Folder"
+msgstr ""
+
+#: src/workbench_activity.cpp:301
+#, c-format
+msgid "Created %s."
+msgstr ""
+
+#: src/workbench_activity.cpp:311
+msgid "Cancel Import"
+msgstr ""
+
+#: src/workbench_activity.cpp:311
+msgid "Import Conflict"
+msgstr ""
+
+#: src/workbench_activity.cpp:312
+msgid "Import cancelled. Nothing was copied."
+msgstr ""
+
+#: src/workbench_activity.cpp:316
+msgid "Importing files…"
+msgstr ""
+
+#: src/workbench_activity.cpp:343
+#, c-format
+msgid "\"%s\" already exists in this folder."
+msgstr ""
+
+#: src/workbench_activity.cpp:346
+msgid ""
+"Keep Both gives the new copy a numbered name. Replace removes the existing "
+"file once the new one is in place."
+msgstr ""
+
+#: src/workbench_activity.cpp:347
+msgid ""
+"Keep Both gives the new copy a numbered name. Nothing in the folder is "
+"replaced."
+msgstr ""
+
+#: src/workbench_activity.cpp:348
+msgid "Keep Both"
+msgstr ""
+
+#: src/workbench_activity.cpp:348
+msgid "Skip"
+msgstr ""
+
+#: src/workbench_activity.cpp:350
+msgid "Do this for the remaining conflicts"
+msgstr ""
+
+#: src/workbench_activity.cpp:379
+msgid "Choose a folder inside this project."
+msgstr ""
+
+#: src/workbench_activity.cpp:387
+msgid "Copy to Folder"
+msgstr ""
+
+#: src/workbench_activity.cpp:391
+msgid "Cancel Copy"
+msgstr ""
+
+#: src/workbench_activity.cpp:391
+msgid "Copy Conflict"
+msgstr ""
+
+#: src/workbench_activity.cpp:392
+msgid "Copy cancelled. Nothing was copied."
+msgstr ""
+
+#: src/workbench_activity.cpp:394
+msgid "Copying files…"
+msgstr ""
+
+#: src/workbench_activity.cpp:410
+msgid "Move to Folder"
+msgstr ""
+
+#: src/workbench_activity.cpp:416
+msgid "Already in this folder."
+msgstr ""
+
+#: src/workbench_activity.cpp:422
+msgid "Cancel Move"
+msgstr ""
+
+#: src/workbench_activity.cpp:422
+msgid "Move Conflict"
+msgstr ""
+
+#: src/workbench_activity.cpp:423
+msgid "Move cancelled. Nothing was moved."
+msgstr ""
+
+#: src/workbench_activity.cpp:428
+msgid "Close it in the editor before moving it."
+msgstr ""
+
+#: src/workbench_activity.cpp:435
+msgid "Moving files…"
+msgstr ""
+
+#: src/workbench_activity.cpp:447
+msgid "Changed while it was copied, so it stays at the old place too:"
+msgstr ""
+
+#: src/workbench_activity.cpp:451
+msgid "Cancelled. Nothing of it was moved."
+msgstr ""
+
+#: src/workbench_activity.cpp:463
+#, c-format
+msgid "Moving item %zu of %zu…"
+msgstr ""
+
+#: src/workbench_activity.cpp:464
+#, c-format
+msgid "(%lld of %lld files copied to the other drive)"
+msgstr ""
+
+#: src/workbench_activity.cpp:474
+#, c-format
+msgid "\"%s\""
+msgstr ""
+
+#: src/workbench_activity.cpp:475
+#, c-format
+msgid "the %zu selected items"
+msgstr ""
+
+#: src/workbench_activity.cpp:476
+#: src/workbench_home.cpp:404
+#, c-format
+msgid "How should %s be removed?"
+msgstr ""
+
+#: src/workbench_activity.cpp:476
+msgid "Remove Files"
+msgstr ""
+
+#: src/workbench_activity.cpp:477
+msgid "Remove the registration only"
+msgstr ""
+
+#: src/workbench_activity.cpp:478
+msgid ""
+"The files stay in the project folder as ordinary files. Scans do not "
+"register them again."
+msgstr ""
+
+#: src/workbench_activity.cpp:479
+msgid "Move to the system Trash"
+msgstr ""
+
+#: src/workbench_activity.cpp:479
+msgid "The files can be restored from the system Trash."
+msgstr ""
+
+#: src/workbench_activity.cpp:480
+#: src/workbench_activity.cpp:497
+#: src/workbench_home.cpp:409
+#: src/workbench_home.cpp:760
+msgid "Permanent deletion is irreversible."
+msgstr ""
+
+#: src/workbench_activity.cpp:480
+#: src/workbench_history.cpp:22
+msgid "Permanently delete"
+msgstr ""
+
+#: src/workbench_activity.cpp:481
+msgid "Use this choice by default for files"
+msgstr ""
+
+#: src/workbench_activity.cpp:484
+#: src/workbench_history.cpp:21
+#: src/workbench_home.cpp:741
+msgid "Move to Trash"
+msgstr ""
+
+#: src/workbench_activity.cpp:484
+#: src/workbench_home.cpp:741
+msgid "Permanently Delete"
+msgstr ""
+
+#: src/workbench_activity.cpp:484
+msgid "Remove Registration"
+msgstr ""
+
+#: src/workbench_activity.cpp:487
+#, c-format
+msgid "and %zu more"
+msgstr ""
+
+#: src/workbench_activity.cpp:489
+#, c-format
+msgid "Remove the registration of %zu assets?"
+msgstr ""
+
+#: src/workbench_activity.cpp:490
+#, c-format
+msgid "Move %s to the system Trash?"
+msgstr ""
+
+#: src/workbench_activity.cpp:491
+#, c-format
+msgid "Permanently delete %s?"
+msgstr ""
+
+#: src/workbench_activity.cpp:494
+msgid "The files stay where they are. Scans list them as ordinary files."
+msgstr ""
+
+#: src/workbench_activity.cpp:496
+#, c-format
+msgid "%zu registered assets will be removed with them."
+msgstr ""
+
+#: src/workbench_activity.cpp:501
+msgid "Nothing was removed."
+msgstr ""
+
+#: src/workbench_activity.cpp:514
+msgid "Not removed."
+msgstr ""
+
+#: src/workbench_activity.cpp:514
+msgid "Nothing here is registered."
+msgstr ""
+
+#: src/workbench_activity.cpp:532
+#, c-format
+msgid "%s: saved as %s"
+msgstr ""
+
+#: src/workbench_activity.cpp:536
+#, c-format
+msgid "%s: skipped, the folder already has one"
+msgstr ""
+
+#: src/workbench_activity.cpp:536
+msgid "skipped"
+msgstr ""
+
+#: src/workbench_activity.cpp:538
+msgid "failed"
+msgstr ""
+
+#: src/workbench_activity.cpp:543
+msgid "Import Results"
+msgstr ""
+
+#: src/workbench_activity.cpp:543
+#, c-format
+msgid "Imported %zu, skipped %zu, failed %zu."
+msgstr ""
+
+#: src/workbench_activity.cpp:544
+#, c-format
+msgid "Copied %zu, skipped %zu, failed %zu."
+msgstr ""
+
+#: src/workbench_activity.cpp:544
+msgid "Copy Results"
+msgstr ""
+
+#: src/workbench_activity.cpp:545
+msgid "Move Results"
+msgstr ""
+
+#: src/workbench_activity.cpp:545
+#, c-format
+msgid "Moved %zu, skipped %zu, failed %zu."
+msgstr ""
+
+#: src/workbench_activity.cpp:546
+msgid "Remove Results"
+msgstr ""
+
+#: src/workbench_activity.cpp:546
+#, c-format
+msgid "Removed %zu, skipped %zu, failed %zu."
+msgstr ""
+
+#: src/workbench_activity.cpp:594
+msgid "No download tasks."
+msgstr ""
+
+#: src/workbench_activity.cpp:638
+msgid "Folders"
+msgstr ""
+
+#: src/workbench_activity.cpp:638
+#: src/workbench_activity.cpp:938
+msgid "Recent files"
+msgstr ""
+
+#: src/workbench_activity.cpp:638
+#: src/workbench_activity.cpp:938
+msgid "Subtitle files"
+msgstr ""
+
+#: src/workbench_activity.cpp:638
+#: src/workbench_activity.cpp:938
+msgid "Video files"
+msgstr ""
+
+#: src/workbench_activity.cpp:646
+msgid "Up"
+msgstr ""
+
+#: src/workbench_activity.cpp:651
+msgid "Filter by name"
+msgstr ""
+
+#: src/workbench_activity.cpp:663
+msgid "Modified"
+msgstr ""
+
+#: src/workbench_activity.cpp:687
+#: src/workbench_activity.cpp:825
+#: src/workbench_home.cpp:992
+#: src/workbench_search.cpp:144
+msgid "Previous"
+msgstr ""
+
+#: src/workbench_activity.cpp:688
+#: src/workbench_activity.cpp:826
+#: src/workbench_home.cpp:993
+#: src/workbench_search.cpp:146
+msgid "Next"
+msgstr ""
+
+#: src/workbench_activity.cpp:691
+msgid "Copy To…"
+msgstr ""
+
+#: src/workbench_activity.cpp:692
+msgid "Move To…"
+msgstr ""
+
+#: src/workbench_activity.cpp:693
+#: src/workbench_home.cpp:1035
+msgid "Remove…"
+msgstr ""
+
+#: src/workbench_activity.cpp:694
+msgid "History…"
+msgstr ""
+
+#: src/workbench_activity.cpp:700
+msgid "Import Files…"
+msgstr ""
+
+#: src/workbench_activity.cpp:701
+msgid "Import Files"
+msgstr ""
+
+#: src/workbench_activity.cpp:707
+msgid "Rebuild File Index"
+msgstr ""
+
+#: src/workbench_activity.cpp:714
+msgid "Queue Selected Files for Registration"
+msgstr ""
+
+#: src/workbench_activity.cpp:719
+msgid "Verifying selected files…"
+msgstr ""
+
+#: src/workbench_activity.cpp:724
+#: src/workbench_downloads_page.cpp:333
+#: src/workbench_downloads_page.cpp:386
+msgid "Open in Editor"
+msgstr ""
+
+#: src/workbench_activity.cpp:725
+msgid "Open in Independent Editor"
+msgstr ""
+
+#: src/workbench_activity.cpp:726
+msgid "Open Containing Folder"
+msgstr ""
+
+#: src/workbench_activity.cpp:737
+#, c-format
+msgid "Scanning project files… The last complete scan found %lld files."
+msgstr ""
+
+#: src/workbench_activity.cpp:738
+msgid "Scanning project files…"
+msgstr ""
+
+#: src/workbench_activity.cpp:740
+#, c-format
+msgid "Showing the last complete scan, %lld files."
+msgstr ""
+
+#: src/workbench_activity.cpp:740
+#: src/workbench_activity.cpp:742
+msgid "This project has not been scanned yet."
+msgstr ""
+
+#: src/workbench_activity.cpp:741
+#, c-format
+msgid "The index could not be updated: %s"
+msgstr ""
+
+#: src/workbench_activity.cpp:744
+#, c-format
+msgid "%lld indexed files"
+msgstr ""
+
+#: src/workbench_activity.cpp:745
+msgid "(updating)"
+msgstr ""
+
+#: src/workbench_activity.cpp:746
+msgid ""
+"changes made outside are not being followed; rebuild the index to update it"
+msgstr ""
+
+#: src/workbench_activity.cpp:817
+#: src/workbench_activity.cpp:940
+msgid "Download Tasks"
+msgstr ""
+
+#: src/workbench_activity.cpp:817
+#: src/workbench_activity.cpp:947
+#: src/workbench_activity.cpp:955
+#: src/workbench_home.cpp:111
+#: src/workbench_home.cpp:1031
+msgid "Registration Tasks"
+msgstr ""
+
+#: src/workbench_activity.cpp:827
+msgid "Run or Check Registration"
+msgstr ""
+
+#: src/workbench_activity.cpp:828
+msgid "Checking registration…"
+msgstr ""
+
+#: src/workbench_activity.cpp:832
+msgid "Cancel Task"
+msgstr ""
+
+#: src/workbench_activity.cpp:842
+msgid "Previous Files"
+msgstr ""
+
+#: src/workbench_activity.cpp:843
+msgid "Next Files"
+msgstr ""
+
+#: src/workbench_activity.cpp:880
+#, c-format
+msgid ""
+"%zu interrupted file operations need checking. Open History to review them."
+msgstr ""
+
+#: src/workbench_activity.cpp:881
+#, c-format
+msgid "Finished %zu interrupted file operations."
+msgstr ""
+
+#: src/workbench_activity.cpp:893
+msgid "Owner"
+msgstr ""
+
+#: src/workbench_activity.cpp:897
+msgid "No status suggestion."
+msgstr ""
+
+#: src/workbench_activity.cpp:899
+msgid "Downloaded files were registered. Mark this project in progress?"
+msgstr ""
+
+#: src/workbench_activity.cpp:900
+msgid "Subtitles were exported. Mark this project ready for review?"
+msgstr ""
+
+#: src/workbench_activity.cpp:901
+msgid "Subtitles were saved. Mark this project in progress?"
+msgstr ""
+
+#: src/workbench_activity.cpp:927
+msgid "Apply Suggestion"
+msgstr ""
+
+#: src/workbench_activity.cpp:928
+msgid "Dismiss Suggestion"
+msgstr ""
+
+#: src/workbench_activity.cpp:929
+#: src/workbench_home.cpp:1009
+#: src/workbench_metadata.cpp:25
+msgid "Project Details"
+msgstr ""
+
+#: src/workbench_activity.cpp:932
+msgid "Open Project Folder"
+msgstr ""
+
+#: src/workbench_activity.cpp:941
+#: src/workbench_home.cpp:1056
+msgid "Open Editor"
+msgstr ""
+
+#: src/workbench_activity.cpp:943
+#: src/workbench_home.cpp:1017
+msgid "Project Dashboard"
+msgstr ""
+
+#: src/workbench_activity.cpp:947
+msgid "Project Files and Registration"
+msgstr ""
+
+#: src/workbench_activity.cpp:955
+#: src/workbench_home.cpp:1019
+msgid "Project Files"
+msgstr ""
+
+#: src/workbench_activity.cpp:966
+#: src/workbench_home.cpp:994
+#: src/workbench_series.cpp:186
+msgid "Refresh"
+msgstr ""
+
+#: src/workbench_activity.cpp:967
+msgid "Stop Current Operation"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:185
+msgid "Waiting to retry"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:206
+msgid "Network problem"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:207
+msgid "Sign-in needed"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:208
+msgid "Not available"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:209
+msgid "Unsupported address"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:210
+msgid "Disk full"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:211
+msgid "Tool problem"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:212
+msgid "Could not put into the project"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:257
+msgid "Inbox"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:307
+#, c-format
+msgid "%s was downloaded into %s and registered. Open it in the editor?"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:311
+#, c-format
+msgid "%s was downloaded to the Inbox. Choose a project for it."
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:326
+#: src/workbench_home.cpp:931
+msgid "Download Center"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:326
+#, c-format
+msgid "Downloads — %s"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:346
+msgid "Progress"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:346
+#: src/workbench_home.cpp:853
+#: src/workbench_search.cpp:24
+msgid "Project"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:346
+msgid "Title"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Attempts"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Problem"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Remaining"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:347
+msgid "Speed"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:360
+msgid "Add Download…"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:366
+msgid "Cancel Download"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:366
+msgid "Cancel this download and delete its file from the Inbox?"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:368
+msgid "Delete the File"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:368
+msgid "Keep It"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:375
+msgid "Retry"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:378
+msgid "Choose Project…"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:379
+msgid "Open Folder"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:411
+msgid ""
+"Another Aegisub window runs the downloads of this library. They are listed "
+"here, but start only there."
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:420
+msgid "Add Download"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:423
+msgid "Addresses, one on each line"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:433
+msgid "Inbox (choose a project later)"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:443
+msgid "Without an account"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:452
+#: src/workbench_downloads_page.cpp:505
+msgid "By platform: video/<site>/"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:453
+#: src/workbench_downloads_page.cpp:506
+msgid "By series: video/<series>/"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:454
+#: src/workbench_downloads_page.cpp:507
+msgid "By episode: video/<series>/<episode>/"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:458
+msgid "Account"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:458
+msgid "Put into"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:459
+msgid "File name"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:459
+msgid "Folder"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:464
+msgid ""
+"The file name may use {episode}, {title}, {site} and {id}. Without an "
+"account, only what the site offers to everyone is downloaded; a download "
+"with an account never goes on without it."
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:469
+msgid "Download"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:500
+msgid "Create or open a project first."
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:501
+#: src/workbench_downloads_page.cpp:508
+msgid "Choose Project"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:501
+msgid "Which project should the file go into?"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:508
+msgid "Which folder of its video folder?"
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:534
+msgid ""
+"yt-dlp was not found, so downloads cannot start. Get it and choose it under "
+"Download Tools."
+msgstr ""
+
+#: src/workbench_downloads_page.cpp:537
+msgid ""
+"FFmpeg was not found: videos whose picture and sound come separately cannot "
+"be joined."
+msgstr ""
+
+#: src/workbench_history.cpp:20
+#: src/workbench_home.cpp:466
+msgid "Move"
+msgstr ""
+
+#: src/workbench_history.cpp:23
+msgid "Remove registration"
+msgstr ""
+
+#: src/workbench_history.cpp:24
+msgid "Undo rename"
+msgstr ""
+
+#: src/workbench_history.cpp:25
+msgid "Undo move"
+msgstr ""
+
+#: src/workbench_history.cpp:26
+msgid "Restore from Trash"
+msgstr ""
+
+#: src/workbench_history.cpp:78
+msgid "Needs checking: compare both places, then mark it as checked."
+msgstr ""
+
+#: src/workbench_history.cpp:87
+#, c-format
+msgid " (%zu assets)"
+msgstr ""
+
+#: src/workbench_history.cpp:89
+msgid "Can be undone"
+msgstr ""
+
+#: src/workbench_history.cpp:89
+msgid "Undone"
+msgstr ""
+
+#: src/workbench_history.cpp:92
+msgid "No file operations recorded yet."
+msgstr ""
+
+#: src/workbench_history.cpp:100
+#, c-format
+msgid "Rename \"%s\" back to \"%s\"?"
+msgstr ""
+
+#: src/workbench_history.cpp:102
+#, c-format
+msgid "Move \"%s\" back to \"%s\"?"
+msgstr ""
+
+#: src/workbench_history.cpp:103
+msgid "the project folder"
+msgstr ""
+
+#: src/workbench_history.cpp:104
+#, c-format
+msgid "Restore \"%s\" from the system Trash?"
+msgstr ""
+
+#: src/workbench_history.cpp:105
+#: src/workbench_history.cpp:107
+#: src/workbench_history.cpp:133
+msgid "Undo"
+msgstr ""
+
+#: src/workbench_history.cpp:106
+msgid "Nothing that now has the old name is replaced."
+msgstr ""
+
+#: src/workbench_history.cpp:114
+#, c-format
+msgid "Restored %s from the system Trash."
+msgstr ""
+
+#: src/workbench_history.cpp:115
+#, c-format
+msgid "Moved back to %s."
+msgstr ""
+
+#: src/workbench_history.cpp:120
+msgid "File History"
+msgstr ""
+
+#: src/workbench_history.cpp:124
+msgid ""
+"Renames, moves on one volume and moves to the system Trash can be undone "
+"while the item is still where they left it. Permanent deletion cannot be "
+"undone."
+msgstr ""
+
+#: src/workbench_history.cpp:130
+msgid "Time"
+msgstr ""
+
+#: src/workbench_history.cpp:131
+msgid "Operation"
+msgstr ""
+
+#: src/workbench_history.cpp:132
+msgid "Item"
+msgstr ""
+
+#: src/workbench_history.cpp:141
+msgid "Undo…"
+msgstr ""
+
+#: src/workbench_history.cpp:144
+msgid "Mark as Checked"
+msgstr ""
+
+#: src/workbench_history.cpp:150
+msgid "Marked as checked."
+msgstr ""
+
+#: src/workbench_home.cpp:110
+#, c-format
+msgid "Registration Tasks (%lld unfinished)"
+msgstr ""
+
+#: src/workbench_home.cpp:115
+msgid "Unfinished Tasks"
+msgstr ""
+
+#: src/workbench_home.cpp:209
+msgid ""
+"This folder is not available. If it was moved, use Locate Folder to choose "
+"where it is now."
+msgstr ""
+
+#: src/workbench_home.cpp:248
+msgid "PNG and JPEG images"
+msgstr ""
+
+#: src/workbench_home.cpp:248
+msgid "PNG images"
+msgstr ""
+
+#: src/workbench_home.cpp:249
+msgid "Choose a cover image"
+msgstr ""
+
+#: src/workbench_home.cpp:306
+msgid "Registered at"
+msgstr ""
+
+#: src/workbench_home.cpp:306
+msgid "This folder"
+msgstr ""
+
+#: src/workbench_home.cpp:309
+#, c-format
+msgid ""
+"%s was registered at a folder that no longer holds it. Use this folder from "
+"now on?"
+msgstr ""
+
+#: src/workbench_home.cpp:310
+msgid "Folder Moved"
+msgstr ""
+
+#: src/workbench_home.cpp:312
+#: src/workbench_home.cpp:326
+#: src/workbench_home.cpp:327
+msgid "Use This Folder"
+msgstr ""
+
+#: src/workbench_home.cpp:320
+#, c-format
+msgid ""
+"%s is also registered at another folder that still holds it. One of the two "
+"is a copy."
+msgstr ""
+
+#: src/workbench_home.cpp:321
+msgid "Same ID in Two Folders"
+msgstr ""
+
+#: src/workbench_home.cpp:323
+msgid ""
+"Using this folder moves the registration, its tasks and its history here; "
+"the other folder stays on disk but is no longer managed."
+msgstr ""
+
+#: src/workbench_home.cpp:325
+msgid "A separate project gets a new ID and starts without tasks."
+msgstr ""
+
+#: src/workbench_home.cpp:326
+msgid "Make It a Separate Project"
+msgstr ""
+
+#: src/workbench_home.cpp:339
+#, c-format
+msgid "Where is %s now?"
+msgstr ""
+
+#: src/workbench_home.cpp:352
+msgid "Last updated"
+msgstr ""
+
+#: src/workbench_home.cpp:366
+#, c-format
+msgid ""
+"Episodes: %lld registered, %lld moved with the series, %lld not found, %lld "
+"also in another folder."
+msgstr ""
+
+#: src/workbench_home.cpp:376
+msgid "Choose the parent directory"
+msgstr ""
+
+#: src/workbench_home.cpp:378
+msgid "Name of the new folder"
+msgstr ""
+
+#: src/workbench_home.cpp:378
+#: src/workbench_home.cpp:938
+msgid "New Project"
+msgstr ""
+
+#: src/workbench_home.cpp:378
+#: src/workbench_home.cpp:939
+msgid "New Series"
+msgstr ""
+
+#: src/workbench_home.cpp:384
+#: src/workbench_home.cpp:941
+msgid "Register Existing Folder"
+msgstr ""
+
+#: src/workbench_home.cpp:393
+msgid "Add project metadata to this folder. Existing files stay in place."
+msgstr ""
+
+#: src/workbench_home.cpp:394
+msgid "Project display name"
+msgstr ""
+
+#: src/workbench_home.cpp:403
+msgid "Remove Project"
+msgstr ""
+
+#: src/workbench_home.cpp:403
+msgid "Remove Series"
+msgstr ""
+
+#: src/workbench_home.cpp:405
+msgid "Remove from this workbench only"
+msgstr ""
+
+#: src/workbench_home.cpp:406
+msgid ""
+"The folder, its files and series membership stay. Unfinished tasks pause "
+"until it is registered again."
+msgstr ""
+
+#: src/workbench_home.cpp:407
+msgid "Move the project folder to the system Trash"
+msgstr ""
+
+#: src/workbench_home.cpp:408
+msgid ""
+"The folder can be restored from the system Trash. Unfinished tasks pause."
+msgstr ""
+
+#: src/workbench_home.cpp:409
+msgid "Permanently delete the project folder"
+msgstr ""
+
+#: src/workbench_home.cpp:410
+msgid "Use this choice by default for projects"
+msgstr ""
+
+#: src/workbench_home.cpp:421
+#, c-format
+msgid "Remove %s from this workbench?"
+msgstr ""
+
+#: src/workbench_home.cpp:422
+msgid "Remove from Workbench"
+msgstr ""
+
+#: src/workbench_home.cpp:423
+msgid "Files and series membership are kept."
+msgstr ""
+
+#: src/workbench_home.cpp:424
+#: src/workbench_home.cpp:748
+#, c-format
+msgid ""
+"%lld unfinished tasks will pause until this project is registered again."
+msgstr ""
+
+#: src/workbench_home.cpp:442
+msgid ""
+"Close the open subtitles, audio or video from this folder before moving it."
+msgstr ""
+
+#: src/workbench_home.cpp:443
+msgid ""
+"Close the open subtitles, audio or video from this folder before removing it."
+msgstr ""
+
+#: src/workbench_home.cpp:450
+#, c-format
+msgid "Move %s into"
+msgstr ""
+
+#: src/workbench_home.cpp:453
+#, c-format
+msgid "Move %s to %s?"
+msgstr ""
+
+#: src/workbench_home.cpp:454
+msgid "Move Folder"
+msgstr ""
+
+#: src/workbench_home.cpp:455
+#, c-format
+msgid "%lld files"
+msgstr ""
+
+#: src/workbench_home.cpp:456
+#, c-format
+msgid "%zu episodes inside the series folder move with it."
+msgstr ""
+
+#: src/workbench_home.cpp:458
+msgid ""
+"The destination is on another drive. Every file is copied and checked first; "
+"the old folder is removed afterwards, except files that change while the "
+"move runs."
+msgstr ""
+
+#: src/workbench_home.cpp:461
+msgid "Subtitles name media outside the folder, which stays where it is:"
+msgstr ""
+
+#: src/workbench_home.cpp:473
+msgid "Move cancelled. The folder stays where it was."
+msgstr ""
+
+#: src/workbench_home.cpp:473
+#, c-format
+msgid "Moving %s…"
+msgstr ""
+
+#: src/workbench_home.cpp:476
+#, c-format
+msgid "Moving: %lld of %lld files copied to the other drive…"
+msgstr ""
+
+#: src/workbench_home.cpp:482
+#, c-format
+msgid "Moved to %s."
+msgstr ""
+
+#: src/workbench_home.cpp:484
+msgid "These changed during the move and stayed at the old place:"
+msgstr ""
+
+#: src/workbench_home.cpp:496
+msgid "Wait for the running move, backup or restore to finish, or cancel it."
+msgstr ""
+
+#: src/workbench_home.cpp:535
+#, c-format
+msgid "Back Up %s"
+msgstr ""
+
+#: src/workbench_home.cpp:538
+msgid "Full backup: the project's files, its settings, history and covers"
+msgstr ""
+
+#: src/workbench_home.cpp:540
+msgid "Include video files"
+msgstr ""
+
+#: src/workbench_home.cpp:542
+msgid "Light backup: settings, covers, subtitles and text only"
+msgstr ""
+
+#: src/workbench_home.cpp:551
+#: src/workbench_home.cpp:1004
+msgid "Back Up…"
+msgstr ""
+
+#: src/workbench_home.cpp:560
+#, c-format
+msgid "%zu files, %s, go into the backup."
+msgstr ""
+
+#: src/workbench_home.cpp:564
+msgid "video files"
+msgstr ""
+
+#: src/workbench_home.cpp:565
+msgid "files a light backup leaves out"
+msgstr ""
+
+#: src/workbench_home.cpp:566
+msgid "automatic settings snapshots"
+msgstr ""
+
+#: src/workbench_home.cpp:567
+msgid "unfinished downloads and copies"
+msgstr ""
+
+#: src/workbench_home.cpp:568
+msgid "links, which are not followed"
+msgstr ""
+
+#: src/workbench_home.cpp:569
+msgid "other projects inside the folder"
+msgstr ""
+
+#: src/workbench_home.cpp:570
+msgid "other workbench files"
+msgstr ""
+
+#: src/workbench_home.cpp:572
+msgid "Left out:"
+msgstr ""
+
+#: src/workbench_home.cpp:574
+#, c-format
+msgid "%s: %d, %s"
+msgstr ""
+
+#: src/workbench_home.cpp:575
+msgid ""
+"Media outside the project folder is not copied; the backup keeps only the "
+"reference to it. Account credentials are never in a backup."
+msgstr ""
+
+#: src/workbench_home.cpp:577
+msgid ""
+"Subtitles open in the editor go in as last saved. Save them first to include "
+"your changes."
+msgstr ""
+
+#: src/workbench_home.cpp:594
+msgid "Save the backup in"
+msgstr ""
+
+#: src/workbench_home.cpp:597
+#, c-format
+msgid "Backing up %s…"
+msgstr ""
+
+#: src/workbench_home.cpp:597
+msgid "Backup cancelled. Nothing was saved."
+msgstr ""
+
+#: src/workbench_home.cpp:600
+#, c-format
+msgid "Backing up: %s of %s…"
+msgstr ""
+
+#: src/workbench_home.cpp:603
+#, c-format
+msgid "Backed up %lld files, %s, to %s. Every file was read back and checked."
+msgstr ""
+
+#: src/workbench_home.cpp:610
+#: src/workbench_home.cpp:616
+msgid "Restore Backup"
+msgstr ""
+
+#: src/workbench_home.cpp:610
+msgid "Workbench backups (*.zip)|*.zip"
+msgstr ""
+
+#: src/workbench_home.cpp:616
+#, c-format
+msgid "Restore %s from its backup of %s?"
+msgstr ""
+
+#: src/workbench_home.cpp:618
+#, c-format
+msgid "%lld files, %s"
+msgstr ""
+
+#: src/workbench_home.cpp:619
+msgid "A light backup: media and other files are not in it."
+msgstr ""
+
+#: src/workbench_home.cpp:620
+msgid "Video files are not in it."
+msgstr ""
+
+#: src/workbench_home.cpp:621
+msgid ""
+"It is restored into a new folder you choose; nothing existing is replaced."
+msgstr ""
+
+#: src/workbench_home.cpp:623
+msgid ""
+"Restoring with its own ID brings the project back as it was registered, for "
+"a folder that is gone. A separate copy gets a new ID and starts without "
+"tasks."
+msgstr ""
+
+#: src/workbench_home.cpp:625
+#: src/workbench_home.cpp:629
+msgid "Restore as a Separate Copy"
+msgstr ""
+
+#: src/workbench_home.cpp:625
+msgid "Restore with Its Own ID"
+msgstr ""
+
+#: src/workbench_home.cpp:635
+msgid "Restore into"
+msgstr ""
+
+#: src/workbench_home.cpp:644
+msgid "Restore cancelled. Nothing was restored."
+msgstr ""
+
+#: src/workbench_home.cpp:644
+#, c-format
+msgid "Restoring %s…"
+msgstr ""
+
+#: src/workbench_home.cpp:647
+#, c-format
+msgid "Restoring: %s of %s…"
+msgstr ""
+
+#: src/workbench_home.cpp:652
+#, c-format
+msgid "Restored to %s. Every file was checked against the backup."
+msgstr ""
+
+#: src/workbench_home.cpp:657
+#: src/workbench_home.cpp:936
+msgid "Library Backups"
+msgstr ""
+
+#: src/workbench_home.cpp:660
+msgid ""
+"The library records where projects are, their tasks, downloads and accounts. "
+"It is backed up at the first start of each day, and the newest 7 of those "
+"are kept. Credentials are never in a backup: after a restore, accounts are "
+"checked or authorized again."
+msgstr ""
+
+#: src/workbench_home.cpp:667
+msgid "Made"
+msgstr ""
+
+#: src/workbench_home.cpp:668
+msgid "Kind"
+msgstr ""
+
+#: src/workbench_home.cpp:674
+msgid "Back Up Now"
+msgstr ""
+
+#: src/workbench_home.cpp:675
+msgid "Restore Selected…"
+msgstr ""
+
+#: src/workbench_home.cpp:687
+msgid "Daily"
+msgstr ""
+
+#: src/workbench_home.cpp:687
+msgid "Made by hand"
+msgstr ""
+
+#: src/workbench_home.cpp:688
+msgid "Before a restore"
+msgstr ""
+
+#: src/workbench_home.cpp:688
+msgid "Before an upgrade"
+msgstr ""
+
+#: src/workbench_home.cpp:706
+#, c-format
+msgid "Backed up to %s."
+msgstr ""
+
+#: src/workbench_home.cpp:713
+#, c-format
+msgid "Replace the library with its backup of %s?"
+msgstr ""
+
+#: src/workbench_home.cpp:714
+msgid "Restore Library"
+msgstr ""
+
+#: src/workbench_home.cpp:715
+msgid ""
+"The library as it is now is backed up first. Downloads stop; projects "
+"registered since the backup are no longer listed until they are registered "
+"again; accounts must be checked again."
+msgstr ""
+
+#: src/workbench_home.cpp:717
+msgid "Restore"
+msgstr ""
+
+#: src/workbench_home.cpp:727
+msgid ""
+"The library was restored. Check the accounts before downloading with them."
+msgstr ""
+
+#: src/workbench_home.cpp:743
+#, c-format
+msgid "Move the folder for %s to the system Trash?"
+msgstr ""
+
+#: src/workbench_home.cpp:744
+#, c-format
+msgid "Permanently delete the folder for %s?"
+msgstr ""
+
+#: src/workbench_home.cpp:747
+msgid "File count"
+msgstr ""
+
+#: src/workbench_home.cpp:756
+#, c-format
+msgid "Episode %s will be removed from the series %s."
+msgstr ""
+
+#: src/workbench_home.cpp:759
+msgid "This is an independent project."
+msgstr ""
+
+#: src/workbench_home.cpp:786
+msgid "Choose a folder to verify."
+msgstr ""
+
+#: src/workbench_home.cpp:786
+#: src/workbench_home.cpp:819
+msgid "Confirm Folder Removal"
+msgstr ""
+
+#: src/workbench_home.cpp:793
+msgid "Original project folder"
+msgstr ""
+
+#: src/workbench_home.cpp:795
+msgid "Staging folder"
+msgstr ""
+
+#: src/workbench_home.cpp:797
+msgid "Restore Remaining Files"
+msgstr ""
+
+#: src/workbench_home.cpp:798
+msgid "Return the remaining files to the original project folder?"
+msgstr ""
+
+#: src/workbench_home.cpp:800
+msgid "Restoring recovers only the files still in the staging folder."
+msgstr ""
+
+#: src/workbench_home.cpp:805
+msgid "Remaining files restored to the original project folder."
+msgstr ""
+
+#: src/workbench_home.cpp:809
+msgid "Check these paths to resolve the interrupted folder removal."
+msgstr ""
+
+#: src/workbench_home.cpp:810
+msgid "Interrupted Folder Removal"
+msgstr ""
+
+#: src/workbench_home.cpp:817
+msgid "Confirm that this folder was moved to the system Trash."
+msgstr ""
+
+#: src/workbench_home.cpp:818
+msgid "Confirm that the permanent deletion is complete."
+msgstr ""
+
+#: src/workbench_home.cpp:820
+msgid "Check the system Trash for this folder before confirming."
+msgstr ""
+
+#: src/workbench_home.cpp:822
+msgid ""
+"Confirmation updates the workbench, pauses unfinished tasks, and updates the "
+"series episode list if applicable."
+msgstr ""
+
+#: src/workbench_home.cpp:823
+msgid "Confirm Removal"
+msgstr ""
+
+#: src/workbench_home.cpp:829
+#: src/workbench_home.cpp:940
+msgid "Open Project or Series"
+msgstr ""
+
+#: src/workbench_home.cpp:833
+msgid "Choose an older Aegisub configuration"
+msgstr ""
+
+#: src/workbench_home.cpp:838
+msgid "This file has no different supported editor preferences."
+msgstr ""
+
+#: src/workbench_home.cpp:843
+msgid "Disabled"
+msgstr ""
+
+#: src/workbench_home.cpp:843
+msgid "Enabled"
+msgstr ""
+
+#: src/workbench_home.cpp:844
+msgid "Select the editor preferences to import."
+msgstr ""
+
+#: src/workbench_home.cpp:845
+#: src/workbench_home.cpp:1059
+msgid "Import Editor Preferences"
+msgstr ""
+
+#: src/workbench_home.cpp:849
+msgid "Previous configuration saved to"
+msgstr ""
+
+#: src/workbench_home.cpp:849
+msgid "Selected preferences imported."
+msgstr ""
+
+#: src/workbench_home.cpp:854
+#: src/workbench_search.cpp:25
+#: src/workbench_search.cpp:128
+msgid "Series"
+msgstr ""
+
+#: src/workbench_home.cpp:855
+msgid "Choose a directory template"
+msgstr ""
+
+#: src/workbench_home.cpp:855
+#: src/workbench_home.cpp:860
+#: src/workbench_home.cpp:887
+#: src/workbench_home.cpp:888
+#: src/workbench_home.cpp:942
+msgid "Directory Templates"
+msgstr ""
+
+#: src/workbench_home.cpp:865
+msgid "Subtitles"
+msgstr ""
+
+#: src/workbench_home.cpp:866
+msgid "Episodes"
+msgstr ""
+
+#: src/workbench_home.cpp:866
+msgid "Exports"
+msgstr ""
+
+#: src/workbench_home.cpp:866
+msgid "Translations"
+msgstr ""
+
+#: src/workbench_home.cpp:875
+#: src/workbench_home.cpp:892
+msgid "Import Template…"
+msgstr ""
+
+#: src/workbench_home.cpp:876
+#: src/workbench_home.cpp:899
+msgid "Export Template…"
+msgstr ""
+
+#: src/workbench_home.cpp:916
+#: src/workbench_home.cpp:927
+msgid "Workbench"
+msgstr ""
+
+#: src/workbench_home.cpp:927
+msgid "Home"
+msgstr ""
+
+#: src/workbench_home.cpp:928
+msgid "All Projects"
+msgstr ""
+
+#: src/workbench_home.cpp:929
+msgid "Series Projects"
+msgstr ""
+
+#: src/workbench_home.cpp:930
+msgid "Recently Opened"
+msgstr ""
+
+#: src/workbench_home.cpp:933
+#: src/workbench_tool_settings.cpp:69
+#: src/workbench_tool_settings.cpp:76
+msgid "Download Tools"
+msgstr ""
+
+#: src/workbench_home.cpp:934
+msgid "Search…"
+msgstr ""
+
+#: src/workbench_home.cpp:935
+msgid "Restore Backup…"
+msgstr ""
+
+#: src/workbench_home.cpp:937
+msgid "Settings"
+msgstr ""
+
+#: src/workbench_home.cpp:943
+#: src/workbench_home.cpp:944
+msgid "Choose Template Library Folder"
+msgstr ""
+
+#: src/workbench_home.cpp:961
+msgid "Continue Last Project"
+msgstr ""
+
+#: src/workbench_home.cpp:979
+msgid "Search by project name or folder"
+msgstr ""
+
+#: src/workbench_home.cpp:995
+#: src/workbench_home.cpp:998
+msgid "Rename Project or Series"
+msgstr ""
+
+#: src/workbench_home.cpp:998
+msgid "Display name"
+msgstr ""
+
+#: src/workbench_home.cpp:1002
+msgid "Move Folder…"
+msgstr ""
+
+#: src/workbench_home.cpp:1006
+msgid "Cancelling…"
+msgstr ""
+
+#: src/workbench_home.cpp:1015
+msgid "Choose Cover…"
+msgstr ""
+
+#: src/workbench_home.cpp:1021
+#: src/workbench_series.cpp:111
+msgid "Series Episodes"
+msgstr ""
+
+#: src/workbench_home.cpp:1023
+msgid "Back to Series"
+msgstr ""
+
+#: src/workbench_home.cpp:1037
+msgid "Locate Folder…"
+msgstr ""
+
+#: src/workbench_home.cpp:1039
+msgid "Review Interrupted Folder Removal…"
+msgstr ""
+
+#: src/workbench_home.cpp:1057
+msgid "Open Subtitles..."
+msgstr ""
+
+#: src/workbench_metadata.cpp:16
+msgid "Not started"
+msgstr ""
+
+#: src/workbench_metadata.cpp:17
+msgid "In progress"
+msgstr ""
+
+#: src/workbench_metadata.cpp:18
+msgid "Ready for review"
+msgstr ""
+
+#: src/workbench_metadata.cpp:20
+msgid "Paused"
+msgstr ""
+
+#: src/workbench_metadata.cpp:44
+msgid "Source URL or video ID"
+msgstr ""
+
+#: src/workbench_metadata.cpp:45
+msgid "Source language"
+msgstr ""
+
+#: src/workbench_metadata.cpp:46
+msgid "Target language"
+msgstr ""
+
+#: src/workbench_metadata.cpp:47
+msgid "Project owner"
+msgstr ""
+
+#: src/workbench_metadata.cpp:50
+msgid "Tags (one per line)"
+msgstr ""
+
+#: src/workbench_metadata.cpp:51
+msgid "Production status"
+msgstr ""
+
+#: src/workbench_removal.cpp:47
+msgid "Continue…"
+msgstr ""
+
+#: src/workbench_search.cpp:26
+msgid "Download task"
+msgstr ""
+
+#: src/workbench_search.cpp:26
+msgid "Registration task"
+msgstr ""
+
+#: src/workbench_search.cpp:27
+msgid "File"
+msgstr ""
+
+#: src/workbench_search.cpp:69
+#: src/workbench_search.cpp:110
+msgid "Searching…"
+msgstr ""
+
+#: src/workbench_search.cpp:85
+msgid "(offline)"
+msgstr ""
+
+#: src/workbench_search.cpp:92
+msgid "Nothing matches."
+msgstr ""
+
+#: src/workbench_search.cpp:92
+#, c-format
+msgid "Showing %zu results from %d."
+msgstr ""
+
+#: src/workbench_search.cpp:95
+#, c-format
+msgid ""
+"Files of %lld projects are not searched because they have not been scanned "
+"yet."
+msgstr ""
+
+#: src/workbench_search.cpp:98
+#, c-format
+msgid "%lld project folders are offline; their files are from the last scan."
+msgstr ""
+
+#: src/workbench_search.cpp:117
+msgid "Search Projects, Tasks and Files"
+msgstr ""
+
+#: src/workbench_search.cpp:124
+msgid "Names, details, tasks and file names"
+msgstr ""
+
+#: src/workbench_search.cpp:128
+msgid "Everything"
+msgstr ""
+
+#: src/workbench_search.cpp:128
+msgid "Projects"
+msgstr ""
+
+#: src/workbench_search.cpp:128
+msgid "Tasks"
+msgstr ""
+
+#: src/workbench_search.cpp:132
+msgid "File contents are not searched."
+msgstr ""
+
+#: src/workbench_search.cpp:136
+msgid "Type"
+msgstr ""
+
+#: src/workbench_search.cpp:138
+msgid "Where"
+msgstr ""
+
+#: src/workbench_series.cpp:73
+msgid "Status unknown"
+msgstr ""
+
+#: src/workbench_series.cpp:77
+#, c-format
+msgid "%u of %u episodes completed, %u unknown"
+msgstr ""
+
+#: src/workbench_series.cpp:88
+msgid "Reading series episodes…"
+msgstr ""
+
+#: src/workbench_series.cpp:101
+msgid "Name of the new project folder"
+msgstr ""
+
+#: src/workbench_series.cpp:101
+#: src/workbench_series.cpp:182
+msgid "New Episode"
+msgstr ""
+
+#: src/workbench_series.cpp:107
+msgid "Choose a project inside this series"
+msgstr ""
+
+#: src/workbench_series.cpp:111
+msgid "Episode number or label"
+msgstr ""
+
+#: src/workbench_series.cpp:114
+msgid "Enter an episode number or label."
+msgstr ""
+
+#: src/workbench_series.cpp:145
+#, c-format
+msgid "Remove %s from the series %s?"
+msgstr ""
+
+#: src/workbench_series.cpp:147
+#: src/workbench_series.cpp:185
+msgid "Remove from Series"
+msgstr ""
+
+#: src/workbench_series.cpp:148
+msgid "The project folder, its workbench registration and its tasks are kept."
+msgstr ""
+
+#: src/workbench_series.cpp:181
+msgid "Back to Workbench"
+msgstr ""
+
+#: src/workbench_series.cpp:183
+msgid "Add Existing Episode"
+msgstr ""
+
+#: src/workbench_series.cpp:184
+msgid "Open Episode"
+msgstr ""
+
+#: src/workbench_series.cpp:201
+msgid "Refresh to check series progress."
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:44
+#, c-format
+msgid "%s %s — %s%s"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:45
+msgid " (chosen)"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:46
+#, c-format
+msgid "%s: not usable. %s"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:57
+msgid "JavaScript runtime"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:63
+msgid "Choose the program"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:80
+msgid ""
+"Downloads use yt-dlp, FFmpeg and, for YouTube, a JavaScript runtime "
+"installed on this computer. The workbench looks for them on the search path "
+"or uses the programs you choose here. It does not install or update them: "
+"get them from their official pages below."
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:93
+msgid "Choose…"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:97
+msgid "Use Search Path"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:107
+msgid "Get yt-dlp (version 2025.11.12 or newer)"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:108
+msgid "Get FFmpeg with ffprobe (both in one folder)"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:109
+msgid "Get a JavaScript runtime for YouTube (Deno is recommended)"
+msgstr ""
+
+#: src/workbench_tool_settings.cpp:112
+msgid "Check Again"
+msgstr ""
+
+#: src/workbench_trash.cpp:38
+#: src/workbench_trash_win.cpp:21
+msgid "The system could not move the folder to Trash."
 msgstr ""
