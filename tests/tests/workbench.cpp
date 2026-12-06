@@ -46,6 +46,7 @@
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
+#include <wx/collpane.h>
 #include <wx/choicdlg.h>
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -60,6 +61,7 @@
 #include <wx/log.h>
 #include <wx/modalhook.h>
 #include <wx/msgdlg.h>
+#include <wx/notebook.h>
 #include <wx/mstream.h>
 #include <wx/radiobut.h>
 #include <wx/statbmp.h>
@@ -3203,16 +3205,16 @@ TEST_F(workbench_home, create_from_home_then_reopen_and_rename_after_the_window_
 	wxTheApp->ProcessIdle();
 	ASSERT_FALSE(frames.front());
 	auto next = Launch();
-	auto list = dynamic_cast<wxListBox*>(next->FindWindow("workbench-projects"));
+	auto list = dynamic_cast<wxListView*>(next->FindWindow("workbench-projects"));
 	ASSERT_NE(nullptr, list);
-	ASSERT_EQ(1u, list->GetCount());
-	EXPECT_TRUE(list->GetString(0).Contains("sample"));
+	ASSERT_EQ(1u, list->GetItemCount());
+	EXPECT_TRUE(list->GetItemText(0).Contains("sample"));
 	input.directory = made.root;
 	Click(next, "workbench-open-project");
 	input.name = "updated";
 	Click(next, "workbench-rename");
-	EXPECT_TRUE(list->GetString(0).Contains("updated"));
-	EXPECT_EQ(0, list->GetSelection());
+	EXPECT_TRUE(list->GetItemText(0).Contains("updated"));
+	EXPECT_EQ(0, list->GetFirstSelected());
 	auto persisted = Open(made.root);
 	EXPECT_EQ(made.id, persisted.id);
 	EXPECT_EQ("updated", persisted.name);
@@ -3329,8 +3331,8 @@ TEST_F(workbench_home, metadata_dialog_keeps_source_and_target_languages_and_man
 	EXPECT_EQ("review", Open(project.root).metadata.status);
 	frame->Destroy(); wxTheApp->ProcessPendingEvents(); wxTheApp->ProcessIdle();
 	auto next = Launch();
-	auto list = dynamic_cast<wxListBox*>(next->FindWindow("workbench-projects"));
-	ASSERT_NE(nullptr, list); ASSERT_EQ(1u, list->GetCount()); SelectItem(list, 0);
+	auto list = dynamic_cast<wxListView*>(next->FindWindow("workbench-projects"));
+	ASSERT_NE(nullptr, list); ASSERT_EQ(1u, list->GetItemCount()); SelectItem(list, 0);
 	EditDialog read;
 	read.edit = [&](wxDialog* dialog) {
 		EXPECT_EQ(to_wx("日语"), text(dialog, "metadata-source-language")->GetValue());
@@ -3373,7 +3375,7 @@ TEST_F(workbench_home, index_and_queue_from_the_project_page_then_complete_from_
 	ASSERT_NE(nullptr, home_tasks);
 	ASSERT_TRUE(WaitFor([&] { return home_tasks->GetLabel().Contains("1"); }));
 	auto pending = dynamic_cast<wxStaticText*>(first->FindWindow("workbench-unfinished"));
-	ASSERT_NE(nullptr, pending); EXPECT_TRUE(pending->GetLabelText().Contains(to_wx("字幕.srt")));
+	ASSERT_NE(nullptr, pending); EXPECT_EQ("1 unfinished registration tasks", pending->GetLabelText());
 	auto database = Roots::Resolve(paths).database;
 	auto task = Index(database).Registrations().at(0);
 	EXPECT_EQ("queued", task.state);
@@ -3486,6 +3488,59 @@ TEST_F(workbench_home, folder_view_browses_sorts_filters_creates_renames_and_imp
 	EXPECT_EQ(5, list->GetItemCount());
 }
 
+TEST_F(workbench_storage, library_status_filters_are_applied_before_pagination) {
+	Index index(root / "machine/workbench.sqlite3");
+	for (auto name : {"alpha", "bravo", "charlie"}) {
+		auto project = Create(root, name, Kind::Project, folders);
+		auto metadata = project.metadata;
+		metadata.status = std::string(name) == "alpha" ? "todo" : "review";
+		index.Visit(UpdateMetadata(project, metadata), "home");
+	}
+	auto first = index.List(0, 1, LibraryView::All, "", "review");
+	ASSERT_EQ(1u, first.size()); EXPECT_EQ("bravo", first[0].name);
+	auto second = index.List(1, 1, LibraryView::All, "", "review");
+	ASSERT_EQ(1u, second.size()); EXPECT_EQ("charlie", second[0].name);
+	EXPECT_TRUE(index.List(0, 50, LibraryView::All, "alpha", "review").empty());
+	EXPECT_EQ(3u, index.List().size());
+}
+
+TEST_F(workbench_home, overview_keeps_suggestions_contextual_and_library_statuses_in_columns) {
+	auto project = Create(root, "focused", Kind::Project, folders);
+	auto database = Roots::Resolve(paths).database;
+	Index index(database); index.Visit(project, "dashboard");
+	Put(project.root / "subtitles/draft.srt", "1\n00:00:01,000 --> 00:00:02,000\nTest\n\n");
+	auto frame = Launch();
+	Click(frame, "workbench-resume-project");
+	auto dashboard = Activity(frame); ASSERT_NE(nullptr, dashboard);
+	auto pages = dynamic_cast<wxNotebook*>(dashboard->FindWindow("workbench-project-pages"));
+	ASSERT_NE(nullptr, pages);
+	EXPECT_EQ(0, pages->GetSelection()); EXPECT_EQ("Project Overview", pages->GetPageText(0));
+	EXPECT_FALSE(dashboard->FindWindow("workbench-next-step")->IsShown());
+	EXPECT_FALSE(dashboard->FindWindow("workbench-stop-operation")->IsShown());
+	auto information = dynamic_cast<wxCollapsiblePane*>(dashboard->FindWindow("workbench-dashboard-information"));
+	ASSERT_NE(nullptr, information); EXPECT_TRUE(information->IsCollapsed());
+	ASSERT_TRUE(index.RecordFile(project, "subtitles/draft.srt", FileEvent::Saved));
+	Click(frame, "workbench-dashboard");
+	EXPECT_TRUE(dashboard->FindWindow("workbench-next-step")->IsShown());
+	auto recent = dynamic_cast<wxListView*>(dashboard->FindWindow("workbench-recent-subtitles"));
+	ASSERT_NE(nullptr, recent); ASSERT_EQ(1, recent->GetItemCount()); EXPECT_EQ("draft.srt", recent->GetItemText(0));
+	Click(dashboard, "workbench-dismiss-suggestion");
+	EXPECT_FALSE(dashboard->FindWindow("workbench-next-step")->IsShown());
+	EXPECT_EQ("todo", Open(project.root).metadata.status);
+	auto state = dynamic_cast<wxChoice*>(dashboard->FindWindow("workbench-dashboard-status"));
+	ASSERT_NE(nullptr, state); state->SetSelection(2);
+	wxCommandEvent change(wxEVT_CHOICE, state->GetId()); change.SetEventObject(state); state->ProcessWindowEvent(change);
+	EXPECT_EQ("review", Open(project.root).metadata.status);
+	auto filter = dynamic_cast<wxChoice*>(frame->FindWindow("workbench-state-filter"));
+	ASSERT_NE(nullptr, filter); filter->SetSelection(3);
+	wxCommandEvent filtering(wxEVT_CHOICE, filter->GetId()); filtering.SetEventObject(filter); filter->ProcessWindowEvent(filtering);
+	auto list = dynamic_cast<wxListView*>(frame->FindWindow("workbench-projects"));
+	ASSERT_NE(nullptr, list); ASSERT_EQ(1, list->GetItemCount());
+	EXPECT_EQ("focused", list->GetItemText(0, 0)); EXPECT_EQ("Ready for review", list->GetItemText(0, 1));
+	Click(dashboard, "dashboard-continue");
+	EXPECT_EQ(project.root / "subtitles/draft.srt", wxGetApp().NewWorkbenchContext().subsController->Filename());
+}
+
 TEST_F(workbench_home, resume_dashboard_routes_subtitles_to_the_selected_window_and_records_saves) {
 	auto project = Create(root, "editing", Kind::Project, folders);
 	auto series = Create(root, "season", Kind::Series, DefaultFolders(Kind::Series));
@@ -3496,13 +3551,13 @@ TEST_F(workbench_home, resume_dashboard_routes_subtitles_to_the_selected_window_
 	index.RebuildFiles(project);
 	auto frame = Launch();
 	Click(frame, "workbench-nav-series");
-	auto projects = dynamic_cast<wxListBox*>(frame->FindWindow("workbench-projects"));
-	ASSERT_EQ(1u, projects->GetCount()); EXPECT_TRUE(projects->GetString(0).Contains("season"));
+	auto projects = dynamic_cast<wxListView*>(frame->FindWindow("workbench-projects"));
+	ASSERT_EQ(1u, projects->GetItemCount()); EXPECT_TRUE(projects->GetItemText(0).Contains("season"));
 	Click(frame, "workbench-nav-recent");
-	ASSERT_EQ(2u, projects->GetCount()); EXPECT_TRUE(projects->GetString(0).Contains("editing"));
+	ASSERT_EQ(2u, projects->GetItemCount()); EXPECT_TRUE(projects->GetItemText(0).Contains("editing"));
 	auto search = dynamic_cast<wxTextCtrl*>(frame->FindWindow("workbench-project-search"));
 	search->SetValue("not in this library");
-	EXPECT_EQ(0u, projects->GetCount());
+	EXPECT_EQ(0u, projects->GetItemCount());
 	Click(frame, "workbench-nav-home");
 	Click(frame, "workbench-resume-project");
 	auto dashboard = Activity(frame); ASSERT_NE(nullptr, dashboard);
@@ -3990,11 +4045,11 @@ TEST_F(workbench_home, a_moved_project_is_located_again_and_a_copy_becomes_a_sep
 	}
 	auto moved = root / "moved-alpha";
 	fs::rename(project.root, moved);
-	auto list = dynamic_cast<wxListBox*>(frame->FindWindow("workbench-projects"));
+	auto list = dynamic_cast<wxListView*>(frame->FindWindow("workbench-projects"));
 	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
 	auto locate = frame->FindWindow("workbench-locate-folder");
 	ASSERT_TRUE(list && details && locate);
-	ASSERT_EQ(1u, list->GetCount());
+	ASSERT_EQ(1u, list->GetItemCount());
 	SelectItem(list, 0);
 	ASSERT_TRUE(locate->IsShown());
 	EXPECT_TRUE(details->GetLabelText().Contains("not available")) << details->GetLabelText();
@@ -4017,11 +4072,11 @@ TEST_F(workbench_home, a_moved_project_is_located_again_and_a_copy_becomes_a_sep
 		Click(frame, "workbench-open-project");
 		ASSERT_EQ(1u, dialogs.placements.size());
 		EXPECT_TRUE(dialogs.placements[0].StartsWith("Same ID in Two Folders: Alpha is also registered")) << dialogs.placements[0];
-		EXPECT_EQ(1u, list->GetCount());
+		EXPECT_EQ(1u, list->GetItemCount());
 		dialogs.placement_answer = wxID_NO;
 		Click(frame, "workbench-open-project");
 	}
-	EXPECT_EQ(2u, list->GetCount());
+	EXPECT_EQ(2u, list->GetItemCount());
 	EXPECT_NE(project.id, Open(copy).id);
 	EXPECT_EQ(project.id, Open(moved).id);
 	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(copy))) << details->GetLabelText();

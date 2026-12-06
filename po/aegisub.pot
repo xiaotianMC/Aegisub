@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Aegisub 3.5.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06 23:32+0800\n"
+"POT-Creation-Date: 2026-12-07 00:02+0800\n"
 "PO-Revision-Date: 2005-2014-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -9766,4 +9766,53 @@ msgstr ""
 #: src/workbench_trash.cpp:38
 #: src/workbench_trash_win.cpp:21
 msgid "The system could not move the folder to Trash."
+msgstr ""
+
+#: src/workbench_activity.cpp:906
+msgid "Project Folder"
+msgstr ""
+
+#: src/workbench_activity.cpp:959
+msgid "Continue Editing Subtitles"
+msgstr ""
+
+#: src/workbench_activity.cpp:989
+msgid "Next Step"
+msgstr ""
+
+#: src/workbench_activity.cpp:998
+msgid "Recent Subtitles"
+msgstr ""
+
+#: src/workbench_activity.cpp:999
+msgid "No recently used subtitles. Choose a subtitle from Project Files."
+msgstr ""
+
+#: src/workbench_activity.cpp:1011
+msgid "Project Information"
+msgstr ""
+
+#: src/workbench_activity.cpp:1017
+msgid "Edit Project Details"
+msgstr ""
+
+#: src/workbench_activity.cpp:1034
+msgid "Project Overview"
+msgstr ""
+
+#: src/workbench_home.cpp:115
+#, c-format
+msgid "%lld unfinished registration tasks"
+msgstr ""
+
+#: src/workbench_home.cpp:916
+msgid "Tools and Settings"
+msgstr ""
+
+#: src/workbench_home.cpp:919
+msgid "Project Details and Management"
+msgstr ""
+
+#: src/workbench_home.cpp:974
+msgid "All statuses"
 msgstr ""

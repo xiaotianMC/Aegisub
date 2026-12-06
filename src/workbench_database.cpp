@@ -898,18 +898,20 @@ void Index::Visit(Manifest const& project, std::string const& page) {
 	write.Commit();
 }
 
-std::vector<Location> Index::List(int offset, int count, LibraryView view, std::string const& search) const {
+std::vector<Location> Index::List(int offset, int count, LibraryView view, std::string const& search, std::string const& status) const {
 	CheckLocation();
 	Page(offset, count);
 	auto stmt = Prepare(db.get(), "SELECT id,name,root,coalesce(page,''),coalesce(status,''),coalesce(updated_at,0),coalesce(cover,''),generation "
 	    "FROM locations LEFT JOIN visits ON id=project_id "
 	    "WHERE root IS NOT NULL AND (?3=0 OR (?3=1 AND kind='series') OR (?3=2 AND visits.rowid IS NOT NULL)) "
 	    "AND (?4='' OR instr(lower(name),lower(?4)) OR instr(lower(root),lower(?4))) "
+	    "AND (?5='' OR status=?5) "
 	    "ORDER BY CASE WHEN ?3=2 THEN visits.rowid END DESC,name COLLATE NOCASE,id LIMIT ?1 OFFSET ?2");
 	Bind(stmt, 1, count);
 	Bind(stmt, 2, offset);
 	Bind(stmt, 3, static_cast<int>(view));
 	Bind(stmt, 4, search);
+	Bind(stmt, 5, status);
 	std::vector<Location> result;
 	while (Row(stmt)) {
 		auto id = Text(stmt, 0), name = Text(stmt, 1), root = Text(stmt, 2);

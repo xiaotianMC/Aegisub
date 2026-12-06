@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Aegisub 3.5.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-07-26 14:45+0200\n"
-"PO-Revision-Date: 2026-12-06 23:32+0800\n"
+"PO-Revision-Date: 2026-12-07 00:02+0800\n"
 "Last-Translator: op200 <op200_reek@qq.com>\n"
 "Language-Team: \n"
 "Language: zh_CN\n"
@@ -14204,3 +14204,52 @@ msgstr "获取 YouTube 所需的 JavaScript 运行时（推荐 Deno）"
 #: src/workbench_tool_settings.cpp:112
 msgid "Check Again"
 msgstr "重新检查"
+
+#: src/workbench_activity.cpp:906
+msgid "Project Folder"
+msgstr "项目文件夹"
+
+#: src/workbench_activity.cpp:959
+msgid "Continue Editing Subtitles"
+msgstr "继续编辑字幕"
+
+#: src/workbench_activity.cpp:989
+msgid "Next Step"
+msgstr "下一步"
+
+#: src/workbench_activity.cpp:998
+msgid "Recent Subtitles"
+msgstr "最近使用的字幕"
+
+#: src/workbench_activity.cpp:999
+msgid "No recently used subtitles. Choose a subtitle from Project Files."
+msgstr "尚无最近使用的字幕，请从“项目文件”中选择字幕。"
+
+#: src/workbench_activity.cpp:1011
+msgid "Project Information"
+msgstr "项目资料"
+
+#: src/workbench_activity.cpp:1017
+msgid "Edit Project Details"
+msgstr "编辑项目资料"
+
+#: src/workbench_activity.cpp:1034
+msgid "Project Overview"
+msgstr "项目概览"
+
+#: src/workbench_home.cpp:115
+#, c-format
+msgid "%lld unfinished registration tasks"
+msgstr "%lld 项未完成的登记任务"
+
+#: src/workbench_home.cpp:916
+msgid "Tools and Settings"
+msgstr "工具与设置"
+
+#: src/workbench_home.cpp:919
+msgid "Project Details and Management"
+msgstr "项目资料与管理"
+
+#: src/workbench_home.cpp:974
+msgid "All statuses"
+msgstr "全部状态"

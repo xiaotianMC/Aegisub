@@ -377,7 +377,8 @@ public:
 	FolderMoveOutcome MoveFolder(FolderMovePreview const& preview, std::stop_token stop = {}, CopyProgress const& progress = {});
 	Manifest AddEpisode(Manifest const& series, Manifest const& child, std::string const& label);
 	void Visit(Manifest const& project, std::string const& page);
-	std::vector<Location> List(int offset = 0, int count = 50, LibraryView view = LibraryView::All, std::string const& search = {}) const;
+	std::vector<Location> List(int offset = 0, int count = 50, LibraryView view = LibraryView::All, std::string const& search = {},
+	                           std::string const& status = {}) const;
 	bool RecordFile(Manifest const& project, Path const& relative, FileEvent event);
 	std::optional<StatusHint> SuggestedStatus(Manifest const& project) const;
 	Manifest ResolveSuggestion(Manifest const& project, StatusHint const& hint, bool accept);
