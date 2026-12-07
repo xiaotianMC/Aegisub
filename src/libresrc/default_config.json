@@ -719,6 +719,11 @@
 	},
 
 	"Workbench" : {
+		"Appearance" : {
+			"Accent" : 0,
+			"Density" : 0,
+			"Radius" : 8
+		},
 		"Remove Files" : "trash",
 		"Remove Project" : "unmanage",
 		"Tools" : {

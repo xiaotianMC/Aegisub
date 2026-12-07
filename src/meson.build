@@ -198,6 +198,7 @@ aegisub_src = files(
     'video_zoom_control.cpp',
     'workspace_tabs.cpp',
     'workbench_home.cpp',
+    'workbench_ui.cpp',
     'workbench_editor.cpp',
     'workbench_activity.cpp',
     'workbench_metadata.cpp',
