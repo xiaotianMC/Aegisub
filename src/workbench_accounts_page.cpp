@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_accounts_page.h"
+#include "workbench_ui.h"
+namespace ui = workbench::ui;
 #include "workbench_browser.h"
 #include "workbench_download.h"
 #include "workbench_web.h"
@@ -70,9 +72,9 @@ class Accounts final : public wxDialog {
 	Path database;
 	Index index;
 	SecretKeeper keeper;
-	wxListView* list;
+	ui::List* list;
 	wxStaticText *cleanup, *status;
-	wxButton* retry;
+	ui::Button* retry;
 	std::vector<Account> rows;
 
 	template<class Action> void Run(Action action) {
@@ -122,7 +124,7 @@ class Accounts final : public wxDialog {
 	std::optional<SitePolicy> ChooseSite() {
 		wxArrayString names;
 		for (auto const& site : Sites()) names.Add(to_wx(site.name));
-		wxSingleChoiceDialog choose(this, _("Which site is the account for?"), _("New Account"), names);
+		ui::SingleChoiceDialog choose(this, _("Which site is the account for?"), _("New Account"), names);
 		choose.SetName("workbench-account-site");
 		if (choose.ShowModal() != wxID_OK) return {};
 		return Sites()[choose.GetSelection()];
@@ -130,7 +132,7 @@ class Accounts final : public wxDialog {
 	void Create() {
 		auto site = ChooseSite();
 		if (!site) return;
-		wxTextEntryDialog name(this, _("A name to tell this account apart, such as the account's user name"), _("New Account"),
+		ui::TextEntryDialog name(this, _("A name to tell this account apart, such as the account's user name"), _("New Account"),
 		                       wxString::Format(_("My %s account"), to_wx(site->name)));
 		if (name.ShowModal() != wxID_OK) return;
 		auto account = index.CreateAccount(site->id, from_wx(name.GetValue()));
@@ -140,7 +142,7 @@ class Accounts final : public wxDialog {
 	void Rename() {
 		auto a = Selected();
 		if (!a) return;
-		wxTextEntryDialog name(this, _("Account name"), _("Rename Account"), to_wx(a->name));
+		ui::TextEntryDialog name(this, _("Account name"), _("Rename Account"), to_wx(a->name));
 		if (name.ShowModal() != wxID_OK) return;
 		auto id = a->id;
 		index.RenameAccount(id, from_wx(name.GetValue()));
@@ -151,7 +153,7 @@ class Accounts final : public wxDialog {
 		wxArrayString choices;
 		choices.Add(_("Remember in the system keychain"));
 		choices.Add(_("Use for this session only"));
-		wxSingleChoiceDialog ask(this, _("How should this authorization be kept? A remembered one stays in the system keychain until you "
+		ui::SingleChoiceDialog ask(this, _("How should this authorization be kept? A remembered one stays in the system keychain until you "
 		                                 "clear it; a session one is forgotten when Aegisub closes."), _("Keep Authorization"), choices);
 		ask.SetName("workbench-account-persistence");
 		ask.SetSelection(0);
@@ -332,7 +334,7 @@ class Accounts final : public wxDialog {
 			if (!c.container.empty()) label += " · " + c.container;
 			labels.Add(to_wx(label));
 		}
-		wxMultiChoiceDialog choose(this, _("These browser profiles are read without asking. Select those that should ask again."),
+		ui::MultiChoiceDialog choose(this, _("These browser profiles are read without asking. Select those that should ask again."),
 		                           _("Browser Permissions"), labels);
 		choose.SetName("workbench-browser-permissions");
 		if (choose.ShowModal() != wxID_OK) return;
@@ -351,7 +353,7 @@ public:
 			"kept, never shown and never written in plain text."));
 		intro->Wrap(FromDIP(640));
 		layout->Add(intro, wxSizerFlags().Expand().Border(wxALL, FromDIP(10)));
-		list = new wxListView(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(720, 220)), wxLC_REPORT | wxLC_SINGLE_SEL);
+		list = new ui::List(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(720, 220)), wxLC_REPORT | wxLC_SINGLE_SEL);
 		list->SetName("workbench-account-list");
 		for (auto const& [name, width] : {std::pair{_("Site"), 90}, {_("Name"), 140}, {_("Source"), 140}, {_("Kept"), 100},
 		                                  {_("State"), 120}, {_("Checked"), 130}, {_("Covers"), 220}})
@@ -363,9 +365,9 @@ public:
 		cleanup->SetForegroundColour(*wxRED);
 		cleanup->Wrap(FromDIP(640));
 		layout->Add(cleanup, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10)));
-		auto row = new wxWrapSizer(wxHORIZONTAL);
+		auto row = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		auto button = [&](wxString const& label, char const* name, auto action) {
-			auto b = new wxButton(this, wxID_ANY, label);
+			auto b = new ui::Button(this, wxID_ANY, label);
 			b->SetName(name);
 			b->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { Run([&] { (this->*action)(); }); });
 			row->Add(b, wxSizerFlags().Border(wxRIGHT | wxTOP, FromDIP(4)));
@@ -378,7 +380,7 @@ public:
 		button(_("Check Sign-in"), "workbench-account-check", &Accounts::CheckSite);
 		button(_("Clear Authorization…"), "workbench-account-clear", &Accounts::Clear);
 		button(_("Delete…"), "workbench-account-delete", &Accounts::Remove);
-		retry = new wxButton(this, wxID_ANY, _("Retry Cleanup"));
+		retry = new ui::Button(this, wxID_ANY, _("Retry Cleanup"));
 		retry->SetName("workbench-account-retry-cleanup");
 		retry->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
 			Run([&] {
@@ -390,7 +392,7 @@ public:
 		});
 		row->Add(retry, wxSizerFlags().Border(wxRIGHT | wxTOP, FromDIP(4)));
 		button(_("Browser Permissions…"), "workbench-browser-permissions-button", &Accounts::Permissions);
-		auto tools = new wxButton(this, wxID_ANY, _("Download Tools…"));
+		auto tools = new ui::Button(this, wxID_ANY, _("Download Tools…"));
 		tools->SetName("workbench-account-tools");
 		tools->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ShowWorkbenchTools(this); });
 		row->Add(tools, wxSizerFlags().Border(wxRIGHT | wxTOP, FromDIP(4)));
@@ -398,9 +400,9 @@ public:
 		status = new wxStaticText(this, wxID_ANY, {});
 		status->SetName("workbench-account-status");
 		layout->Add(status, wxSizerFlags().Expand().Border(wxALL, FromDIP(10)));
-		auto close = new wxButton(this, wxID_CANCEL, _("Close"));
+		auto close = new ui::Button(this, wxID_CANCEL, _("Close"));
 		layout->Add(close, wxSizerFlags().Right().Border(wxALL, FromDIP(10)));
-		SetSizerAndFit(layout);
+		SetSizerAndFit(layout);ui::Style(this);
 		SetEscapeId(wxID_CANCEL);
 		Run([this] {
 			// Retrying old removals on opening keeps a pending cleanup from waiting for a click.
@@ -423,18 +425,18 @@ std::optional<BrowserSource> Accounts::ChooseBrowser(SitePolicy const& site) {
 	layout->Add(steps, wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
 	auto grid = new wxFlexGridSizer(2, dialog.FromDIP(6), dialog.FromDIP(8));
 	grid->AddGrowableCol(1, 1);
-	auto browser = new wxChoice(&dialog, wxID_ANY);
+	auto browser = new ui::Choice(&dialog, wxID_ANY);
 	browser->SetName("workbench-browser-kind");
 	for (auto b : Browsers()) browser->Append(to_wx(BrowserName(b)));
 	browser->SetSelection(0);
-	auto profile = new wxChoice(&dialog, wxID_ANY);
+	auto profile = new ui::Choice(&dialog, wxID_ANY);
 	profile->SetName("workbench-browser-profile");
-	auto other = new wxButton(&dialog, wxID_ANY, _("Other Folder…"));
+	auto other = new ui::Button(&dialog, wxID_ANY, _("Other Folder…"));
 	other->SetName("workbench-browser-profile-folder");
-	auto container = new wxTextCtrl(&dialog, wxID_ANY);
+	auto container = new ui::TextInput(&dialog, wxID_ANY);
 	container->SetName("workbench-browser-container");
 	container->SetHint(_("Firefox container name, if any"));
-	auto keyring = new wxChoice(&dialog, wxID_ANY);
+	auto keyring = new ui::Choice(&dialog, wxID_ANY);
 	keyring->SetName("workbench-browser-keyring");
 	keyring->Append(_("Default"));
 	for (auto const& k : BrowserKeyrings()) keyring->Append(to_wx(k));
@@ -476,7 +478,7 @@ std::optional<BrowserSource> Accounts::ChooseBrowser(SitePolicy const& site) {
 	grid->Add(new wxStaticText(&dialog, wxID_ANY, _("Keyring")), wxSizerFlags().CenterVertical());
 	grid->Add(keyring, wxSizerFlags().Expand());
 	layout->Add(grid, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, dialog.FromDIP(10)));
-	auto open = new wxButton(&dialog, wxID_ANY, wxString::Format(_("Open %s Sign-in Page"), to_wx(site.name)));
+	auto open = new ui::Button(&dialog, wxID_ANY, wxString::Format(_("Open %s Sign-in Page"), to_wx(site.name)));
 	open->SetName("workbench-browser-open-login");
 	open->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { wxLaunchDefaultBrowser(to_wx(site.login_url)); });
 	layout->Add(open, wxSizerFlags().Border(wxALL, dialog.FromDIP(10)));
@@ -484,10 +486,10 @@ std::optional<BrowserSource> Accounts::ChooseBrowser(SitePolicy const& site) {
 		"above, open the page there yourself. Aegisub never closes your browser."));
 	note->Wrap(dialog.FromDIP(480));
 	layout->Add(note, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, dialog.FromDIP(10)));
-	auto buttons = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
+	auto buttons = ui::DialogButtons(&dialog,wxOK | wxCANCEL);
 	dialog.FindWindow(wxID_OK)->SetLabel(_("Read Authorization"));
 	layout->Add(buttons, wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
-	dialog.SetSizerAndFit(layout);
+	dialog.SetSizerAndFit(layout);ui::Style(&dialog);
 	fill();
 	if (dialog.ShowModal() != wxID_OK) return {};
 	auto chosen = profile->GetSelection();

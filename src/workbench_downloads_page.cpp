@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_downloads_page.h"
+#include "workbench_ui.h"
 #include "workbench_internal.h"
 #include "workbench_keychain.h"
 #include "workbench_tool_settings.h"
@@ -34,6 +35,7 @@
 
 namespace {
 using namespace workbench;
+namespace ui = workbench::ui;
 
 int64_t Seconds() {
 	return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -218,19 +220,23 @@ wxString Bytes(int64_t bytes) {
 	return wxFileName::GetHumanReadableSize(wxULongLong(static_cast<unsigned long long>(bytes)), "0 B", 1, wxSIZE_CONV_SI);
 }
 
-class Downloads final : public wxDialog {
+class Downloads final : public wxPanel {
 	Path database;
 	agi::Context* context;
 	std::optional<Manifest> project;
 	WorkbenchDownloadQueue& queue;
-	wxListView* list;
+	ui::List* list;
 	wxStaticText *status, *tools_note;
 	wxInfoBar* info;
-	wxButton *cancel, *retry, *assign, *open, *editor;
+	ui::Button *cancel, *retry, *assign, *open, *editor;
 	wxTimer timer;
 	std::vector<DownloadTask> rows;
 	std::string offer; // the finished download the info bar offers to open
 	int ticks = 0;
+	bool HasQueue() const {
+		auto found = Queues().find(database);
+		return found != Queues().end() && found->second.get() == &queue;
+	}
 
 	template<class Action> void Run(Action action) {
 		try { action(); }
@@ -254,7 +260,8 @@ class Downloads final : public wxDialog {
 		for (size_t i = 0; i < rows.size(); ++i) {
 			auto const& t = rows[i];
 			auto item = list->InsertItem(static_cast<long>(i), to_wx(t.title.empty() ? t.name : t.title));
-			list->SetItem(item, 1, t.project_id.empty() ? _("Inbox") : to_wx(t.project_name));
+			list->SetItem(item, 1, StateText(t));
+            list->decorations.push_back({t.project_id.empty()?_("Inbox"):to_wx(t.project_name),t.state});
 			if (t.id == keep) list->Select(item);
 		}
 		list->Thaw();
@@ -267,7 +274,7 @@ class Downloads final : public wxDialog {
 		for (size_t i = 0; i < rows.size(); ++i) {
 			auto const& t = rows[i];
 			auto item = static_cast<long>(i);
-			list->SetItem(item, 2, StateText(t));
+			list->SetItem(item, 1, StateText(t));
 			wxString amount, speed, eta;
 			if (auto it = live.find(t.id); it != live.end()) {
 				auto const& p = it->second;
@@ -280,13 +287,14 @@ class Downloads final : public wxDialog {
 				}
 			}
 			else if (t.downloaded >= 0 && !t.Finished() && t.stage != "downloaded") amount = Bytes(t.downloaded) + " / " + Bytes(t.total);
-			list->SetItem(item, 3, amount);
+			list->SetItem(item, 2, amount);
 			list->SetItem(item, 4, speed);
 			list->SetItem(item, 5, eta);
 			list->SetItem(item, 6, wxString::Format("%lld", static_cast<long long>(t.attempts)));
 			auto problem = ProblemText(t.problem);
 			if (!t.reason.empty()) problem += (problem.empty() ? "" : ": ") + to_wx(t.reason);
 			list->SetItem(item, 7, problem);
+            list->decorations[i].state=t.state;list->decorations[i].detail=(t.project_id.empty()?_("Inbox"):to_wx(t.project_name))+"  ·  "+speed+(eta.empty()?wxString():"  ·  "+eta)+(problem.empty()?wxString():"  ·  "+problem);
 		}
 	}
 	void UpdateButtons() {
@@ -323,11 +331,11 @@ class Downloads final : public wxDialog {
 	void Assign();
 public:
 	Downloads(wxWindow* parent, agi::Context* c, Path const& db, std::optional<Manifest> p)
-	: wxDialog(parent, wxID_ANY, p ? wxString::Format(_("Downloads — %s"), to_wx(p->name)) : _("Download Center"),
-	           wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+	: wxPanel(parent, wxID_ANY)
 	, database(db), context(c), project(std::move(p)), queue(WorkbenchDownloadQueue::For(db)), timer(this) {
 		SetName("workbench-downloads");
 		auto layout = new wxBoxSizer(wxVERTICAL);
+        auto heading = new wxStaticText(this,wxID_ANY,_("Download Center"));ui::Heading(heading);layout->Add(heading,0,wxALL,FromDIP(24));
 		info = new wxInfoBar(this);
 		info->SetName("workbench-download-info");
 		info->AddButton(wxID_OPEN, _("Open in Editor"));
@@ -341,17 +349,16 @@ public:
 		tools_note->SetName("workbench-download-tools-note");
 		tools_note->SetForegroundColour(*wxRED);
 		layout->Add(tools_note, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10)));
-		list = new wxListView(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(900, 300)), wxLC_REPORT | wxLC_SINGLE_SEL);
+		list = new ui::List(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(900, 300)), wxLC_REPORT | wxLC_SINGLE_SEL);
 		list->SetName("workbench-download-list");
-		for (auto const& [name, width] : {std::pair{_("Title"), 220}, {_("Project"), 120}, {_("State"), 150}, {_("Progress"), 150},
-		                                  {_("Speed"), 80}, {_("Remaining"), 70}, {_("Attempts"), 60}, {_("Problem"), 260}})
-			list->AppendColumn(name, wxLIST_FORMAT_LEFT, FromDIP(width));
+        for (auto const& [name,width] : {std::pair{_("Title"),360},{_("State"),160},{_("Progress"),200}}) list->AppendColumn(name,wxLIST_FORMAT_LEFT,FromDIP(width));
+
 		list->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { UpdateButtons(); });
 		list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { UpdateButtons(); });
 		layout->Add(list, wxSizerFlags(1).Expand().Border(wxALL, FromDIP(10)));
 		auto row = new wxBoxSizer(wxHORIZONTAL);
 		auto button = [&](wxString const& label, char const* name, std::function<void()> action) {
-			auto b = new wxButton(this, wxID_ANY, label);
+			auto b = new ui::Button(this, wxID_ANY, label);
 			b->SetName(name);
 			b->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { Run(action); });
 			row->Add(b, wxSizerFlags().Border(wxRIGHT, FromDIP(4)));
@@ -385,21 +392,22 @@ public:
 		});
 		editor = button(_("Open in Editor"), "workbench-download-editor", [this] { if (auto t = Selected()) OpenInEditor(*t); });
 		row->AddStretchSpacer();
-		auto tools = new wxButton(this, wxID_ANY, _("Download Tools…"));
+		auto tools = new ui::Button(this, wxID_ANY, _("Download Tools…"));
 		tools->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ShowWorkbenchTools(this); });
 		row->Add(tools);
 		layout->Add(row, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, FromDIP(10)));
 		status = new wxStaticText(this, wxID_ANY, {});
 		status->SetName("workbench-download-status");
 		layout->Add(status, wxSizerFlags().Expand().Border(wxALL, FromDIP(10)));
-		auto close = new wxButton(this, wxID_CANCEL, _("Close"));
+		auto close = new ui::Button(this, wxID_CANCEL, _("Close"));
 		layout->Add(close, wxSizerFlags().Right().Border(wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10)));
-		SetSizerAndFit(layout);
-		SetEscapeId(wxID_CANCEL);
-		Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { timer.Stop(); queue.on_change = {}; Destroy(); });
+		auto padded=new wxBoxSizer(wxVERTICAL);padded->Add(layout,1,wxEXPAND|wxALL,FromDIP(14));SetSizer(padded);ui::Style(this);
+        close->Hide();
+		Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) { timer.Stop(); Destroy(); });
 		Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Close(); }, wxID_CANCEL);
 		queue.on_change = [ref = wxWeakRef<Downloads>(this)](std::string const& id) { if (ref) ref->Finished(id); };
 		Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+			if (!HasQueue()) { timer.Stop(); return; }
 			Run([&] {
 				// Progress every half second, the list from the library every few.
 				if (++ticks % 6 == 0) Reload();
@@ -410,7 +418,10 @@ public:
 		if (!queue.Owner())
 			tools_note->SetLabelText(_("Another Aegisub window runs the downloads of this library. They are listed here, but start only there."));
 		Run([&] { Reload(); });
-		CenterOnParent();
+	}
+	~Downloads() override {
+		timer.Stop();
+		if (HasQueue()) queue.on_change = {};
 	}
 };
 
@@ -421,13 +432,13 @@ void Downloads::Add() {
 	dialog.SetName("workbench-download-new");
 	auto layout = new wxBoxSizer(wxVERTICAL);
 	layout->Add(new wxStaticText(&dialog, wxID_ANY, _("Addresses, one on each line")), wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, dialog.FromDIP(10)));
-	auto urls = new wxTextCtrl(&dialog, wxID_ANY, {}, wxDefaultPosition, dialog.FromDIP(wxSize(520, 100)), wxTE_MULTILINE);
+	auto urls = new ui::TextInput(&dialog, wxID_ANY, {}, wxDefaultPosition, dialog.FromDIP(wxSize(520, 100)), wxTE_MULTILINE);
 	urls->SetName("workbench-download-urls");
 	layout->Add(urls, wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
 	auto grid = new wxFlexGridSizer(2, dialog.FromDIP(6), dialog.FromDIP(8));
 	grid->AddGrowableCol(1, 1);
 	Index index(database);
-	auto target = new wxChoice(&dialog, wxID_ANY);
+	auto target = new ui::Choice(&dialog, wxID_ANY);
 	target->SetName("workbench-download-target");
 	std::vector<std::string> targets;
 	target->Append(_("Inbox (choose a project later)")); targets.push_back("");
@@ -437,7 +448,7 @@ void Downloads::Add() {
 	target->SetSelection(0);
 	if (project)
 		for (size_t i = 0; i < targets.size(); ++i) if (targets[i] == project->id) target->SetSelection(static_cast<int>(i));
-	auto account = new wxChoice(&dialog, wxID_ANY);
+	auto account = new ui::Choice(&dialog, wxID_ANY);
 	account->SetName("workbench-download-account");
 	std::vector<std::string> accounts{""};
 	account->Append(_("Without an account"));
@@ -447,13 +458,13 @@ void Downloads::Add() {
 		accounts.push_back(a.id);
 	}
 	account->SetSelection(0);
-	auto rule = new wxChoice(&dialog, wxID_ANY);
+	auto rule = new ui::Choice(&dialog, wxID_ANY);
 	rule->SetName("workbench-download-rule");
 	rule->Append(_("By platform: video/<site>/"));
 	rule->Append(_("By series: video/<series>/"));
 	rule->Append(_("By episode: video/<series>/<episode>/"));
 	rule->SetSelection(0);
-	auto name = new wxTextCtrl(&dialog, wxID_ANY, to_wx(OPT_GET("Workbench/Downloads/Name")->GetString()));
+	auto name = new ui::TextInput(&dialog, wxID_ANY, to_wx(OPT_GET("Workbench/Downloads/Name")->GetString()));
 	name->SetName("workbench-download-name");
 	for (auto [label, control] : {std::pair<wxString, wxWindow*>{_("Put into"), target}, {_("Account"), account},
 	                              {_("Folder"), rule}, {_("File name"), name}}) {
@@ -465,7 +476,7 @@ void Downloads::Add() {
 		"only what the site offers to everyone is downloaded; a download with an account never goes on without it."));
 	hint->Wrap(dialog.FromDIP(520));
 	layout->Add(hint, wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
-	layout->Add(dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL), wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
+	layout->Add(ui::DialogButtons(&dialog,wxOK | wxCANCEL), wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
 	dialog.FindWindow(wxID_OK)->SetLabel(_("Download"));
 	dialog.SetSizerAndFit(layout);
 	if (dialog.ShowModal() != wxID_OK) return;
@@ -498,14 +509,14 @@ void Downloads::Assign() {
 	wxArrayString names;
 	for (auto const& l : locations) names.Add(to_wx(l.name));
 	if (names.empty()) { Say(_("Create or open a project first.")); return; }
-	wxSingleChoiceDialog choose(this, _("Which project should the file go into?"), _("Choose Project"), names);
+	ui::SingleChoiceDialog choose(this, _("Which project should the file go into?"), _("Choose Project"), names);
 	choose.SetName("workbench-download-assign-project");
 	if (choose.ShowModal() != wxID_OK) return;
 	wxArrayString rules;
 	rules.Add(_("By platform: video/<site>/"));
 	rules.Add(_("By series: video/<series>/"));
 	rules.Add(_("By episode: video/<series>/<episode>/"));
-	wxSingleChoiceDialog rule(this, _("Which folder of its video folder?"), _("Choose Project"), rules);
+	ui::SingleChoiceDialog rule(this, _("Which folder of its video folder?"), _("Choose Project"), rules);
 	rule.SetName("workbench-download-assign-rule");
 	if (rule.ShowModal() != wxID_OK) return;
 	char const* ids[] = {"platform", "series", "episode"};
@@ -515,16 +526,15 @@ void Downloads::Assign() {
 }
 }
 
-void ShowWorkbenchDownloads(wxWindow* parent, agi::Context* context, Path const& database, std::optional<Manifest> const& project) {
+wxWindow* CreateWorkbenchDownloads(wxWindow* parent, agi::Context* context, Path const& database, std::optional<Manifest> const& project) {
 	// One window at a time: a second request brings it forward.
 	if (auto existing = wxWindow::FindWindowByName("workbench-downloads")) {
-		existing->Raise();
-		return;
+		if(existing->GetParent()==parent){existing->Show();return existing;}
 	}
 	auto dialog = new Downloads(parent, context, database, project);
 	dialog->Show();
 	// Which tools are missing is said once the window is up; looking for them runs each, so not on this thread.
-	std::thread([ref = wxWeakRef<wxDialog>(dialog), chosen = WorkbenchChosenTools()] {
+	std::thread([ref = wxWeakRef<wxWindow>(dialog), chosen = WorkbenchChosenTools()] {
 		auto tools = CheckTools(chosen);
 		wxTheApp->CallAfter([ref, tools] {
 			if (!ref) return;
@@ -538,4 +548,9 @@ void ShowWorkbenchDownloads(wxWindow* parent, agi::Context* context, Path const&
 			ref->Layout();
 		});
 	}).detach();
+    return dialog;
+}
+
+void ShowWorkbenchDownloads(wxWindow* parent, agi::Context* context, Path const& database, std::optional<Manifest> const& project) {
+    auto dialog=new wxDialog(parent,wxID_ANY,_("Download Center"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);auto panel=CreateWorkbenchDownloads(dialog,context,database,project);auto layout=new wxBoxSizer(wxVERTICAL);layout->Add(panel,1,wxEXPAND);dialog->SetSizer(layout);dialog->SetSize(dialog->FromDIP(wxSize(1080,700)));dialog->Show();
 }

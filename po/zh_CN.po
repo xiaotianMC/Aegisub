@@ -14253,3 +14253,75 @@ msgstr "项目资料与管理"
 #: src/workbench_home.cpp:974
 msgid "All statuses"
 msgstr "全部状态"
+
+#: src\workbench_home.cpp:983
+msgid "Application mode"
+msgstr "应用模式"
+
+#: src\workbench_home.cpp:983
+msgid "Choose light, dark, or follow the system appearance."
+msgstr "选择浅色、深色或跟随系统外观。"
+
+#: src\workbench_home.cpp:984
+msgid "Accent colour"
+msgstr "主题强调色"
+
+#: src\workbench_home.cpp:984
+msgid "Used for selected navigation, buttons and active states."
+msgstr "用于导航指示、主要按钮和激活状态。"
+
+#: src\workbench_home.cpp:984
+msgid "Purple"
+msgstr "星海紫"
+
+#: src\workbench_home.cpp:984
+msgid "Amber"
+msgstr "琥珀金"
+
+#: src\workbench_home.cpp:985
+msgid "List density"
+msgstr "列表密度"
+
+#: src\workbench_home.cpp:985
+msgid "Choose comfortable or compact project and file rows."
+msgstr "选择舒适或紧凑的项目与文件行高。"
+
+#: src\workbench_home.cpp:985
+msgid "Comfortable"
+msgstr "舒适"
+
+#: src\workbench_home.cpp:985
+msgid "Compact"
+msgstr "紧凑"
+
+#: src\workbench_home.cpp:986
+msgid "Corner radius"
+msgstr "卡片与控件圆角"
+
+#: src\workbench_home.cpp:986
+msgid "Adjust the corners of workbench cards and controls."
+msgstr "调整工作台卡片和控件的圆角。"
+
+#: src\workbench_home.cpp:986
+msgid "Soft"
+msgstr "柔和"
+
+#: src\workbench_home.cpp:986
+msgid "Square"
+msgstr "硬朗"
+
+#: src\workbench_ui.cpp:58
+msgid "Press"
+msgstr "按下"
+
+#: src\workbench_ui.cpp:156
+msgid "OK"
+msgstr "确定"
+
+msgid "%zu browser profile will ask again."
+msgid_plural "%zu browser profiles will ask again."
+msgstr[0] "%zu 个浏览器配置文件将重新询问。"
+
+msgid "%zu download added."
+msgid_plural "%zu downloads added."
+msgstr[0] "已添加 %zu 个下载任务。"

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_series.h"
+#include "workbench_ui.h"
+
 #include "workbench_metadata.h"
 #include "compat.h"
 
@@ -21,6 +23,7 @@
 
 namespace {
 using namespace workbench;
+namespace ui = workbench::ui;
 struct Result {
 	SeriesOverview overview;
 	std::string selected;
@@ -34,8 +37,9 @@ class SeriesPage final : public wxPanel {
 	std::function<void(Manifest const&)> updated;
 	std::function<void(wxWindow*)> leave;
 	wxStaticText *title, *summary, *message;
-	wxListBox* list;
-	wxButton *create, *attach, *open, *remove, *refresh, *back;
+	ui::List* list;
+	ui::Progress* progress;
+	ui::Button *create, *attach, *open, *remove, *refresh, *back;
 	std::vector<EpisodeState> states;
 	wxTimer timer;
 	std::future<Result> result;
@@ -71,11 +75,13 @@ class SeriesPage final : public wxPanel {
 			done += state.status == "done";
 			unknown += !state.error.empty();
 			auto label = state.error.empty() ? WorkbenchStatusLabel(state.status) : _("Status unknown");
-			auto row = list->Append(to_wx(ep.label) + "  —  " + to_wx(state.name) + "  —  " + label + "  —  " + to_wx(ep.relative.generic_string()));
+			auto row = list->Append(to_wx(ep.label) + " · " + to_wx(state.name));
+            list->SetItem(row,1,label);list->SetItem(row,2,to_wx(ep.relative.generic_string()));list->decorations.push_back({{},state.error.empty()?state.status:"unknown"});
 			if (ep.project_id == loaded.selected) list->SetSelection(row);
 		}
 		summary->SetLabelText(wxString::Format(_("%u of %u episodes completed, %u unknown"), done, unsigned(states.size()), unknown));
-		Selection();
+		progress->SetValue(states.empty()?0:int(done*100/states.size()));
+        Selection();
 		updated(series);
 		if (!loaded.notice.empty()) message->SetLabelText(to_wx(loaded.notice));
 	}
@@ -98,7 +104,7 @@ class SeriesPage final : public wxPanel {
 		std::string name;
 		Folders folders;
 		if (make) {
-			wxTextEntryDialog prompt(this, _("Name of the new project folder"), _("New Episode"));
+			ui::TextEntryDialog prompt(this, _("Name of the new project folder"), _("New Episode"));
 			if (prompt.ShowModal() != wxID_OK) return;
 			name = from_wx(prompt.GetValue());
 			folders = project_template();
@@ -108,7 +114,7 @@ class SeriesPage final : public wxPanel {
 			if (picker.ShowModal() != wxID_OK) return;
 			source = from_wx(picker.GetPath());
 		}
-		wxTextEntryDialog number(this, _("Episode number or label"), _("Series Episodes"), wxString::Format("%zu", series.episodes.size() + 1));
+		ui::TextEntryDialog number(this, _("Episode number or label"), _("Series Episodes"), wxString::Format("%zu", series.episodes.size() + 1));
 		if (number.ShowModal() != wxID_OK) return;
 		auto label = from_wx(number.GetValue().Strip(wxString::both));
 		if (label.empty()) { message->SetLabelText(_("Enter an episode number or label.")); return; }
@@ -165,15 +171,16 @@ public:
 		SetName("workbench-series");
 		auto box = new wxBoxSizer(wxVERTICAL);
 		title = new wxStaticText(this, wxID_ANY, to_wx(s.name));
-		title->SetFont(title->GetFont().Larger().Bold());
+		ui::Heading(title);
 		box->Add(title, wxSizerFlags().Border(wxALL, FromDIP(8)));
 		summary = new wxStaticText(this, wxID_ANY, {}); summary->SetName("series-progress");
 		box->Add(summary, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
-		list = new wxListBox(this, wxID_ANY); list->SetName("series-list");
+        progress=new ui::Progress(this,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(-1,4)));box->Add(progress,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+		list = new ui::List(this);list->AppendColumn(_("Project"),wxLIST_FORMAT_LEFT,FromDIP(360));list->AppendColumn(_("Production status"),wxLIST_FORMAT_LEFT,FromDIP(150));list->AppendColumn(_("Folder"),wxLIST_FORMAT_LEFT,FromDIP(220)); list->SetName("series-list");
 		box->Add(list, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT, FromDIP(8)));
-		auto buttons = new wxWrapSizer;
+		auto buttons = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		auto button = [&](wxString const& label, char const* name, auto action) {
-			auto b = new wxButton(this, wxID_ANY, label); b->SetName(name);
+			auto b = new ui::Button(this, wxID_ANY, label); b->SetName(name);
 			b->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { Report(action); });
 			buttons->Add(b, wxSizerFlags().Border(wxRIGHT, FromDIP(5)));
 			return b;
@@ -187,7 +194,7 @@ public:
 		box->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
 		message = new wxStaticText(this, wxID_ANY, {}); message->SetName("series-status");
 		box->Add(message, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
-		SetSizer(box);
+		auto padded=new wxBoxSizer(wxVERTICAL);padded->Add(box,1,wxEXPAND|wxALL,FromDIP(24));SetSizer(padded);ui::Style(this);
 		list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { Report([&] { Selection(); }); });
 		list->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) { Report([&] { OpenSelected(); }); });
 		Bind(wxEVT_TIMER, [this](wxTimerEvent&) {

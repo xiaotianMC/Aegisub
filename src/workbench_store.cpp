@@ -198,9 +198,16 @@ void detail::CreateRemovalStage(Path const& directory) {
 
 bool detail::MoveNoReplace(Path const& source, Path const& destination) {
 #ifdef _WIN32
-	if (MoveFileW(source.c_str(), destination.c_str())) return true;
-	auto error = GetLastError();
-	if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) return false;
+	DWORD error = 0;
+	for (int attempt = 0; attempt <= 10; ++attempt) {
+		if (MoveFileW(source.c_str(), destination.c_str())) return true;
+		error = GetLastError();
+		if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) return false;
+		// Directory watchers and file scanners can briefly hold a handle without delete sharing.
+		if (attempt == 10 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)) break;
+		Sleep(50);
+	}
+	throw Error("Cannot move " + source.string() + " to " + destination.string() + " (Windows error " + std::to_string(error) + ")");
 #elif defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
 	if (::syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) == 0) return true;
 	if (errno == EEXIST) return false;

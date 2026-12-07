@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_removal.h"
+#include "workbench_ui.h"
+namespace ui = workbench::ui;
 #include "compat.h"
 #include "options.h"
 
@@ -21,11 +23,11 @@ WorkbenchRemoval ChooseWorkbenchRemoval(wxWindow* parent, wxString const& title,
 	text->Wrap(dialog.FromDIP(440));
 	layout->Add(text, wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
 	auto saved = OPT_GET(option)->GetString();
-	std::vector<wxRadioButton*> buttons;
+	std::vector<ui::RadioButton*> buttons;
 	size_t initial = choices.size();
 	for (size_t i = 0; i < choices.size(); ++i) {
 		auto const& choice = choices[i];
-		auto button = new wxRadioButton(&dialog, wxID_ANY, choice.label, wxDefaultPosition, wxDefaultSize, i ? 0 : wxRB_GROUP);
+		auto button = new ui::RadioButton(&dialog, wxID_ANY, choice.label, wxDefaultPosition, wxDefaultSize, i ? 0 : wxRB_GROUP);
 		button->SetName(to_wx("workbench-removal-" + choice.value));
 		button->Enable(choice.enabled);
 		if (choice.enabled && (initial == choices.size() || choice.value == saved)) initial = i;
@@ -40,10 +42,10 @@ WorkbenchRemoval ChooseWorkbenchRemoval(wxWindow* parent, wxString const& title,
 	}
 	if (initial == choices.size()) return {};
 	buttons[initial]->SetValue(true);
-	auto keep = new wxCheckBox(&dialog, wxID_ANY, remember);
+	auto keep = new ui::CheckBox(&dialog, wxID_ANY, remember);
 	keep->SetName("workbench-removal-default");
 	layout->Add(keep, wxSizerFlags().Border(wxALL, dialog.FromDIP(10)));
-	auto actions = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
+	auto actions = ui::DialogButtons(&dialog,wxOK | wxCANCEL);
 	actions->GetAffirmativeButton()->SetLabel(_("Continue…"));
 	layout->Add(actions, wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
 	dialog.SetSizerAndFit(layout);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_history.h"
+#include "workbench_ui.h"
+namespace ui = workbench::ui;
 #include "compat.h"
 
 #include <libaegisub/exception.h>
@@ -35,9 +37,9 @@ wxString Item(Path const& from, Path const& to) {
 class History final : public wxDialog {
 	Index& index;
 	std::function<bool(Path const&)> in_use;
-	wxListView* list;
+	ui::List* list;
 	wxStaticText* status;
-	wxButton *undo, *dismiss;
+	ui::Button *undo, *dismiss;
 	std::vector<InterruptedOperation> interrupted;
 	std::vector<FileHistoryEntry> entries;
 
@@ -125,7 +127,7 @@ public:
 		                                                "item is still where they left it. Permanent deletion cannot be undone."));
 		intro->Wrap(FromDIP(620));
 		layout->Add(intro, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
-		list = new wxListView(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(720, 300)), wxLC_REPORT | wxLC_SINGLE_SEL);
+		list = new ui::List(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(720, 300)), wxLC_REPORT | wxLC_SINGLE_SEL);
 		list->SetName("workbench-history-list");
 		list->AppendColumn(_("Time"), wxLIST_FORMAT_LEFT, FromDIP(120));
 		list->AppendColumn(_("Operation"), wxLIST_FORMAT_LEFT, FromDIP(130));
@@ -138,10 +140,10 @@ public:
 		status->SetName("workbench-history-status");
 		layout->Add(status, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
 		auto buttons = new wxBoxSizer(wxHORIZONTAL);
-		undo = new wxButton(this, wxID_ANY, _("Undo…"));
+		undo = new ui::Button(this, wxID_ANY, _("Undo…"));
 		undo->SetName("workbench-history-undo");
 		undo->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Report([&] { Undo(); }); });
-		dismiss = new wxButton(this, wxID_ANY, _("Mark as Checked"));
+		dismiss = new ui::Button(this, wxID_ANY, _("Mark as Checked"));
 		dismiss->SetName("workbench-history-dismiss");
 		dismiss->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Report([&] {
 			if (auto step = SelectedInterrupted()) {
@@ -153,10 +155,10 @@ public:
 		buttons->Add(undo, wxSizerFlags().Border(wxRIGHT, FromDIP(5)));
 		buttons->Add(dismiss);
 		buttons->AddStretchSpacer();
-		buttons->Add(new wxButton(this, wxID_CLOSE, _("Close")));
+		buttons->Add(new ui::Button(this, wxID_CLOSE, _("Close")));
 		SetEscapeId(wxID_CLOSE);
 		layout->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
-		SetSizerAndFit(layout);
+		SetSizerAndFit(layout);ui::Style(this);
 		Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CLOSE); }, wxID_CLOSE);
 		Report([&] { Fill(); });
 	}

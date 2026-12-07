@@ -53,3 +53,5 @@ public:
 // retrying, choosing a project for a file in the Inbox, and opening a finished download in the editor.
 void ShowWorkbenchDownloads(wxWindow* parent, agi::Context* context, workbench::Path const& database,
                             std::optional<workbench::Manifest> const& project = std::nullopt);
+wxWindow* CreateWorkbenchDownloads(wxWindow* parent, agi::Context* context, workbench::Path const& database,
+                            std::optional<workbench::Manifest> const& project = std::nullopt);

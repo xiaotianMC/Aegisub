@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_activity.h"
+#include "workbench_ui.h"
+#include <wx/dcbuffer.h>
+#include <wx/dcgraph.h>
 #include "compat.h"
 #include "workbench_history.h"
 #include "workbench_internal.h"
@@ -48,6 +51,7 @@
 
 namespace {
 using namespace workbench;
+namespace ui = workbench::ui;
 using namespace workbench::detail;
 constexpr int page_size = 50;
 
@@ -74,13 +78,7 @@ wxString StateLabel(std::string const& value) {
 }
 
 // Rows come from the dialog, so a folder of many thousands of entries lists without copying them into the control.
-class FileList final : public wxListView {
-public:
-	std::function<wxString(long, long)> text;
-	explicit FileList(wxWindow* parent)
-	: wxListView(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_VIRTUAL) {}
-	wxString OnGetItemText(long item, long column) const override { return text ? text(item, column) : wxString(); }
-};
+using FileList = ui::List;
 
 class FileDrop final : public wxFileDropTarget {
 	std::function<void(wxArrayString const&)> handle;
@@ -104,29 +102,33 @@ int64_t ModifiedSeconds(Path const& path) {
 	return duration_cast<seconds>(system.time_since_epoch()).count();
 }
 
-class Activity final : public wxDialog {
+class Activity final : public wxPanel {
 	Path database;
 	agi::Context* context;
 	std::optional<Manifest> project;
 	std::function<void()> notify_home;
 	Index reader;
-	wxNotebook* pages;
+	ui::Book* pages;
+	wxScrolledWindow* overview_page = nullptr;
+	wxSizer* project_header = nullptr;
+	wxPanel* information_panel = nullptr;
+	std::function<void(wxWindow*)> project_menu;
 	wxPanel *file_page, *task_page;
-	wxChoice *file_view, *task_view;
+	ui::Choice *file_view, *task_view;
 	wxStaticText *overview = nullptr, *suggestion = nullptr;
 	wxStaticText *overview_details = nullptr, *overview_languages = nullptr;
 	wxPanel* suggestion_section = nullptr;
-	wxChoice* production_status = nullptr;
-	wxListView* recent_subtitles = nullptr;
+	ui::Choice* production_status = nullptr;
+	ui::List* recent_subtitles = nullptr;
 	std::vector<FileEntry> recent_entries;
-	wxButton *accept = nullptr, *ignore = nullptr, *open_file, *new_window, *reveal;
+	ui::Button *accept = nullptr, *ignore = nullptr, *open_file, *new_window, *reveal;
 	std::optional<StatusHint> hint;
 	FileList* files;
-	wxSearchCtrl* file_filter;
-	wxListBox *tasks, *outputs;
+	ui::SearchInput* file_filter;
+	ui::List *tasks, *outputs;
 	wxStaticText *location, *scan_status, *task_status, *message;
-	wxButton *file_prev, *file_next, *rebuild, *queue, *task_prev, *task_next, *run, *cancel, *out_prev, *out_next, *stop;
-	wxButton *up, *new_folder, *rename, *import, *copy, *move, *remove, *history;
+	ui::Button *file_prev, *file_next, *rebuild, *queue, *task_prev, *task_next, *run, *cancel, *out_prev, *out_next, *stop;
+	ui::Button *up, *new_folder, *rename, *import, *copy, *move, *remove, *history;
 	int file_offset = 0, task_offset = 0, output_offset = 0;
 	std::vector<FileRow> file_rows;
 	Path folder; // the folder shown by the folder view, relative to the project
@@ -157,8 +159,8 @@ class Activity final : public wxDialog {
 		catch (std::exception const& e) { message->SetLabelText(to_wx(std::string(e.what()))); }
 		Layout();
 	}
-	template<class Action> wxButton* Button(wxWindow* parent, wxSizer* row, wxString label, char const* name, Action action) {
-		auto b = new wxButton(parent, wxID_ANY, label);
+	template<class Action> ui::Button* Button(wxWindow* parent, wxSizer* row, wxString label, char const* name, Action action) {
+		auto b = new ui::Button(parent, wxID_ANY, label);
 		b->SetName(name);
 		b->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { Report(action); });
 		row->Add(b, wxSizerFlags().Border(wxRIGHT, FromDIP(5)));
@@ -290,7 +292,7 @@ class Activity final : public wxDialog {
 		if (!project || !row || Busy()) return;
 		auto relative = row->relative;
 		auto current = to_wx(relative.filename());
-		auto name = wxGetTextFromUser(_("New name:"), _("Rename"), current, this);
+		auto name = ui::GetTextFromUser(_("New name:"), _("Rename"), current, this);
 		if (name.empty() || name == current) return;
 		project = reader.RenameEntry(*project, relative, from_wx(name), InEditor);
 		auto renamed = relative.parent_path() / from_wx(name);
@@ -301,7 +303,7 @@ class Activity final : public wxDialog {
 	}
 	void NewFolder() {
 		if (!project || !Browsing() || Busy()) return;
-		auto name = wxGetTextFromUser(_("Folder name:"), _("New Folder"), _("New Folder"), this);
+		auto name = ui::GetTextFromUser(_("Folder name:"), _("New Folder"), _("New Folder"), this);
 		if (name.empty()) return;
 		auto created = CreateFolder(*project, folder, from_wx(name));
 		file_filter->ChangeValue({});
@@ -587,7 +589,7 @@ class Activity final : public wxDialog {
 	}
 	void RefreshTasks() {
 		auto scope = task_view->GetSelection() == 1 ? TaskView::Downloads : TaskView::Registrations;
-		pages->SetPageText(1, task_view->GetStringSelection());
+		pages->SetPageText(pages->FindPage(task_page), task_view->GetStringSelection());
 		task_rows = reader.Tasks(scope, task_offset, page_size + 1, project ? project->id : "");
 		task_prev->Enable(task_offset > 0);
 		task_next->Enable(task_rows.size() > page_size);
@@ -642,7 +644,7 @@ class Activity final : public wxDialog {
 	void BuildFiles() {
 		auto layout = new wxBoxSizer(wxVERTICAL);
 		auto bar = new wxBoxSizer(wxHORIZONTAL);
-		file_view = new wxChoice(file_page, wxID_ANY);
+		file_view = new ui::Choice(file_page, wxID_ANY);
 		for (auto label : {_("Folders"), _("All files"), _("Recent files"), _("Video files"), _("Subtitle files")}) file_view->Append(label);
 		file_view->SetName("workbench-file-view"); file_view->SetSelection(0);
 		bar->Add(file_view, wxSizerFlags().Center().Border(wxRIGHT, FromDIP(4)));
@@ -655,7 +657,7 @@ class Activity final : public wxDialog {
 		location = new wxStaticText(file_page, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_START);
 		location->SetName("workbench-file-location");
 		bar->Add(location, wxSizerFlags(1).Center().Border(wxRIGHT, FromDIP(4)));
-		file_filter = new wxSearchCtrl(file_page, wxID_ANY);
+		file_filter = new ui::SearchInput(file_page, wxID_ANY);
 		file_filter->SetDescriptiveText(_("Filter by name"));
 		file_filter->SetName("workbench-file-filter");
 		file_filter->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { Report([&] { file_offset = 0; RefreshFiles(); }); });
@@ -663,7 +665,7 @@ class Activity final : public wxDialog {
 		layout->Add(bar, wxSizerFlags().Expand().Border(wxALL, FromDIP(4)));
 		scan_status = new wxStaticText(file_page, wxID_ANY, {});
 		scan_status->SetName("workbench-scan-status");
-		files = new FileList(file_page);
+		files = new FileList(file_page,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxLC_REPORT);
 		files->text = [this](long item, long column) { return CellText(item, column); };
 		files->SetName("workbench-index-files");
 		files->AppendColumn(_("Name"), wxLIST_FORMAT_LEFT, FromDIP(380));
@@ -691,7 +693,7 @@ class Activity final : public wxDialog {
 		});
 		layout->Add(scan_status, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
 		layout->Add(files, wxSizerFlags(1).Expand());
-		auto actions = new wxWrapSizer(wxHORIZONTAL);
+		auto actions = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		file_prev = Button(file_page, actions, _("Previous"), "workbench-files-prev", [this] { file_offset -= page_size; RefreshFiles(); });
 		file_next = Button(file_page, actions, _("Next"), "workbench-files-next", [this] { file_offset += page_size; RefreshFiles(); });
 		new_folder = Button(file_page, actions, _("New Folder"), "workbench-new-folder", [this] { NewFolder(); });
@@ -728,7 +730,7 @@ class Activity final : public wxDialog {
 				return index.QueueRegistration(p, paths, token);
 			});
 		});
-		auto open_actions = new wxWrapSizer;
+		auto open_actions = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		open_file = Button(file_page, open_actions, _("Open in Editor"), "workbench-open-file", [this] { OpenSelected(false); });
 		new_window = Button(file_page, open_actions, _("Open in Independent Editor"), "workbench-open-separate", [this] { OpenSelected(true); });
 		reveal = Button(file_page, open_actions, _("Open Containing Folder"), "workbench-reveal-file", [this] { Reveal(); });
@@ -821,15 +823,15 @@ class Activity final : public wxDialog {
 	}
 	void BuildTasks() {
 		auto layout = new wxBoxSizer(wxVERTICAL);
-		task_view = new wxChoice(task_page, wxID_ANY);
+		task_view = new ui::Choice(task_page, wxID_ANY);
 		task_view->Append(_("Registration Tasks")); task_view->Append(_("Download Tasks")); task_view->SetSelection(0);
 		task_view->SetName("workbench-task-view");
 		task_view->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { Report([&] { task_offset = output_offset = 0; selected.clear(); RefreshTasks(); RememberPage(); }); });
 		layout->Add(task_view, wxSizerFlags().Border(wxALL, FromDIP(4)));
-		tasks = new wxListBox(task_page, wxID_ANY);
+		tasks = new ui::List(task_page, wxID_ANY);
 		tasks->SetName("workbench-registration-list");
 		layout->Add(tasks, wxSizerFlags(1).Expand());
-		auto actions = new wxWrapSizer(wxHORIZONTAL);
+		auto actions = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		task_prev = Button(task_page, actions, _("Previous"), "workbench-tasks-prev", [this] { task_offset -= page_size; RefreshTasks(); });
 		task_next = Button(task_page, actions, _("Next"), "workbench-tasks-next", [this] { task_offset += page_size; RefreshTasks(); });
 		run = Button(task_page, actions, _("Run or Check Registration"), "workbench-run-task", [this] {
@@ -843,10 +845,10 @@ class Activity final : public wxDialog {
 		layout->Add(actions, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, FromDIP(6)));
 		task_status = new wxStaticText(task_page, wxID_ANY, {});
 		layout->Add(task_status, wxSizerFlags().Expand());
-		outputs = new wxListBox(task_page, wxID_ANY);
+		outputs = new ui::List(task_page, wxID_ANY);
 		outputs->SetName("workbench-registration-outputs");
 		layout->Add(outputs, wxSizerFlags(1).Expand());
-		auto nav = new wxWrapSizer(wxHORIZONTAL);
+		auto nav = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		out_prev = Button(task_page, nav, _("Previous Files"), "workbench-outputs-prev", [this] { output_offset -= page_size; RefreshOutputs(); });
 		out_next = Button(task_page, nav, _("Next Files"), "workbench-outputs-next", [this] { output_offset += page_size; RefreshOutputs(); });
 		layout->Add(nav, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, FromDIP(6)));
@@ -873,12 +875,12 @@ class Activity final : public wxDialog {
 			}
 			std::error_code error;
 			if (destination->subsController->HasFile() && std::filesystem::equivalent(path, destination->subsController->Filename(), error)) {
-				Hide(); destination->frame->Raise();
+				destination->frame->ShowEditor(); destination->frame->Raise();
 			}
 		}
 		else if (!separate && kind == FileView::Video) {
 			context->project->LoadVideo(path);
-			if (context->project->VideoName() == path) { Hide(); context->frame->Raise(); }
+			if (context->project->VideoName() == path) { context->frame->ShowEditor(); context->frame->Raise(); }
 		}
 	}
 	// Finishes what an interrupted move left, and says when one needs the user to look.
@@ -909,6 +911,8 @@ class Activity final : public wxDialog {
 		if (!m.owner.empty()) info += "\n" + _("Owner") + "  " + to_wx(m.owner);
 		for (auto const& tag : m.tags) info += "  #" + to_wx(tag);
 		overview_details->SetLabelText(info);
+        overview_details->Wrap(FromDIP(220));
+        if(auto stages=FindWindow("workbench-production-stages")) stages->Refresh();
 		recent_entries.clear();
 		for (auto const& file : reader.Files(project->id, 0, 100, FileView::Recent)) {
 			if (MediaKind(file.relative.string()) != FileView::Subtitles) continue;
@@ -932,8 +936,8 @@ class Activity final : public wxDialog {
 		suggestion->SetLabelText(reason);
 		accept->Enable(hint.has_value()); ignore->Enable(hint.has_value());
 		suggestion_section->Show(hint.has_value());
-		overview->GetParent()->Layout();
-		static_cast<wxScrolledWindow*>(overview->GetParent())->FitInside();
+		overview_page->Layout();
+		static_cast<wxScrolledWindow*>(overview_page)->FitInside();
 	}
 	void ResolveHint(bool apply) {
 		if (hint && project) project = reader.ResolveSuggestion(*project, *hint, apply);
@@ -941,133 +945,81 @@ class Activity final : public wxDialog {
 	}
 	void RememberPage() {
 		auto caption = pages->GetPageText(pages->GetSelection());
-		SetTitle(project ? caption + " — " + to_wx(project->name) : caption);
+		SetLabel(project ? caption + " — " + to_wx(project->name) : caption);
 		if (!project) return;
 		auto page = pages->GetCurrentPage() == file_page ? "files" : pages->GetCurrentPage() != task_page ? "dashboard"
 		          : task_view->GetSelection() == 1 ? "downloads" : "tasks";
 		reader.Visit(*project, page);
 	}
 	void BuildOverview() {
-		auto panel = new wxScrolledWindow(pages, wxID_ANY);
-		panel->SetScrollRate(0, FromDIP(12));
-		auto layout = new wxBoxSizer(wxVERTICAL);
-		auto header = new wxBoxSizer(wxHORIZONTAL);
-		overview = new wxStaticText(panel, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-		overview->SetName("workbench-dashboard-details");
-		overview->SetFont(overview->GetFont().Larger().Bold());
-		header->Add(overview, wxSizerFlags(1).CenterVertical().Border(wxRIGHT, FromDIP(12)));
-		Button(panel, header, _("Continue Editing Subtitles"), "dashboard-continue", [this] {
-			if (!recent_entries.empty()) OpenProjectFile(recent_entries.front().relative, false);
-			else {
-				file_view->SetSelection(static_cast<int>(FileView::Subtitles) + 1);
-				file_offset = 0; pages->SetSelection(pages->FindPage(file_page)); RefreshFiles();
-			}
-		});
-		layout->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(12)));
-		auto state = new wxBoxSizer(wxHORIZONTAL);
-		state->Add(new wxStaticText(panel, wxID_ANY, _("Production status")), wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
-		production_status = new wxChoice(panel, wxID_ANY);
-		production_status->SetName("workbench-dashboard-status");
-		for (auto value : {"todo", "doing", "review", "done", "paused"}) production_status->Append(WorkbenchStatusLabel(value));
-		production_status->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
-			Report([&] {
-				std::array<std::string, 5> states{"todo", "doing", "review", "done", "paused"};
-				auto values = project->metadata;
-				values.status = states.at(production_status->GetSelection());
-				project = UpdateMetadata(*project, values);
-				notify_home();
-			});
-			Report([&] { RefreshOverview(); });
-		});
-		state->Add(production_status, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(16)));
-		overview_languages = new wxStaticText(panel, wxID_ANY, {});
-		state->Add(overview_languages, wxSizerFlags(1).CenterVertical());
-		layout->Add(state, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12)));
-		suggestion_section = new wxPanel(panel);
-		suggestion_section->SetName("workbench-next-step");
-		auto next_step = new wxBoxSizer(wxVERTICAL);
-		next_step->Add(new wxStaticText(suggestion_section, wxID_ANY, _("Next Step")), wxSizerFlags().Border(wxBOTTOM, FromDIP(6)));
-		suggestion = new wxStaticText(suggestion_section, wxID_ANY, {}); suggestion->SetName("workbench-status-suggestion");
-		next_step->Add(suggestion, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(6)));
-		auto actions = new wxWrapSizer;
-		accept = Button(suggestion_section, actions, _("Apply Suggestion"), "workbench-accept-suggestion", [this] { ResolveHint(true); });
-		ignore = Button(suggestion_section, actions, _("Dismiss Suggestion"), "workbench-dismiss-suggestion", [this] { ResolveHint(false); });
-		next_step->Add(actions, wxSizerFlags().Expand());
-		suggestion_section->SetSizer(next_step);
-		layout->Add(suggestion_section, wxSizerFlags().Expand().Border(wxALL, FromDIP(12)));
-		layout->Add(new wxStaticText(panel, wxID_ANY, _("Recent Subtitles")), wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(12)));
-		auto empty = new wxStaticText(panel, wxID_ANY, _("No recently used subtitles. Choose a subtitle from Project Files."));
-		empty->SetName("workbench-recent-empty");
-		layout->Add(empty, wxSizerFlags().Expand().Border(wxALL, FromDIP(12)));
-		recent_subtitles = new wxListView(panel, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(-1, 110)), wxLC_REPORT | wxLC_SINGLE_SEL);
-		recent_subtitles->SetName("workbench-recent-subtitles");
-		recent_subtitles->AppendColumn(_("File name"), wxLIST_FORMAT_LEFT, FromDIP(300));
-		recent_subtitles->AppendColumn(_("Folder"), wxLIST_FORMAT_LEFT, FromDIP(250));
-		recent_subtitles->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
-			auto row = event.GetIndex();
-			if (row >= 0 && static_cast<size_t>(row) < recent_entries.size()) Report([&] { OpenProjectFile(recent_entries[row].relative, false); });
-		});
-		layout->Add(recent_subtitles, wxSizerFlags().Expand().Border(wxALL, FromDIP(12)));
-		auto details = new wxCollapsiblePane(panel, wxID_ANY, _("Project Information"), wxDefaultPosition, wxDefaultSize, wxCP_NO_TLW_RESIZE);
-		details->SetName("workbench-dashboard-information");
-		auto information = new wxBoxSizer(wxVERTICAL);
-		overview_details = new wxStaticText(details->GetPane(), wxID_ANY, {});
-		information->Add(overview_details, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(8)));
-		auto management = new wxWrapSizer;
-		Button(details->GetPane(), management, _("Edit Project Details"), "dashboard-metadata", [this] {
-			if (auto changed = EditWorkbenchMetadata(this, *project)) { project = std::move(changed); RefreshOverview(); notify_home(); }
-		});
-		Button(details->GetPane(), management, _("Open Project Folder"), "dashboard-folder", [this] {
-			RefreshOverview();
-			if (!wxLaunchDefaultApplication(to_wx(project->root))) throw std::runtime_error("Could not open folder: " + project->root.string());
-		});
-		auto links = new wxWrapSizer;
-		for (auto [label, view] : {std::pair{_("Recent files"), FileView::Recent}, {_("Video files"), FileView::Video}, {_("Subtitle files"), FileView::Subtitles}})
-			Button(details->GetPane(), links, label, "", [this, view] { file_view->SetSelection(static_cast<int>(view) + 1); file_offset = 0; pages->SetSelection(pages->FindPage(file_page)); RefreshFiles(); });
-		Button(details->GetPane(), links, _("Download Tasks"), "dashboard-downloads", [this] { Display(WorkbenchActivityPage::Downloads); });
-		Button(details->GetPane(), links, _("Open Editor"), "dashboard-editor", [this] { Hide(); context->frame->ShowEditor(); context->frame->Raise(); });
-		information->Add(management, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(6)));
-		information->Add(links, wxSizerFlags().Expand());
-		details->GetPane()->SetSizer(information);
-		layout->Add(details, wxSizerFlags().Expand().Border(wxALL, FromDIP(12)));
-		panel->Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [panel](wxCollapsiblePaneEvent&) { panel->Layout(); panel->FitInside(); });
-		panel->SetSizer(layout); pages->InsertPage(0, panel, _("Project Overview"));
+		auto panel = new wxScrolledWindow(pages, wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxBORDER_NONE);
+		overview_page=panel; panel->SetBackgroundColour(ui::Colours().layer); panel->SetScrollRate(0,FromDIP(12));
+		project_header = new wxBoxSizer(wxVERTICAL);
+		auto header=new wxBoxSizer(wxHORIZONTAL);
+		overview=new wxStaticText(this,wxID_ANY,{},wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);overview->SetName("workbench-dashboard-details");ui::Heading(overview);header->Add(overview,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(12));
+		auto info=Button(this,header,_("Project Information"),"workbench-project-info",[this]{information_panel->Show(!information_panel->IsShown());pages->SetSelection(pages->FindPage(overview_page));overview_page->Layout();overview_page->FitInside();});info->SetTone(ui::Tone::Subtle);
+		auto more=Button(this,header,"…","workbench-project-more",[this]{if(project_menu)project_menu(FindWindow("workbench-project-more"));});more->SetTone(ui::Tone::Subtle);
+		auto edit=Button(this,header,_("Continue Editing Subtitles"),"dashboard-continue",[this]{if(!recent_entries.empty())OpenProjectFile(recent_entries.front().relative,false);else{file_view->SetSelection(static_cast<int>(FileView::Subtitles)+1);file_offset=0;pages->SetSelection(pages->FindPage(file_page));RefreshFiles();}});edit->SetTone(ui::Tone::Primary);
+		project_header->Add(header,0,wxEXPAND|wxBOTTOM,FromDIP(10));
+		auto status_row=new wxBoxSizer(wxHORIZONTAL);production_status=new ui::Choice(this,wxID_ANY);production_status->SetName("workbench-dashboard-status");for(auto value:{"todo","doing","review","done","paused"})production_status->Append(WorkbenchStatusLabel(value));
+		production_status->Bind(wxEVT_CHOICE,[this](wxCommandEvent&){Report([&]{std::array<std::string,5> states{"todo","doing","review","done","paused"};auto metadata=project->metadata;metadata.status=states.at(production_status->GetSelection());project=UpdateMetadata(*project,metadata);notify_home();RefreshOverview();});});status_row->Add(production_status,0,wxRIGHT,FromDIP(14));overview_languages=new wxStaticText(this,wxID_ANY,{});status_row->Add(overview_languages,1,wxALIGN_CENTER_VERTICAL);project_header->Add(status_row,0,wxEXPAND|wxBOTTOM,FromDIP(20));
+		auto layout=new wxBoxSizer(wxHORIZONTAL);auto main=new wxBoxSizer(wxVERTICAL);
+		auto stages=new ui::Card(panel);stages->SetName("workbench-production-stages");stages->SetMinSize(FromDIP(wxSize(-1,94)));
+		stages->Bind(wxEVT_PAINT,[this,stages](wxPaintEvent&){
+			wxAutoBufferedPaintDC raw(stages);wxGCDC dc(raw);auto p=ui::Colours();dc.SetBackground(wxBrush(stages->GetParent()->GetBackgroundColour()));dc.Clear();dc.SetPen(wxPen(p.stroke));dc.SetBrush(wxBrush(p.card));dc.DrawRoundedRectangle(stages->GetClientRect().Deflate(1),FromDIP(ui::Preference("Workbench/Appearance/Radius",8)));dc.SetTextForeground(p.dim);dc.SetFont(stages->GetFont());dc.DrawText(_("Production status"),FromDIP(16),FromDIP(12));
+			std::array<std::string,4> states{"todo","doing","review","done"};int selected=static_cast<int>(std::find(states.begin(),states.end(),project->metadata.status)-states.begin());if(selected==4)selected=-1;int width=std::max(1,(stages->GetClientSize().x-FromDIP(32))/4);
+			for(int i=0;i<4;++i){int x=FromDIP(16)+i*width,y=FromDIP(52);bool current=i==selected;dc.SetPen(wxPen(current?p.accent:p.stroke));dc.SetBrush(wxBrush(current?p.accent:p.alternate));dc.DrawCircle(x+FromDIP(10),y,FromDIP(10));dc.SetTextForeground(current?p.accent_text:p.dim);dc.DrawLabel(wxString::Format("%d",i+1),{x,y-FromDIP(10),FromDIP(20),FromDIP(20)},wxALIGN_CENTER);dc.SetTextForeground(current?p.accent:p.dim);dc.DrawLabel(WorkbenchStatusLabel(states[i]),{x+FromDIP(27),y-FromDIP(12),width-FromDIP(30),FromDIP(24)},wxALIGN_LEFT|wxALIGN_CENTER_VERTICAL);}
+		});main->Add(stages,0,wxEXPAND|wxBOTTOM,FromDIP(16));
+		suggestion_section=new ui::Card(panel);suggestion_section->SetName("workbench-next-step");auto suggestion_layout=new wxBoxSizer(wxVERTICAL);auto next=new wxStaticText(suggestion_section,wxID_ANY,_("Next Step"));ui::Heading(next,11);suggestion_layout->Add(next,0,wxBOTTOM,FromDIP(6));suggestion=new wxStaticText(suggestion_section,wxID_ANY,{});suggestion->SetName("workbench-status-suggestion");suggestion_layout->Add(suggestion,0,wxEXPAND|wxBOTTOM,FromDIP(8));auto actions=new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);accept=Button(suggestion_section,actions,_("Apply Suggestion"),"workbench-accept-suggestion",[this]{ResolveHint(true);});ignore=Button(suggestion_section,actions,_("Dismiss Suggestion"),"workbench-dismiss-suggestion",[this]{ResolveHint(false);});suggestion_layout->Add(actions,0,wxEXPAND);auto suggestion_pad=new wxBoxSizer(wxVERTICAL);suggestion_pad->Add(suggestion_layout,1,wxEXPAND|wxALL,FromDIP(16));suggestion_section->SetSizer(suggestion_pad);main->Add(suggestion_section,0,wxEXPAND|wxBOTTOM,FromDIP(18));
+		auto recent_label=new wxStaticText(panel,wxID_ANY,_("Recent Subtitles"));ui::Heading(recent_label,11);main->Add(recent_label,0,wxBOTTOM,FromDIP(12));
+		auto empty=new wxStaticText(panel,wxID_ANY,_("No recently used subtitles. Choose a subtitle from Project Files."));empty->SetName("workbench-recent-empty");main->Add(empty,0,wxEXPAND|wxBOTTOM,FromDIP(16));
+		recent_subtitles=new ui::List(panel,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(-1,210)));recent_subtitles->SetName("workbench-recent-subtitles");recent_subtitles->AppendColumn(_("File name"),wxLIST_FORMAT_LEFT,FromDIP(300));recent_subtitles->AppendColumn(_("Folder"),wxLIST_FORMAT_LEFT,FromDIP(140));recent_subtitles->Bind(wxEVT_LIST_ITEM_ACTIVATED,[this](wxListEvent& e){if(e.GetIndex()>=0&&size_t(e.GetIndex())<recent_entries.size())Report([&]{OpenProjectFile(recent_entries[e.GetIndex()].relative,false);});});main->Add(recent_subtitles,0,wxEXPAND|wxBOTTOM,FromDIP(16));
+		layout->Add(main,1,wxEXPAND);
+		information_panel=new ui::Card(panel);information_panel->SetName("workbench-dashboard-information");information_panel->SetMinSize(FromDIP(wxSize(260,-1)));auto information=new wxBoxSizer(wxVERTICAL);auto information_title=new wxStaticText(information_panel,wxID_ANY,_("Project Information"));ui::Heading(information_title,11);information->Add(information_title,0,wxBOTTOM,FromDIP(16));overview_details=new wxStaticText(information_panel,wxID_ANY,{});information->Add(overview_details,0,wxEXPAND|wxBOTTOM,FromDIP(16));
+		auto manage=new wxBoxSizer(wxVERTICAL);Button(information_panel,manage,_("Edit Project Details"),"dashboard-metadata",[this]{if(auto changed=EditWorkbenchMetadata(this,*project)){project=std::move(changed);RefreshOverview();notify_home();}});Button(information_panel,manage,_("Open Project Folder"),"dashboard-folder",[this]{RefreshOverview();if(!wxLaunchDefaultApplication(to_wx(project->root)))throw std::runtime_error("Could not open project folder.");});
+		for(auto [label,view]:{std::pair{_("Recent files"),FileView::Recent},{_("Video files"),FileView::Video},{_("Subtitle files"),FileView::Subtitles}})Button(information_panel,manage,label,"",[this,view]{file_view->SetSelection(static_cast<int>(view)+1);file_offset=0;pages->SetSelection(pages->FindPage(file_page));RefreshFiles();});
+		Button(information_panel,manage,_("Download Tasks"),"dashboard-downloads",[this]{Display(WorkbenchActivityPage::Downloads);});Button(information_panel,manage,_("Open Editor"),"dashboard-editor",[this]{context->frame->ShowEditor();context->frame->Raise();});information->Add(manage,0,wxEXPAND);auto info_pad=new wxBoxSizer(wxVERTICAL);info_pad->Add(information,1,wxEXPAND|wxALL,FromDIP(16));information_panel->SetSizer(info_pad);layout->Add(information_panel,0,wxEXPAND|wxLEFT,FromDIP(20));information_panel->Hide();
+		panel->SetSizer(layout);pages->InsertPage(0,panel,_("Project Overview"));
 	}
+
 public:
-	Activity(wxWindow* parent, Path const& path, agi::Context* c, std::optional<Manifest> p, std::function<void()> notify)
-	: wxDialog(parent, wxID_ANY, p ? _("Project Files and Registration") + " — " + to_wx(p->name) : _("Registration Tasks"),
-	           wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+	bool Idle() const { return !Busy(); }
+	Activity(wxWindow* parent, Path const& path, agi::Context* c, std::optional<Manifest> p, std::function<void()> notify, std::function<void(wxWindow*)> menu = {})
+	: wxPanel(parent, wxID_ANY),
 	  database(path), context(c), project(std::move(p)), notify_home(std::move(notify)), reader(path), timer(this) {
 		SetName("workbench-activity");
+        project_menu = std::move(menu);
 		auto outer = new wxBoxSizer(wxVERTICAL);
-		pages = new wxNotebook(this, wxID_ANY);
+		pages = new ui::Book(this, wxID_ANY);
 		pages->SetName("workbench-project-pages");
 		file_page = new wxPanel(pages); task_page = new wxPanel(pages);
 		BuildFiles(); BuildTasks();
 		pages->AddPage(file_page, _("Project Files")); pages->AddPage(task_page, _("Tasks"));
 		if (project) BuildOverview();
 		pages->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
-			Report([&] { if (overview && pages->GetCurrentPage() == overview->GetParent()) RefreshOverview(); RememberPage(); });
+			Report([&] { if (overview && pages->GetCurrentPage() == overview_page) RefreshOverview(); RememberPage(); });
 			e.Skip();
 		});
-		outer->Add(pages, wxSizerFlags(1).Expand().Border(wxALL, FromDIP(8)));
+		if(project_header) outer->Add(project_header,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(24));
+        outer->Add(pages, wxSizerFlags(1).Expand().Border(wxLEFT|wxRIGHT, FromDIP(24)));
 		message = new wxStaticText(this, wxID_ANY, {});
 		message->SetName("workbench-activity-status");
 		outer->Add(message, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, FromDIP(8)));
-		auto bottom = new wxWrapSizer;
+		auto bottom = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
 		Button(this, bottom, _("Refresh"), "workbench-activity-refresh", [this] { RefreshFiles(); RefreshTasks(); RefreshOverview(); });
 		stop = Button(this, bottom, _("Stop Current Operation"), "workbench-stop-operation", [this] {
 			worker.request_stop(); stop->Disable();
 		});
 		stop->Disable(); stop->Hide();
 		outer->Add(bottom, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
-		SetSizer(outer); SetSize(FromDIP(wxSize(760, 520)));
+		SetSizer(outer); ui::Style(this);
 		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Poll(); }, timer.GetId());
 		settle.SetOwner(this);
 		Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Settle(); }, settle.GetId());
 		Bind(wxEVT_FSWATCHER, [this](wxFileSystemWatcherEvent& e) { Noticed(e); });
 		Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
 			StopWatching();
+            SetName("workbench-activity-closing");
 			if (Busy() && e.CanVeto()) { e.Veto(); closing = true; worker.request_stop(); Hide(); }
 			else Destroy();
 		});
@@ -1091,7 +1043,7 @@ public:
 		bool downloads = page == WorkbenchActivityPage::Downloads;
 		if (task_view->GetSelection() != int(downloads)) { selected.clear(); task_offset = output_offset = 0; }
 		task_view->SetSelection(downloads ? 1 : 0);
-		pages->ChangeSelection(pages->FindPage(page == WorkbenchActivityPage::Dashboard && project ? overview->GetParent()
+		pages->ChangeSelection(pages->FindPage(page == WorkbenchActivityPage::Dashboard && project ? overview_page
 		                                     : page == WorkbenchActivityPage::Files ? file_page : task_page));
 		std::set<Path> keep;
 		if (!focus.file.empty() && project) {
@@ -1110,20 +1062,36 @@ public:
 };
 }
 
-void ShowWorkbenchActivity(wxWindow* parent, workbench::Path const& database, agi::Context* context, std::optional<workbench::Manifest> const& project,
-                           WorkbenchActivityPage page, std::function<void()> notify_home, WorkbenchFocus const& focus) {
-	for (auto window : parent->GetChildren()) {
-		if (auto existing = dynamic_cast<Activity*>(window); existing && existing->Matches(database, project)) {
-			existing->Display(page, focus); return;
-		}
-	}
-	(new Activity(parent, database, context, project, std::move(notify_home)))->Display(page, focus);
+wxWindow* CreateWorkbenchActivity(wxWindow* parent, workbench::Path const& database, agi::Context* context,
+                           std::optional<workbench::Manifest> const& project, WorkbenchActivityPage page,
+                           std::function<void()> notify_home, WorkbenchFocus const& focus, std::function<void(wxWindow*)> menu) {
+    for (auto window : parent->GetChildren()) {
+        if (auto existing = dynamic_cast<Activity*>(window); existing && existing->Matches(database, project)) {
+            existing->Display(page, focus); return existing;
+        }
+    }
+    auto children = parent->GetChildren();
+    for (auto window : children) {
+        if (auto existing = dynamic_cast<Activity*>(window); existing && existing->Idle()) {
+            parent->GetSizer()->Detach(existing);
+            existing->Close();
+        }
+    }
+    auto activity = new Activity(parent, database, context, project, std::move(notify_home), std::move(menu));
+    activity->Display(page, focus); return activity;
 }
-
+void ShowWorkbenchActivity(wxWindow* parent, workbench::Path const& database, agi::Context* context,
+                           std::optional<workbench::Manifest> const& project, WorkbenchActivityPage page,
+                           std::function<void()> notify_home, WorkbenchFocus const& focus) {
+    auto dialog = new wxDialog(parent,wxID_ANY,project ? to_wx(project->name) : _("Registration Tasks"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+    auto activity=CreateWorkbenchActivity(dialog,database,context,project,page,std::move(notify_home),focus);
+    auto layout=new wxBoxSizer(wxVERTICAL);layout->Add(activity,1,wxEXPAND);dialog->SetSizer(layout);dialog->SetSize(dialog->FromDIP(wxSize(1080,720)));dialog->Show();
+    dialog->Bind(wxEVT_CLOSE_WINDOW,[activity,dialog](wxCloseEvent& e){if(activity->Close()){dialog->Destroy();}else{dialog->Hide();e.Veto();}});
+}
 void CloseWorkbenchProjectActivity(workbench::Path const& database, workbench::Location const& project) {
-	for (auto node = wxTopLevelWindows.GetFirst(); node;) {
-		auto activity = dynamic_cast<Activity*>(node->GetData());
-		node = node->GetNext();
-		if (activity && activity->ShowsProject(database, project)) activity->Close();
-	}
+    std::function<void(wxWindow*)> visit = [&](wxWindow* root) {
+        auto children=root->GetChildren();
+        for(auto child:children) { if(auto activity=dynamic_cast<Activity*>(child)) { if(activity->ShowsProject(database,project)) activity->Close(); } else visit(child); }
+    };
+    for(auto node=wxTopLevelWindows.GetFirst();node;node=node->GetNext()) visit(node->GetData());
 }

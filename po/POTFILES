@@ -93,3 +93,5 @@ src/workbench_search.cpp
 src/workbench_tool_settings.cpp
 src/workbench_trash.cpp
 src/workbench_trash_win.cpp
+src/workbench_ui.cpp
+src/workbench_removal.cpp

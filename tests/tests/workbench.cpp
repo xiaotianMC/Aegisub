@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: ISC
+#include "../../src/workbench_ui.h"
 #include "../../src/workbench_store.h"
 #include "../../src/workbench_internal.h"
 #include "../../src/workbench_monitor.h"
@@ -149,6 +150,26 @@ protected:
 #endif
 	}
 };
+
+#ifdef _WIN32
+TEST_F(workbench_storage, directory_publication_waits_for_a_temporary_windows_handle_without_replacing_a_target) {
+	auto source = root / "pending", destination = root / "published";
+	fs::create_directory(source);
+	auto handle = CreateFileW(source.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+	                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	ASSERT_NE(INVALID_HANDLE_VALUE, handle);
+	std::jthread release([handle] { std::this_thread::sleep_for(std::chrono::milliseconds(120)); CloseHandle(handle); });
+	EXPECT_TRUE(detail::MoveNoReplace(source, destination));
+	release.join();
+	EXPECT_TRUE(fs::is_directory(destination));
+	EXPECT_FALSE(fs::exists(source));
+	fs::create_directory(source);
+	Put(destination / "keep.txt", "existing target");
+	EXPECT_FALSE(detail::MoveNoReplace(source, destination));
+	EXPECT_EQ("existing target", Bytes(destination / "keep.txt"));
+	EXPECT_TRUE(fs::is_directory(source));
+}
+#endif
 
 TEST_F(workbench_storage, directory_templates_apply_only_to_new_projects_and_series) {
 	auto directory = root / "my templates";
@@ -2914,20 +2935,31 @@ protected:
 		options.reset();
 		config::path = old_path;
 	}
-	void Click(wxWindow *owner, char const* name) {
-		auto button = dynamic_cast<wxButton*>(owner->FindWindow(name));
-		ASSERT_NE(nullptr, button) << name;
-		ASSERT_TRUE(button->IsEnabled()) << name;
-		wxCommandEvent event(wxEVT_BUTTON, button->GetId());
-		event.SetEventObject(button);
-		ASSERT_TRUE(button->ProcessWindowEvent(event));
-	}
-	wxDialog* Activity(FrameMain* frame) {
-		auto home = frame->FindWindow("workbench-home");
-		for (auto child : home->GetChildren())
-			if (child->GetName() == "workbench-activity") return dynamic_cast<wxDialog*>(child);
-		return nullptr;
-	}
+    void Click(wxWindow* owner, char const* name) {
+        auto send=[](wxWindow* button) { wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);return button->ProcessWindowEvent(e); };
+        std::string key(name);
+        if(key=="workbench-files") {
+            Click(owner,"workbench-dashboard");auto active=dynamic_cast<FrameMain*>(owner)?Activity(static_cast<FrameMain*>(owner)):owner;auto book=dynamic_cast<workbench::ui::Book*>(active->FindWindow("workbench-project-pages"));ASSERT_NE(nullptr,book);book->SetSelection(1);return;
+        }
+        if(key=="workbench-episodes") { Click(owner,"workbench-nav-series");return; }
+        auto button=owner->FindWindow(name);
+        std::map<std::string,wxString> project_actions{{"workbench-rename","Rename Project or Series"},{"workbench-edit-metadata","Project Details"},{"workbench-choose-cover","Choose Cover…"},{"workbench-move-folder","Move Folder…"},{"workbench-backup","Back Up…"},{"workbench-remove-project","Remove…"}};
+        std::map<std::string,wxString> tool_actions{{"workbench-nav-accounts","Accounts"},{"workbench-template-library","Choose Template Library Folder"},{"workbench-nav-restore","Restore Backup…"},{"workbench-nav-library-backups","Library Backups"},{"workbench-register-folder","Register Existing Folder"}};
+        wxString label;
+        if(!button && project_actions.contains(key)) {label=project_actions.at(key);auto anchor=owner->FindWindow("workbench-project-management");ASSERT_NE(nullptr,anchor);send(anchor);}
+        if(!button && tool_actions.contains(key)) {label=tool_actions.at(key);auto anchor=owner->FindWindow(key=="workbench-register-folder"?"workbench-create-project":"workbench-tools-section");ASSERT_NE(nullptr,anchor);send(anchor);}
+        if(button && key=="workbench-create-project") {send(button);label="New Project";button=nullptr;}
+        if(!label.empty()) {auto popup=wxWindow::FindWindowByName("workbench-flyout");ASSERT_NE(nullptr,popup);button=wxWindow::FindWindowByLabel(label,popup);}
+        ASSERT_NE(nullptr,button)<<name;ASSERT_TRUE(button->IsEnabled())<<name;ASSERT_TRUE(send(button));wxTheApp->ProcessPendingEvents();
+    }
+
+	wxWindow* Activity(FrameMain* frame) {
+        auto content=frame->FindWindow("workbench-content");for(auto child:content->GetChildren())if(child->GetName()=="workbench-activity"&&child->IsShown()&&!child->IsBeingDeleted())return child;return nullptr;
+    }
+    void SelectItem(workbench::ui::List* list,int row) {
+        SelectRows(list,{row});wxCommandEvent event(wxEVT_LISTBOX,list->GetId());event.SetEventObject(list);event.SetInt(row);list->ProcessWindowEvent(event);
+    }
+
 	void SelectItem(wxListBox* list, int row) {
 		list->SetSelection(row);
 		wxCommandEvent event(wxEVT_LISTBOX, list->GetId());
@@ -2935,7 +2967,7 @@ protected:
 		event.SetInt(row);
 		ASSERT_TRUE(list->ProcessWindowEvent(event));
 	}
-	void SelectRows(wxListView* list, std::vector<long> const& rows) {
+	template<class List> void SelectRows(List* list, std::vector<long> const& rows) {
 		for (long i = list->GetFirstSelected(); i != -1; i = list->GetNextSelected(i)) list->Select(i, false);
 		for (auto row : rows) {
 			list->Select(row); list->Focus(row);
@@ -2946,15 +2978,16 @@ protected:
 		}
 	}
 	void SelectItem(wxListView* list, long row) { SelectRows(list, {row}); }
+    void SelectItem(workbench::ui::List* list,long row) { SelectRows(list,{row}); }
 	void ChooseView(wxWindow* page, int view) {
-		auto choice = dynamic_cast<wxChoice*>(page->FindWindow("workbench-file-view"));
+		auto choice = dynamic_cast<workbench::ui::Choice*>(page->FindWindow("workbench-file-view"));
 		ASSERT_NE(nullptr, choice);
 		choice->SetSelection(view);
 		wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
 		event.SetEventObject(choice); event.SetInt(view);
 		ASSERT_TRUE(choice->ProcessWindowEvent(event));
 	}
-	std::vector<wxString> Names(wxListView* list) {
+	template<class List> std::vector<wxString> Names(List* list) {
 		std::vector<wxString> names;
 		for (long i = 0; i < list->GetItemCount(); ++i) names.push_back(list->GetItemText(i, 0));
 		return names;
@@ -3039,13 +3072,13 @@ struct InputDialogs : wxModalDialogHook {
 			browser_failures.push_back(message->GetMessage() + "\n" + message->GetExtendedMessage());
 			return wxID_OK;
 		}
-		if (auto choose = dynamic_cast<wxSingleChoiceDialog*>(dialog)) {
+		if (auto choose = dynamic_cast<workbench::ui::SingleChoiceDialog*>(dialog); choose && !dynamic_cast<workbench::ui::MultiChoiceDialog*>(dialog)) {
 			if (single_choices.empty()) return wxID_CANCEL;
 			choose->SetSelection(single_choices.front());
 			single_choices.erase(single_choices.begin());
 			return wxID_OK;
 		}
-		if (auto choose = dynamic_cast<wxMultiChoiceDialog*>(dialog)) {
+		if (auto choose = dynamic_cast<workbench::ui::MultiChoiceDialog*>(dialog)) {
 			wxArrayInt picked;
 			if (multi_choice) multi_choice(picked);
 			choose->SetSelections(picked);
@@ -3071,7 +3104,7 @@ struct InputDialogs : wxModalDialogHook {
 			std::vector<std::string> enabled;
 			std::string initial;
 			for (auto child : dialog->GetChildren()) {
-				auto radio = dynamic_cast<wxRadioButton*>(child);
+				auto radio = dynamic_cast<workbench::ui::RadioButton*>(child);
 				if (!radio) continue;
 				auto value = from_wx(radio->GetName()).substr(strlen("workbench-removal-"));
 				if (radio->IsEnabled()) enabled.push_back(value);
@@ -3081,7 +3114,7 @@ struct InputDialogs : wxModalDialogHook {
 			offered.push_back(enabled);
 			preselected.push_back(initial);
 			if (removal_choice == "cancel") return wxID_CANCEL;
-			dynamic_cast<wxCheckBox*>(dialog->FindWindow("workbench-removal-default"))->SetValue(remember_choice);
+			dynamic_cast<workbench::ui::CheckBox*>(dialog->FindWindow("workbench-removal-default"))->SetValue(remember_choice);
 			return wxID_OK;
 		}
 		if (auto ask = dynamic_cast<wxRichMessageDialog*>(dialog); ask && ask->GetCaption().EndsWith(" Conflict")) {
@@ -3110,7 +3143,7 @@ struct InputDialogs : wxModalDialogHook {
 			picker->wxDirDialogBase::SetPath(to_wx(directory)); // Result normally stored when the native picker returns.
 			return answer;
 		}
-		if (auto entry = dynamic_cast<wxTextEntryDialog*>(dialog)) {
+		if (auto entry = dynamic_cast<workbench::ui::TextEntryDialog*>(dialog)) {
 			++name_count;
 			entry->SetValue(name);
 			return answer;
@@ -3129,7 +3162,7 @@ TEST_F(workbench_home, series_page_creates_adds_opens_and_rechecks_offline_episo
 	Click(frame, "workbench-open-project");
 	Click(frame, "workbench-episodes");
 	auto page = [&]() -> wxWindow* {
-		for (auto w : frame->FindWindow("workbench-home")->GetChildren())
+		for (auto w : frame->FindWindow("workbench-content")->GetChildren())
 			if (!w->IsBeingDeleted() && w->IsShown() && w->GetName() == "workbench-series") return w;
 		return nullptr;
 	};
@@ -3143,7 +3176,7 @@ TEST_F(workbench_home, series_page_creates_adds_opens_and_rechecks_offline_episo
 	EXPECT_TRUE(Open(series.root).episodes.empty());
 	input.answer = wxID_OK; input.directory = ten.root; input.name = "10";
 	Click(dialog, "series-add");
-	auto list = dynamic_cast<wxListBox*>(node("series-list"));
+	auto list = dynamic_cast<workbench::ui::List*>(node("series-list"));
 	auto summary = dynamic_cast<wxStaticText*>(node("series-progress"));
 	ASSERT_NE(nullptr, list); ASSERT_NE(nullptr, summary);
 	ASSERT_TRUE(WaitFor([&] { return list->GetCount() == 1; }));
@@ -3160,7 +3193,7 @@ TEST_F(workbench_home, series_page_creates_adds_opens_and_rechecks_offline_episo
 	wxTheApp->ProcessIdle();
 	Click(frame, "workbench-back-series");
 	dialog = page(); ASSERT_NE(nullptr, dialog);
-	list = dynamic_cast<wxListBox*>(node("series-list")); ASSERT_NE(nullptr, list);
+	list = dynamic_cast<workbench::ui::List*>(node("series-list")); ASSERT_NE(nullptr, list);
 	summary = dynamic_cast<wxStaticText*>(node("series-progress")); ASSERT_NE(nullptr, summary);
 	ASSERT_TRUE(WaitFor([&] { return list->GetCount() == 2; }));
 	fs::rename(ten.root, root / "offline");
@@ -3205,7 +3238,7 @@ TEST_F(workbench_home, create_from_home_then_reopen_and_rename_after_the_window_
 	wxTheApp->ProcessIdle();
 	ASSERT_FALSE(frames.front());
 	auto next = Launch();
-	auto list = dynamic_cast<wxListView*>(next->FindWindow("workbench-projects"));
+	auto list = dynamic_cast<workbench::ui::List*>(next->FindWindow("workbench-projects"));
 	ASSERT_NE(nullptr, list);
 	ASSERT_EQ(1u, list->GetItemCount());
 	EXPECT_TRUE(list->GetItemText(0).Contains("sample"));
@@ -3237,7 +3270,7 @@ TEST_F(workbench_home, a_damaged_local_database_still_allows_inspection_and_open
 	ASSERT_NE(nullptr, status);
 	EXPECT_TRUE(details->GetLabelText().Contains("readable"));
 	EXPECT_FALSE(status->GetLabelText().empty());
-	EXPECT_FALSE(frame->FindWindow("workbench-rename")->IsEnabled());
+	EXPECT_FALSE(frame->FindWindow("workbench-dashboard")->IsEnabled());
 	EXPECT_EQ("damaged database", Bytes(db));
 	EXPECT_EQ(project.bytes, Open(project.root).bytes);
 	frame->ShowEditor();
@@ -3255,7 +3288,7 @@ TEST_F(workbench_home, an_unavailable_library_still_allows_reading_a_series_and_
 	Click(frame, "workbench-open-project");
 	Click(frame, "workbench-episodes");
 	auto page = frame->FindWindow("workbench-series"); ASSERT_NE(nullptr, page);
-	auto list = dynamic_cast<wxListBox*>(page->FindWindow("series-list")); ASSERT_NE(nullptr, list);
+	auto list = dynamic_cast<workbench::ui::List*>(page->FindWindow("series-list")); ASSERT_NE(nullptr, list);
 	ASSERT_TRUE(WaitFor([&] { return list->GetCount() == 1; }));
 	EXPECT_FALSE(page->FindWindow("series-create")->IsEnabled());
 	EXPECT_FALSE(page->FindWindow("series-add")->IsEnabled());
@@ -3264,7 +3297,7 @@ TEST_F(workbench_home, an_unavailable_library_still_allows_reading_a_series_and_
 	Click(page, "series-open");
 	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
 	ASSERT_NE(nullptr, details); EXPECT_TRUE(details->GetLabelText().Contains("episode"));
-	EXPECT_FALSE(frame->FindWindow("workbench-edit-metadata")->IsEnabled());
+	EXPECT_FALSE(frame->FindWindow("workbench-dashboard")->IsEnabled());
 	EXPECT_EQ("damaged fixture", Bytes(local));
 	EXPECT_EQ(child.bytes, Open(child.root).bytes);
 }
@@ -3313,14 +3346,14 @@ TEST_F(workbench_home, metadata_dialog_keeps_source_and_target_languages_and_man
 			++visits; edit(dialog); return answer;
 		}
 	};
-	auto text = [](wxDialog* dialog, char const* name) { return dynamic_cast<wxTextCtrl*>(dialog->FindWindow(name)); };
+	auto text = [](wxDialog* dialog, char const* name) { return dynamic_cast<workbench::ui::TextInput*>(dialog->FindWindow(name)); };
 	{
 		EditDialog hook;
 		hook.edit = [&](wxDialog* dialog) {
 			text(dialog, "metadata-source-language")->SetValue(to_wx("日语"));
 			text(dialog, "metadata-target-language")->SetValue(to_wx("中文"));
 			text(dialog, "metadata-tags")->SetValue(to_wx("采访,现场\n字幕"));
-			static_cast<wxChoice*>(dialog->FindWindow("metadata-status"))->SetSelection(2);
+			static_cast<workbench::ui::Choice*>(dialog->FindWindow("metadata-status"))->SetSelection(2);
 		};
 		Click(frame, "workbench-edit-metadata");
 		EXPECT_EQ(project.bytes, Open(project.root).bytes);
@@ -3331,14 +3364,14 @@ TEST_F(workbench_home, metadata_dialog_keeps_source_and_target_languages_and_man
 	EXPECT_EQ("review", Open(project.root).metadata.status);
 	frame->Destroy(); wxTheApp->ProcessPendingEvents(); wxTheApp->ProcessIdle();
 	auto next = Launch();
-	auto list = dynamic_cast<wxListView*>(next->FindWindow("workbench-projects"));
+	auto list = dynamic_cast<workbench::ui::List*>(next->FindWindow("workbench-projects"));
 	ASSERT_NE(nullptr, list); ASSERT_EQ(1u, list->GetItemCount()); SelectItem(list, 0);
 	EditDialog read;
 	read.edit = [&](wxDialog* dialog) {
 		EXPECT_EQ(to_wx("日语"), text(dialog, "metadata-source-language")->GetValue());
 		EXPECT_EQ(to_wx("中文"), text(dialog, "metadata-target-language")->GetValue());
 		EXPECT_EQ(to_wx("采访,现场\n字幕"), text(dialog, "metadata-tags")->GetValue());
-		EXPECT_EQ(2, static_cast<wxChoice*>(dialog->FindWindow("metadata-status"))->GetSelection());
+		EXPECT_EQ(2, static_cast<workbench::ui::Choice*>(dialog->FindWindow("metadata-status"))->GetSelection());
 	};
 	Click(next, "workbench-edit-metadata");
 	EXPECT_EQ(1, read.visits);
@@ -3357,8 +3390,8 @@ TEST_F(workbench_home, index_and_queue_from_the_project_page_then_complete_from_
 	Click(first, "workbench-files");
 	auto file_page = Activity(first);
 	ASSERT_NE(nullptr, file_page);
-	EXPECT_FALSE(file_page->IsModal());
-	auto list = dynamic_cast<wxListView*>(file_page->FindWindow("workbench-index-files"));
+	EXPECT_EQ(first,wxGetTopLevelParent(file_page));
+	auto list = dynamic_cast<workbench::ui::List*>(file_page->FindWindow("workbench-index-files"));
 	ASSERT_NE(nullptr, list);
 	ChooseView(file_page, 1);
 	Click(file_page, "workbench-rebuild-files");
@@ -3371,7 +3404,7 @@ TEST_F(workbench_home, index_and_queue_from_the_project_page_then_complete_from_
 	EXPECT_EQ(to_wx("subtitles/字幕.srt"), list->GetItemText(0, 0));
 	SelectItem(list, 0);
 	Click(file_page, "workbench-queue-files");
-	auto home_tasks = dynamic_cast<wxButton*>(first->FindWindow("workbench-tasks"));
+	auto home_tasks = dynamic_cast<workbench::ui::Button*>(first->FindWindow("workbench-tasks"));
 	ASSERT_NE(nullptr, home_tasks);
 	ASSERT_TRUE(WaitFor([&] { return home_tasks->GetLabel().Contains("1"); }));
 	auto pending = dynamic_cast<wxStaticText*>(first->FindWindow("workbench-unfinished"));
@@ -3384,11 +3417,11 @@ TEST_F(workbench_home, index_and_queue_from_the_project_page_then_complete_from_
 	wxTheApp->ProcessIdle();
 	ASSERT_FALSE(frames.front());
 	auto next = Launch();
-	ASSERT_FALSE(next->FindWindow("workbench-files")->IsEnabled());
+	ASSERT_FALSE(next->FindWindow("workbench-dashboard")->IsEnabled());
 	Click(next, "workbench-tasks");
 	auto task_page = Activity(next);
 	ASSERT_NE(nullptr, task_page);
-	auto tasks = dynamic_cast<wxListBox*>(task_page->FindWindow("workbench-registration-list"));
+	auto tasks = dynamic_cast<workbench::ui::List*>(task_page->FindWindow("workbench-registration-list"));
 	ASSERT_NE(nullptr, tasks);
 	ASSERT_EQ(1u, tasks->GetCount());
 	EXPECT_TRUE(tasks->GetString(0).Contains(to_wx("字幕.srt")));
@@ -3417,7 +3450,7 @@ TEST_F(workbench_home, folder_view_browses_sorts_filters_creates_renames_and_imp
 	Click(frame, "workbench-files");
 	auto page = Activity(frame);
 	ASSERT_NE(nullptr, page);
-	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	auto list = dynamic_cast<workbench::ui::List*>(page->FindWindow("workbench-index-files"));
 	ASSERT_NE(nullptr, list);
 	EXPECT_EQ((std::vector<wxString>{"audio/", "exports/", "subtitles/", "translations/", "video/"}), Names(list));
 	EXPECT_FALSE(page->FindWindow("workbench-file-up")->IsEnabled());
@@ -3435,7 +3468,7 @@ TEST_F(workbench_home, folder_view_browses_sorts_filters_creates_renames_and_imp
 	send(wxEVT_LIST_COL_CLICK, -1, 1);
 	EXPECT_EQ((std::vector<wxString>{"a.srt", "b.txt"}), Names(list));
 	send(wxEVT_LIST_COL_CLICK, -1, 0);
-	auto filter = dynamic_cast<wxSearchCtrl*>(page->FindWindow("workbench-file-filter"));
+	auto filter = dynamic_cast<workbench::ui::SearchInput*>(page->FindWindow("workbench-file-filter"));
 	ASSERT_NE(nullptr, filter);
 	filter->SetValue("B.");
 	EXPECT_EQ((std::vector<wxString>{"b.txt"}), Names(list));
@@ -3477,7 +3510,7 @@ TEST_F(workbench_home, folder_view_browses_sorts_filters_creates_renames_and_imp
 	EXPECT_EQ("clip", Bytes(project.root / "subtitles/clip.mkv"));
 	EXPECT_EQ("dropped", Bytes(project.root / "subtitles/第1話 (2).srt"));
 	EXPECT_NE("dropped", Bytes(project.root / "subtitles/第1話.srt"));
-	EXPECT_EQ(0, dynamic_cast<wxChoice*>(page->FindWindow("workbench-file-view"))->GetSelection());
+	EXPECT_EQ(0, dynamic_cast<workbench::ui::Choice*>(page->FindWindow("workbench-file-view"))->GetSelection());
 	EXPECT_EQ(2, list->GetSelectedItemCount());
 
 	dialogs.conflict_answer = wxID_CANCEL;
@@ -3512,29 +3545,30 @@ TEST_F(workbench_home, overview_keeps_suggestions_contextual_and_library_statuse
 	auto frame = Launch();
 	Click(frame, "workbench-resume-project");
 	auto dashboard = Activity(frame); ASSERT_NE(nullptr, dashboard);
-	auto pages = dynamic_cast<wxNotebook*>(dashboard->FindWindow("workbench-project-pages"));
+	auto pages = dynamic_cast<workbench::ui::Book*>(dashboard->FindWindow("workbench-project-pages"));
 	ASSERT_NE(nullptr, pages);
 	EXPECT_EQ(0, pages->GetSelection()); EXPECT_EQ("Project Overview", pages->GetPageText(0));
+	EXPECT_EQ("Project Files", pages->GetPageText(1));
+	EXPECT_EQ("Registration Tasks", pages->GetPageText(2));
+	EXPECT_TRUE(dashboard->FindWindow("workbench-production-stages")->IsShownOnScreen());
 	EXPECT_FALSE(dashboard->FindWindow("workbench-next-step")->IsShown());
 	EXPECT_FALSE(dashboard->FindWindow("workbench-stop-operation")->IsShown());
-	auto information = dynamic_cast<wxCollapsiblePane*>(dashboard->FindWindow("workbench-dashboard-information"));
-	ASSERT_NE(nullptr, information); EXPECT_TRUE(information->IsCollapsed());
+	auto information = dynamic_cast<workbench::ui::Card*>(dashboard->FindWindow("workbench-dashboard-information"));
+	ASSERT_NE(nullptr, information); EXPECT_TRUE(!information->IsShown());
 	ASSERT_TRUE(index.RecordFile(project, "subtitles/draft.srt", FileEvent::Saved));
 	Click(frame, "workbench-dashboard");
 	EXPECT_TRUE(dashboard->FindWindow("workbench-next-step")->IsShown());
-	auto recent = dynamic_cast<wxListView*>(dashboard->FindWindow("workbench-recent-subtitles"));
+	auto recent = dynamic_cast<workbench::ui::List*>(dashboard->FindWindow("workbench-recent-subtitles"));
 	ASSERT_NE(nullptr, recent); ASSERT_EQ(1, recent->GetItemCount()); EXPECT_EQ("draft.srt", recent->GetItemText(0));
 	Click(dashboard, "workbench-dismiss-suggestion");
 	EXPECT_FALSE(dashboard->FindWindow("workbench-next-step")->IsShown());
 	EXPECT_EQ("todo", Open(project.root).metadata.status);
-	auto state = dynamic_cast<wxChoice*>(dashboard->FindWindow("workbench-dashboard-status"));
+	auto state = dynamic_cast<workbench::ui::Choice*>(dashboard->FindWindow("workbench-dashboard-status"));
 	ASSERT_NE(nullptr, state); state->SetSelection(2);
 	wxCommandEvent change(wxEVT_CHOICE, state->GetId()); change.SetEventObject(state); state->ProcessWindowEvent(change);
 	EXPECT_EQ("review", Open(project.root).metadata.status);
-	auto filter = dynamic_cast<wxChoice*>(frame->FindWindow("workbench-state-filter"));
-	ASSERT_NE(nullptr, filter); filter->SetSelection(3);
-	wxCommandEvent filtering(wxEVT_CHOICE, filter->GetId()); filtering.SetEventObject(filter); filter->ProcessWindowEvent(filtering);
-	auto list = dynamic_cast<wxListView*>(frame->FindWindow("workbench-projects"));
+	Click(frame,"workbench-filter-3");
+	auto list = dynamic_cast<workbench::ui::List*>(frame->FindWindow("workbench-projects"));
 	ASSERT_NE(nullptr, list); ASSERT_EQ(1, list->GetItemCount());
 	EXPECT_EQ("focused", list->GetItemText(0, 0)); EXPECT_EQ("Ready for review", list->GetItemText(0, 1));
 	Click(dashboard, "dashboard-continue");
@@ -3551,11 +3585,11 @@ TEST_F(workbench_home, resume_dashboard_routes_subtitles_to_the_selected_window_
 	index.RebuildFiles(project);
 	auto frame = Launch();
 	Click(frame, "workbench-nav-series");
-	auto projects = dynamic_cast<wxListView*>(frame->FindWindow("workbench-projects"));
+	auto projects = dynamic_cast<workbench::ui::List*>(frame->FindWindow("workbench-projects"));
 	ASSERT_EQ(1u, projects->GetItemCount()); EXPECT_TRUE(projects->GetItemText(0).Contains("season"));
 	Click(frame, "workbench-nav-recent");
 	ASSERT_EQ(2u, projects->GetItemCount()); EXPECT_TRUE(projects->GetItemText(0).Contains("editing"));
-	auto search = dynamic_cast<wxTextCtrl*>(frame->FindWindow("workbench-project-search"));
+	auto search = dynamic_cast<workbench::ui::TextInput*>(frame->FindWindow("workbench-project-search"));
 	search->SetValue("not in this library");
 	EXPECT_EQ(0u, projects->GetItemCount());
 	Click(frame, "workbench-nav-home");
@@ -3563,9 +3597,9 @@ TEST_F(workbench_home, resume_dashboard_routes_subtitles_to_the_selected_window_
 	auto dashboard = Activity(frame); ASSERT_NE(nullptr, dashboard);
 	EXPECT_TRUE(dashboard->FindWindow("workbench-dashboard-details")->IsShownOnScreen());
 	Click(dashboard, "dashboard-downloads");
-	EXPECT_EQ(1, dynamic_cast<wxChoice*>(dashboard->FindWindow("workbench-task-view"))->GetSelection());
+	EXPECT_EQ(1, dynamic_cast<workbench::ui::Choice*>(dashboard->FindWindow("workbench-task-view"))->GetSelection());
 	Click(frame, "workbench-files");
-	auto files = dynamic_cast<wxListView*>(dashboard->FindWindow("workbench-index-files"));
+	auto files = dynamic_cast<workbench::ui::List*>(dashboard->FindWindow("workbench-index-files"));
 	ChooseView(dashboard, 1);
 	ASSERT_EQ(2, files->GetItemCount()); SelectItem(files, 0);
 	Click(dashboard, "workbench-open-file");
@@ -3810,7 +3844,7 @@ TEST_F(workbench_home, removal_defaults_for_projects_and_files_persist_separatel
 	Click(frame, "workbench-files");
 	auto page = Activity(frame);
 	ASSERT_NE(nullptr, page);
-	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	auto list = dynamic_cast<workbench::ui::List*>(page->FindWindow("workbench-index-files"));
 	ASSERT_NE(nullptr, list);
 	auto status = dynamic_cast<wxStaticText*>(page->FindWindow("workbench-activity-status"));
 	auto enter = [&](long row) {
@@ -3900,7 +3934,7 @@ TEST_F(workbench_home, removal_defaults_for_projects_and_files_persist_separatel
 	EXPECT_EQ("unmanage", dialogs.preselected.back());
 	Click(frame, "workbench-files");
 	page = Activity(frame);
-	list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	list = dynamic_cast<workbench::ui::List*>(page->FindWindow("workbench-index-files"));
 	enter(4);
 	ASSERT_EQ((std::vector<wxString>{"a.srt", "b.srt", "keep.mkv"}), Names(list));
 	SelectRows(list, {2});
@@ -3937,7 +3971,7 @@ TEST_F(workbench_home, the_file_page_follows_files_added_renamed_and_removed_out
 	Click(frame, "workbench-files");
 	auto page = Activity(frame);
 	ASSERT_NE(nullptr, page);
-	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	auto list = dynamic_cast<workbench::ui::List*>(page->FindWindow("workbench-index-files"));
 	auto status = dynamic_cast<wxStaticText*>(page->FindWindow("workbench-scan-status"));
 	ASSERT_NE(nullptr, list); ASSERT_NE(nullptr, status);
 	auto shows = [&](std::vector<wxString> const& names) { return [&, names] { return Names(list) == names; }; };
@@ -3968,11 +4002,12 @@ TEST_F(workbench_home, search_opens_a_found_file_in_its_folder_and_a_found_proje
 		dialogs.directory = m.root;
 		Click(frame, "workbench-open-project");
 	}
+    auto unvisited=Create(root,"Unvisited",Kind::Project,folders);Index(Roots::Resolve(paths).database).Remember(unvisited);
 	Click(frame, "workbench-files");
 	auto page = Activity(frame);
 	ASSERT_NE(nullptr, page);
 	ChooseView(page, 1);
-	auto list = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	auto list = dynamic_cast<workbench::ui::List*>(page->FindWindow("workbench-index-files"));
 	ASSERT_TRUE(WaitFor([&] { return list->GetItemCount() == 2; }));
 	ChooseView(page, 0);
 
@@ -3980,12 +4015,12 @@ TEST_F(workbench_home, search_opens_a_found_file_in_its_folder_and_a_found_proje
 	std::vector<wxString> rows;
 	wxString scope;
 	auto type = [&](wxDialog* dialog, wxString const& text, int kind) {
-		auto query = dynamic_cast<wxSearchCtrl*>(dialog->FindWindow("workbench-search-text"));
-		auto results = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-search-results"));
+		auto query = dynamic_cast<workbench::ui::SearchInput*>(dialog->FindWindow("workbench-search-text"));
+		auto results = dynamic_cast<workbench::ui::List*>(dialog->FindWindow("workbench-search-results"));
 		EXPECT_TRUE(query && results);
 		if (!query || !results) return results;
 		if (kind) {
-			auto choice = dynamic_cast<wxChoice*>(dialog->FindWindow("workbench-search-kind"));
+			auto choice = dynamic_cast<workbench::ui::Choice*>(dialog->FindWindow("workbench-search-kind"));
 			choice->SetSelection(kind);
 			wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
 			event.SetEventObject(choice); event.SetInt(kind);
@@ -4013,12 +4048,12 @@ TEST_F(workbench_home, search_opens_a_found_file_in_its_folder_and_a_found_proje
 		return wxID_OK;
 	};
 	Click(frame, "workbench-nav-search");
-	auto files = dynamic_cast<wxListView*>(page->FindWindow("workbench-index-files"));
+	auto files = dynamic_cast<workbench::ui::List*>(page->FindWindow("workbench-index-files"));
 	ASSERT_TRUE(page->IsShown());
 	auto selected = files->GetFirstSelected();
 	ASSERT_GE(selected, 0);
 	EXPECT_EQ(to_wx("第1話.ass"), files->GetItemText(selected, 0));
-	EXPECT_EQ(0, dynamic_cast<wxChoice*>(page->FindWindow("workbench-file-view"))->GetSelection());
+	EXPECT_EQ(0, dynamic_cast<workbench::ui::Choice*>(page->FindWindow("workbench-file-view"))->GetSelection());
 
 	dialogs.search = [&](wxDialog* dialog) {
 		auto results = type(dialog, "BRAVO", 1);
@@ -4045,7 +4080,7 @@ TEST_F(workbench_home, a_moved_project_is_located_again_and_a_copy_becomes_a_sep
 	}
 	auto moved = root / "moved-alpha";
 	fs::rename(project.root, moved);
-	auto list = dynamic_cast<wxListView*>(frame->FindWindow("workbench-projects"));
+	auto list = dynamic_cast<workbench::ui::List*>(frame->FindWindow("workbench-projects"));
 	auto details = dynamic_cast<wxStaticText*>(frame->FindWindow("workbench-project-details"));
 	auto locate = frame->FindWindow("workbench-locate-folder");
 	ASSERT_TRUE(list && details && locate);
@@ -4110,7 +4145,7 @@ TEST_F(workbench_home, move_folder_lists_outside_media_and_moves_the_project_aft
 	EXPECT_EQ(project.id, Open(root / "dest/Alpha").id);
 	EXPECT_TRUE(details->GetLabelText().Contains(to_wx(root / "dest" / "Alpha"))) << details->GetLabelText();
 	EXPECT_FALSE(frame->FindWindow("workbench-cancel-background")->IsShown());
-	EXPECT_TRUE(frame->FindWindow("workbench-move-folder")->IsEnabled());
+	EXPECT_TRUE(frame->FindWindow("workbench-dashboard")->IsEnabled());
 }
 
 TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_confirmation) {
@@ -4130,7 +4165,7 @@ TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_c
 	wxString status;
 	bool undo_enabled_before_selection = true;
 	dialogs.history = [&](wxDialog* dialog) {
-		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-history-list"));
+		auto list = dynamic_cast<workbench::ui::List*>(dialog->FindWindow("workbench-history-list"));
 		EXPECT_NE(nullptr, list);
 		if (!list) return wxID_CLOSE;
 		rows.clear();
@@ -4160,7 +4195,7 @@ TEST_F(workbench_home, file_history_lists_operations_and_undoes_a_rename_after_c
 
 	// The undo is in the history and the rename now shows as undone.
 	dialogs.history = [&](wxDialog* dialog) {
-		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-history-list"));
+		auto list = dynamic_cast<workbench::ui::List*>(dialog->FindWindow("workbench-history-list"));
 		rows.clear();
 		for (long i = 0; list && i < list->GetItemCount(); ++i) rows.push_back(list->GetItemText(i, 1) + " | " + list->GetItemText(i, 3));
 		return wxID_CLOSE;
@@ -4193,7 +4228,7 @@ TEST_F(workbench_home, accounts_are_authorized_from_a_cookie_file_or_a_browser_p
 	std::vector<wxString> rows;
 	wxString status;
 	auto read_rows = [&](wxDialog* dialog) {
-		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-account-list"));
+		auto list = dynamic_cast<workbench::ui::List*>(dialog->FindWindow("workbench-account-list"));
 		rows.clear();
 		for (long i = 0; list && i < list->GetItemCount(); ++i) {
 			wxString row;
@@ -4751,11 +4786,11 @@ TEST_F(workbench_home, the_download_center_downloads_into_a_project_or_the_inbox
 	Click(frame, "workbench-nav-downloads");
 	auto center = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("workbench-downloads"));
 	ASSERT_NE(nullptr, center);
-	auto list = dynamic_cast<wxListView*>(center->FindWindow("workbench-download-list"));
+	auto list = dynamic_cast<workbench::ui::List*>(center->FindWindow("workbench-download-list"));
 	auto add = [&](wxString const& urls, wxString const& target) {
 		dialogs.download_new = [&, urls, target](wxDialog* dialog) {
-			dynamic_cast<wxTextCtrl*>(dialog->FindWindow("workbench-download-urls"))->SetValue(urls);
-			auto choice = dynamic_cast<wxChoice*>(dialog->FindWindow("workbench-download-target"));
+			dynamic_cast<workbench::ui::TextInput*>(dialog->FindWindow("workbench-download-urls"))->SetValue(urls);
+			auto choice = dynamic_cast<workbench::ui::Choice*>(dialog->FindWindow("workbench-download-target"));
 			EXPECT_NE(wxNOT_FOUND, choice->FindString(target)) << target;
 			choice->SetSelection(choice->FindString(target));
 			return wxID_OK;
@@ -5086,7 +5121,8 @@ TEST_F(workbench_storage, a_backup_starts_over_once_when_a_file_changes_and_keep
 	EXPECT_EQ(1u, std::distance(fs::directory_iterator(root / "out"), fs::directory_iterator{}));
 
 	// Changing on every attempt: nothing is kept, the earlier package stays.
-	auto always = [&](int64_t done, int64_t) { if (done == 0) Put(project.root / "subtitles/b.ass", "again " + std::to_string(++calls)); };
+	// Vary the size as well: consecutive writes can share a filesystem timestamp on Windows.
+	auto always = [&](int64_t done, int64_t) { if (done == 0) Put(project.root / "subtitles/b.ass", "again " + std::string(++calls, 'x')); };
 	EXPECT_ANY_THROW(WriteBackup(project, {}, root / "out", {}, always));
 	EXPECT_EQ(1u, std::distance(fs::directory_iterator(root / "out"), fs::directory_iterator{}));
 	std::stop_source stop;
@@ -5207,18 +5243,19 @@ TEST_F(workbench_home, a_project_is_backed_up_in_the_background_restored_as_a_co
 	wxString summary, light_summary;
 	dialogs.backup_options = [&](wxDialog* dialog) {
 		summary = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-backup-summary"))->GetLabelText();
-		auto light = dynamic_cast<wxRadioButton*>(dialog->FindWindow("workbench-backup-light"));
+		auto light = dynamic_cast<workbench::ui::RadioButton*>(dialog->FindWindow("workbench-backup-light"));
 		light->SetValue(true);
 		wxCommandEvent event(wxEVT_RADIOBUTTON, light->GetId());
 		event.SetEventObject(light);
 		light->ProcessWindowEvent(event);
 		light_summary = dynamic_cast<wxStaticText*>(dialog->FindWindow("workbench-backup-summary"))->GetLabelText();
 		EXPECT_FALSE(dialog->FindWindow("workbench-backup-video")->IsEnabled());
-		dynamic_cast<wxRadioButton*>(dialog->FindWindow("workbench-backup-full"))->SetValue(true);
+		dynamic_cast<workbench::ui::RadioButton*>(dialog->FindWindow("workbench-backup-full"))->SetValue(true);
 		return wxID_OK;
 	};
 	dialogs.directory = root / "out";
 	Click(frame, "workbench-backup");
+	EXPECT_TRUE(status->IsShownOnScreen());
 	EXPECT_TRUE(summary.StartsWith("2 files")) << summary;
 	EXPECT_TRUE(summary.Contains("video files: 1")) << summary;
 	EXPECT_TRUE(light_summary.StartsWith("2 files")) << light_summary;
@@ -5253,7 +5290,7 @@ TEST_F(workbench_home, a_project_is_backed_up_in_the_background_restored_as_a_co
 	// Opening the workbench backed the library up; one more by hand, then the one from before the copy is restored.
 	std::vector<wxString> kinds;
 	dialogs.library_backups = [&](wxDialog* dialog) {
-		auto list = dynamic_cast<wxListView*>(dialog->FindWindow("workbench-library-backup-list"));
+		auto list = dynamic_cast<workbench::ui::List*>(dialog->FindWindow("workbench-library-backup-list"));
 		for (long i = 0; i < list->GetItemCount(); ++i) kinds.push_back(list->GetItemText(i, 1));
 		EXPECT_FALSE(dialog->FindWindow("workbench-library-restore")->IsEnabled());
 		Click(dialog, "workbench-library-backup-now");
@@ -5417,4 +5454,33 @@ TEST(workbench_release, cached_answers_missing_releases_rate_limits_and_errors) 
 	EXPECT_EQ(release::Outcome::Failed, none.outcome);
 	EXPECT_EQ("Could not resolve host", none.detail);
 	EXPECT_FALSE(none.cache);
+}
+
+
+TEST_F(workbench_home, fluent_appearance_is_saved_and_restored_with_the_workbench) {
+    auto config_file=root/"appearance.json";
+    options=std::make_unique<agi::Options>(config_file,GET_DEFAULT_CONFIG(default_config),agi::Options::FLUSH_SKIP);
+    options->Get("App/Auto/Save")->SetBool(false);config::opt=options.get();
+    auto frame=Launch();Click(frame,"workbench-nav-appearance");
+    auto choose=[&](char const* name,int selection){auto control=dynamic_cast<workbench::ui::Choice*>(frame->FindWindow(name));ASSERT_NE(nullptr,control);control->SetSelection(selection);wxCommandEvent e(wxEVT_CHOICE,control->GetId());e.SetEventObject(control);e.SetInt(selection);control->ProcessWindowEvent(e);};
+    choose("workbench-appearance-theme",2);choose("workbench-appearance-accent",1);choose("workbench-appearance-density",1);choose("workbench-appearance-radius",1);
+    EXPECT_EQ(wxColour(182,156,255),workbench::ui::Colours().accent);
+    frame->Destroy();wxTheApp->ProcessPendingEvents();wxTheApp->ProcessIdle();
+    config::opt=nullptr;options=std::make_unique<agi::Options>(config_file,GET_DEFAULT_CONFIG(default_config),agi::Options::FLUSH_SKIP);options->ConfigUser();config::opt=options.get();
+    EXPECT_EQ(2,options->Get("App/Theme")->GetInt());EXPECT_EQ(1,options->Get("Workbench/Appearance/Accent")->GetInt());EXPECT_EQ(1,options->Get("Workbench/Appearance/Density")->GetInt());EXPECT_EQ(12,options->Get("Workbench/Appearance/Radius")->GetInt());
+    auto reopened=Launch();Click(reopened,"workbench-nav-appearance");
+    for(auto [name,selection]:{std::pair{"workbench-appearance-theme",2},{"workbench-appearance-accent",1},{"workbench-appearance-density",1},{"workbench-appearance-radius",1}}){auto control=dynamic_cast<workbench::ui::Choice*>(reopened->FindWindow(name));ASSERT_NE(nullptr,control);EXPECT_EQ(selection,control->GetSelection());}
+}
+
+TEST_F(workbench_home, fluent_library_groups_an_episode_once_and_keeps_membership_when_unmanaged) {
+    auto series=Create(root,"Show",Kind::Series,DefaultFolders(Kind::Series));
+    auto episode=CreateEpisodeProject(series,"Episode 01",folders);
+    auto standalone=Create(root,"Independent",Kind::Project,folders);
+    Index index(Roots::Resolve(paths).database);index.AddEpisode(series,episode,"01");index.Remember(standalone);
+    auto frame=Launch();auto list=dynamic_cast<workbench::ui::List*>(frame->FindWindow("workbench-projects"));ASSERT_NE(nullptr,list);
+    ASSERT_EQ(3,list->GetItemCount());auto names=Names(list);EXPECT_EQ(1,std::count(names.begin(),names.end(),to_wx(episode.name)));
+    auto series_row=[&] {for(long i=0;i<list->GetItemCount();++i)if(list->GetItemText(i)==to_wx(series.name))return i;return -1L;};
+    auto row=series_row();ASSERT_GE(row,0);ASSERT_TRUE(list->decorations[row].series);ASSERT_TRUE(bool(list->toggle));list->toggle(row);EXPECT_EQ(2,list->GetItemCount());
+    row=series_row();list->toggle(row);EXPECT_EQ(3,list->GetItemCount());
+    index.Unmanage(index.RegisteredLocation(episode.id));Click(frame,"workbench-refresh");EXPECT_EQ(2,list->GetItemCount());EXPECT_EQ(1u,Open(series.root).episodes.size());EXPECT_TRUE(fs::exists(episode.root));
 }

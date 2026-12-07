@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_tool_settings.h"
+#include "workbench_ui.h"
+namespace ui = workbench::ui;
 #include "compat.h"
 #include "options.h"
 
@@ -90,11 +92,11 @@ public:
 			label->SetName(wxString("workbench-tool-") + names[i]);
 			labels.push_back(label);
 			grid->Add(label, wxSizerFlags().CenterVertical().Expand());
-			auto choose = new wxButton(this, wxID_ANY, _("Choose…"));
+			auto choose = new ui::Button(this, wxID_ANY, _("Choose…"));
 			choose->SetName(wxString("workbench-tool-choose-") + names[i]);
 			choose->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { Choose(slots[i]); });
 			grid->Add(choose);
-			auto reset = new wxButton(this, wxID_ANY, _("Use Search Path"));
+			auto reset = new ui::Button(this, wxID_ANY, _("Use Search Path"));
 			reset->SetName(wxString("workbench-tool-reset-") + names[i]);
 			reset->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { OPT_SET(slots[i].option)->SetString(""); Reload(); });
 			grid->Add(reset);
@@ -109,11 +111,11 @@ public:
 		link(_("Get a JavaScript runtime for YouTube (Deno is recommended)"), "https://github.com/yt-dlp/yt-dlp/wiki/EJS");
 		layout->Add(links, wxSizerFlags().Expand().Border(wxALL, FromDIP(10)));
 		auto buttons = new wxBoxSizer(wxHORIZONTAL);
-		auto again = new wxButton(this, wxID_ANY, _("Check Again"));
+		auto again = new ui::Button(this, wxID_ANY, _("Check Again"));
 		again->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Reload(); });
 		buttons->Add(again);
 		buttons->AddStretchSpacer();
-		buttons->Add(new wxButton(this, wxID_CANCEL, _("Close")));
+		buttons->Add(new ui::Button(this, wxID_CANCEL, _("Close")));
 		layout->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(10)));
 		SetSizer(layout);
 		SetEscapeId(wxID_CANCEL);

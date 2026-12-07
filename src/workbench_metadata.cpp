@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_metadata.h"
+#include "workbench_ui.h"
+namespace ui = workbench::ui;
 #include "compat.h"
 
 #include <libaegisub/exception.h>
@@ -33,7 +35,7 @@ std::optional<workbench::Manifest> EditWorkbenchMetadata(wxWindow* parent, workb
 	};
 	auto field = [&](wxString const& title, char const* name, std::string const& value, bool multiline = false) {
 		label(title);
-		auto text = new wxTextCtrl(&dialog, wxID_ANY, to_wx(value), wxDefaultPosition, wxDefaultSize, multiline ? wxTE_MULTILINE : 0);
+		auto text = new ui::TextInput(&dialog, wxID_ANY, to_wx(value), wxDefaultPosition, wxDefaultSize, multiline ? wxTE_MULTILINE : 0);
 		text->SetName(name);
 		text->SetMinSize(dialog.FromDIP(wxSize(300, multiline ? 62 : -1)));
 		form->Add(text, wxSizerFlags().Expand());
@@ -49,7 +51,7 @@ std::optional<workbench::Manifest> EditWorkbenchMetadata(wxWindow* parent, workb
 	for (auto const& tag : current.tags) { if (!joined.empty()) joined += '\n'; joined += tag; }
 	auto tags = field(_("Tags (one per line)"), "metadata-tags", joined, true);
 	label(_("Production status"));
-	auto status = new wxChoice(&dialog, wxID_ANY);
+	auto status = new ui::Choice(&dialog, wxID_ANY);
 	status->SetName("metadata-status");
 	std::array<char const*, 5> states{"todo", "doing", "review", "done", "paused"};
 	for (auto state : states) {
@@ -60,7 +62,7 @@ std::optional<workbench::Manifest> EditWorkbenchMetadata(wxWindow* parent, workb
 	outer->Add(form, wxSizerFlags(1).Expand().Border(wxALL, dialog.FromDIP(12)));
 	auto error = new wxStaticText(&dialog, wxID_ANY, {});
 	outer->Add(error, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, dialog.FromDIP(12)));
-	outer->Add(dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL), wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
+	outer->Add(ui::DialogButtons(&dialog,wxOK | wxCANCEL), wxSizerFlags().Expand().Border(wxALL, dialog.FromDIP(10)));
 	dialog.SetSizerAndFit(outer);
 	while (dialog.ShowModal() == wxID_OK) {
 		workbench::Metadata values;

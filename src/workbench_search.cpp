@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_search.h"
+#include "workbench_ui.h"
+namespace ui = workbench::ui;
 #include "compat.h"
 
 #include <libaegisub/exception.h>
@@ -31,11 +33,11 @@ wxString KindLabel(SearchResult const& row) {
 
 class Search final : public wxDialog {
 	Path database;
-	wxSearchCtrl* text;
-	wxChoice* kind;
-	wxListView* list;
+	ui::SearchInput* text;
+	ui::Choice* kind;
+	ui::List* list;
 	wxStaticText* scope;
-	wxButton *open, *previous, *next;
+	ui::Button *open, *previous, *next;
 	wxTimer typing;
 	std::vector<SearchResult> rows;
 	int offset = 0;
@@ -119,11 +121,11 @@ public:
 	, database(std::move(path)), typing(this) {
 		auto layout = new wxBoxSizer(wxVERTICAL);
 		auto bar = new wxBoxSizer(wxHORIZONTAL);
-		text = new wxSearchCtrl(this, wxID_ANY);
+		text = new ui::SearchInput(this, wxID_ANY);
 		text->SetName("workbench-search-text");
 		text->SetDescriptiveText(_("Names, details, tasks and file names"));
 		bar->Add(text, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(6)));
-		kind = new wxChoice(this, wxID_ANY);
+		kind = new ui::Choice(this, wxID_ANY);
 		kind->SetName("workbench-search-kind");
 		for (auto label : {_("Everything"), _("Projects"), _("Series"), _("Tasks"), _("Files")}) kind->Append(label);
 		kind->SetSelection(0);
@@ -131,7 +133,7 @@ public:
 		layout->Add(bar, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
 		auto note = new wxStaticText(this, wxID_ANY, _("File contents are not searched."));
 		layout->Add(note, wxSizerFlags().Border(wxLEFT | wxRIGHT, FromDIP(8)));
-		list = new wxListView(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(700, 320)), wxLC_REPORT | wxLC_SINGLE_SEL);
+		list = new ui::List(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(700, 320)), wxLC_REPORT | wxLC_SINGLE_SEL);
 		list->SetName("workbench-search-results");
 		list->AppendColumn(_("Type"), wxLIST_FORMAT_LEFT, FromDIP(130));
 		list->AppendColumn(_("Name"), wxLIST_FORMAT_LEFT, FromDIP(260));
@@ -141,19 +143,19 @@ public:
 		scope->SetName("workbench-search-scope");
 		layout->Add(scope, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, FromDIP(8)));
 		auto buttons = new wxBoxSizer(wxHORIZONTAL);
-		previous = new wxButton(this, wxID_ANY, _("Previous"));
+		previous = new ui::Button(this, wxID_ANY, _("Previous"));
 		previous->SetName("workbench-search-prev");
-		next = new wxButton(this, wxID_ANY, _("Next"));
+		next = new ui::Button(this, wxID_ANY, _("Next"));
 		next->SetName("workbench-search-next");
-		open = new wxButton(this, wxID_ANY, _("Open"));
+		open = new ui::Button(this, wxID_ANY, _("Open"));
 		open->SetName("workbench-search-open");
 		buttons->Add(previous, wxSizerFlags().Border(wxRIGHT, FromDIP(5)));
 		buttons->Add(next);
 		buttons->AddStretchSpacer();
 		buttons->Add(open, wxSizerFlags().Border(wxRIGHT, FromDIP(5)));
-		buttons->Add(new wxButton(this, wxID_CLOSE, _("Close")));
+		buttons->Add(new ui::Button(this, wxID_CLOSE, _("Close")));
 		layout->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
-		SetSizerAndFit(layout);
+		SetSizerAndFit(layout);ui::Style(this);
 		SetEscapeId(wxID_CLOSE);
 		previous->Disable(); next->Disable(); open->Disable();
 

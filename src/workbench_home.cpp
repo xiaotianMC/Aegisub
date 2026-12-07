@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_home.h"
+#include "workbench_ui.h"
 #include "workbench_activity.h"
 #include "workbench_backup.h"
 #include "workbench_internal.h"
@@ -56,10 +57,13 @@
 #include <thread>
 #include <array>
 #include <optional>
+#include <limits>
+#include <set>
 #include <stdexcept>
 
 namespace {
 using namespace workbench;
+namespace ui = workbench::ui;
 constexpr int page_size = 50;
 
 class WorkbenchHome final : public wxPanel {
@@ -70,20 +74,29 @@ class WorkbenchHome final : public wxPanel {
 	std::optional<Location> parent_series;
 	std::string child_id;
 	std::vector<Location> locations;
-	wxListView *list;
-	wxTextCtrl *search;
-	wxChoice *state_filter;
+    std::set<std::string> expanded_series;
+    std::map<std::string,Location> library_parents;
+    bool expanded_initialized = false;
+    bool sidebar_compact = false;
+	ui::List *list;
+	ui::TextInput *search;
+	int state_selection = 0;
+	bool writable_selection = false;
+	wxPanel* content;
+    wxWindow* appearance_page = nullptr;
+	std::vector<ui::Button*> nav_buttons, filter_buttons;
+	ui::Button* nav_library;
 	wxStaticText *title, *unfinished, *last_project;
-	wxButton *resume, *dashboard, *remove_registration, *confirm_removal, *locate;
+	ui::Button *resume, *dashboard, *confirm_removal, *locate;
 	std::optional<Location> selected_location;
 	std::vector<Location> recent;
 	LibraryView view = LibraryView::All;
 	bool home_view = true;
 	wxStaticText *details, *status;
 	wxStaticBitmap *cover;
-	wxButton *previous, *next, *rename, *move_folder, *choose_cover, *edit_metadata, *project_files, *registration_tasks;
-	wxButton *episodes, *back;
-	wxButton *cancel_background = nullptr, *backup = nullptr;
+	ui::Button *previous, *next, *registration_tasks;
+	ui::Button *episodes, *back;
+	ui::Button *cancel_background = nullptr;
 	std::jthread background; // a folder move, backup or restore running
 	int offset = 0;
 
@@ -109,9 +122,10 @@ class WorkbenchHome final : public wxPanel {
 	}
 	void TaskCount() {
 		auto count = Database().UnfinishedRegistrations();
-		registration_tasks->SetLabel(count ? wxString::Format(_("Registration Tasks (%lld unfinished)"), static_cast<long long>(count))
-		                                  : _("Registration Tasks"));
-		wxString pending;
+
+		registration_tasks->SetLabel(count?wxString::Format(_("Registration Tasks (%lld unfinished)"),static_cast<long long>(count)):_("Registration Tasks"));
+        registration_tasks->Show(count>0);
+        wxString pending;
 		if (home_view && count) pending = wxString::Format(_("%lld unfinished registration tasks"), static_cast<long long>(count));
 		unfinished->SetLabelText(pending);
 		unfinished->Show(!pending.empty());
@@ -121,17 +135,19 @@ class WorkbenchHome final : public wxPanel {
 	void ShowActivity(WorkbenchActivityPage page, bool project_tasks = false, WorkbenchFocus const& focus = {}) {
 		Database();
 		bool scoped = project_tasks || page == WorkbenchActivityPage::Dashboard || page == WorkbenchActivityPage::Files;
-		auto project = scoped && current && current->kind == Kind::Project && project_files->IsEnabled() ? current : std::nullopt;
+		auto project = scoped && current && current->kind == Kind::Project && (writable_selection && current && current->kind == Kind::Project) ? current : std::nullopt;
 		if (scoped && !project) return;
-		ShowWorkbenchActivity(this, Roots::Resolve(*c->path).database, c, project, page, [home=wxWeakRef<WorkbenchHome>(this)] {
+		auto activity = CreateWorkbenchActivity(content, Roots::Resolve(*c->path).database, c, project, page, [home=wxWeakRef<WorkbenchHome>(this)] {
 			if (home && !home->IsBeingDeleted()) home->Run([&] {
 				home->TaskCount();
-				if (!home->current || !home->project_files->IsEnabled()) return;
+				if (!home->current || !(home->writable_selection && home->current && home->current->kind == Kind::Project)) return;
 				auto latest = workbench::Open(home->current->root);
 				if (latest.id != home->current->id) throw std::runtime_error("The folder now contains a different project.");
 				if (latest.bytes != home->current->bytes) home->Select(std::move(latest), "");
 			});
-		}, focus);
+		}, focus, [this](wxWindow* anchor) { ProjectMenu(anchor); });
+        DisplayContent(activity);
+        for(auto button:nav_buttons)button->SetActive(button==dashboard);
 	}
 	// Opens what a search found: a project or series on this page, a file in its project's folder, or a task.
 	void SearchEverything() {
@@ -146,15 +162,17 @@ class WorkbenchHome final : public wxPanel {
 		OpenLocation(Database().RegisteredLocation(project ? found->id : found->project_id), false);
 		if (found->kind == SearchKind::File) ShowActivity(WorkbenchActivityPage::Files, false, {found->relative, {}});
 		else if (found->kind == SearchKind::Task) ShowActivity(tasks, true, {{}, found->id});
+        else if(current){if(current->kind==Kind::Series)ShowEpisodes();else ShowActivity(WorkbenchActivityPage::Dashboard);}
 	}
 	void SetStatus(wxString const& message) {
 		status->SetLabelText(message);
+		status->Show(!message.empty());
 		status->Wrap(std::max(240, GetClientSize().x - FromDIP(64)));
 		landing->Layout();
 		Layout();
 	}
 	template<class Action> void Run(Action action) {
-		status->SetLabelText({});
+		SetStatus({});
 		try { action(); }
 		catch (agi::Exception const& e) { SetStatus(to_wx(e.GetMessage())); }
 		catch (std::exception const& e) { SetStatus(to_wx(std::string(e.what()))); }
@@ -162,22 +180,68 @@ class WorkbenchHome final : public wxPanel {
 	void RefreshFolderRemovals() {
 		if (confirm_removal->Show(!Database().UncertainFolderRemovals().empty())) landing->Layout();
 	}
+    std::vector<Location> ListAll(LibraryView kind,std::string const& query={},std::string const& state={}) {
+        std::vector<Location> rows;
+        for(int page_offset=0;;page_offset+=100){auto page=Database().List(page_offset,100,kind,query,state);bool last=page.size()<100;rows.insert(rows.end(),std::make_move_iterator(page.begin()),std::make_move_iterator(page.end()));if(last)break;if(page_offset>std::numeric_limits<int>::max()-100)throw std::runtime_error("Too many library entries.");}
+        return rows;
+    }
 	void RefreshList() {
 		RefreshFolderRemovals();
 		static char const* states[] = {"", "todo", "doing", "review", "done", "paused"};
-		auto page = Database().List(offset, page_size + 1, view, from_wx(search->GetValue()), states[state_filter->GetSelection()]);
-		bool more = page.size() > page_size;
-		if (more) page.resize(page_size);
-		locations = std::move(page);
-		wxEventBlocker block(list, wxEVT_LIST_ITEM_SELECTED);
-		list->Freeze();
-		list->DeleteAllItems();
-		for (auto const& row : locations) {
-			auto item = list->InsertItem(list->GetItemCount(), to_wx(row.name));
-			list->SetItem(item, 1, WorkbenchStatusLabel(row.status));
-			list->SetItem(item, 2, row.updated_at ? wxDateTime(static_cast<time_t>(row.updated_at)).Format("%Y-%m-%d %H:%M") : wxString());
-			if (current && current->id == row.id && current->root == row.root) list->Select(item);
-		}
+        // Group the filtered records before paging so an episode never appears a second time as an independent project.
+        auto source = ListAll(view, from_wx(search->GetValue()), states[state_selection]);
+        auto series_rows = ListAll(LibraryView::Series);
+        std::map<std::string,Location> series_locations;
+        std::map<std::string,Manifest> series_manifests;
+        std::map<std::string,std::string> memberships;
+        library_parents.clear();
+        if(view != LibraryView::Recent) for(auto const& row:series_rows) {
+            series_locations.emplace(row.id,row);
+            try {
+                auto manifest=Open(row.root);
+                if(manifest.id!=row.id || manifest.kind!=Kind::Series) continue;
+                for(auto const& episode:manifest.episodes) {
+                    memberships.emplace(episode.project_id,row.id);
+                    library_parents.emplace(episode.project_id,row);
+                }
+                series_manifests.emplace(row.id,std::move(manifest));
+            } catch(agi::Exception const&) {} catch(std::exception const&) { /* Offline registrations still have a selectable row and Locate Folder. */ }
+        }
+        if(!expanded_initialized&&!series_manifests.empty()){expanded_series.insert(series_manifests.begin()->first);expanded_initialized=true;}
+        std::map<std::string,std::vector<Location>> children;
+        std::map<std::string,Location> roots_by_id;
+        std::vector<std::string> root_order;
+        for(auto const& row:source) {
+            auto parent=memberships.find(row.id);
+            auto root=parent==memberships.end()?row:series_locations.at(parent->second);
+            if(roots_by_id.emplace(root.id,root).second) root_order.push_back(root.id);
+            if(parent!=memberships.end()) children[parent->second].push_back(row);
+        }
+        bool more=root_order.size()>static_cast<size_t>(offset+page_size);
+        locations.clear();
+        std::vector<ui::List::Decoration> decorations;
+        for(size_t i=std::min<size_t>(offset,root_order.size());i<root_order.size()&&i<static_cast<size_t>(offset+page_size);++i) {
+            auto const& root=roots_by_id.at(root_order[i]);
+            bool series=series_locations.contains(root.id);
+            bool expanded=series&&(expanded_series.contains(root.id)||state_selection!=0||!search->GetValue().empty());
+            locations.push_back(root);
+            auto detail=(series?_("Series"):_("Project"))+" · "+to_wx(root.root);
+            if(auto manifest=series_manifests.find(root.id);manifest!=series_manifests.end())detail=_("Series Episodes")+wxString::Format(" · %zu · ",manifest->second.episodes.size())+to_wx(root.root);
+            decorations.push_back({detail,root.status,0,series,0,0,expanded});
+            if(expanded) for(auto const& child:children[root.id]) {
+                locations.push_back(child);decorations.push_back({to_wx(child.root),child.status,1,false});
+            }
+        }
+        wxEventBlocker block(list, wxEVT_LIST_ITEM_SELECTED);
+        list->Freeze();list->DeleteAllItems();
+        for(size_t i=0;i<locations.size();++i) {
+            auto const& row=locations[i];auto item=list->InsertItem(list->GetItemCount(),to_wx(row.name));
+            list->SetItem(item,1,WorkbenchStatusLabel(row.status));
+            list->SetItem(item,2,row.updated_at?wxDateTime(static_cast<time_t>(row.updated_at)).Format("%Y-%m-%d %H:%M"):wxString());
+            if(current&&current->id==row.id&&current->root==row.root)list->Select(item);
+        }
+        list->decorations=std::move(decorations);
+
 		list->Thaw();
 		previous->Enable(offset > 0);
 		next->Enable(more);
@@ -186,11 +250,13 @@ class WorkbenchHome final : public wxPanel {
 		last_project->SetLabelText(recent.empty() ? _("Recently Opened")
 		                           : to_wx(recent.front().name) + " — " + WorkbenchStatusLabel(recent.front().status));
 		last_project->SetToolTip(recent.empty() ? wxString() : to_wx(recent.front().root));
-		TaskCount();
+		for(size_t i=0;i<filter_buttons.size();++i)filter_buttons[i]->SetActive(static_cast<int>(i)==state_selection);
+        TaskCount();
 	}
 	void OpenLocation(Location location, bool restore) {
-		current.reset(); details->SetLabelText(to_wx(location.root)); EnableSelectionActions(false); ShowCover();
-		selected_location = location; remove_registration->Enable();
+		if(auto parent=library_parents.find(location.id);parent!=library_parents.end()){parent_series=parent->second;child_id=location.id;expanded_series.insert(parent->second.id);}
+        current.reset(); details->SetLabelText(to_wx(location.root)); EnableSelectionActions(false); ShowCover();
+		selected_location = location;
 		std::error_code missing;
 		bool offline = !std::filesystem::is_directory(location.root, missing);
 		if (locate->IsShown() != offline) { locate->Show(offline); landing->Layout(); }
@@ -202,6 +268,7 @@ class WorkbenchHome final : public wxPanel {
 		auto m = workbench::Open(location.root);
 		if (m.id != location.id || m.root != location.root) throw std::runtime_error("The folder now contains a different project.");
 		Select(std::move(m));
+		if (restore && location.page == "home") { if (current->kind == Kind::Series) ShowEpisodes(); else ShowActivity(WorkbenchActivityPage::Dashboard); }
 		if (restore && location.page == "series") ShowEpisodes();
 		if (restore && location.page == "dashboard") ShowActivity(WorkbenchActivityPage::Dashboard);
 		if (restore && location.page == "files") ShowActivity(WorkbenchActivityPage::Files);
@@ -210,7 +277,7 @@ class WorkbenchHome final : public wxPanel {
 	}
 	void Browse(LibraryView filter, bool home, wxString const& heading) {
 		view = filter; home_view = home; offset = 0; search->ChangeValue({});
-		state_filter->SetSelection(0);
+		state_selection = 0;
 		title->SetLabelText(heading); RefreshList();
 	}
 	wxBitmap CoverBitmap(Manifest const& manifest, wxSize size) {
@@ -250,26 +317,22 @@ class WorkbenchHome final : public wxPanel {
 		Select(std::move(updated));
 	}
 	void EnableSelectionActions(bool enabled) {
-		rename->Enable(enabled);
-		move_folder->Enable(enabled && !background.joinable());
-		backup->Enable(enabled);
-		choose_cover->Enable(enabled);
-		edit_metadata->Enable(enabled);
-		project_files->Enable(enabled && current && current->kind == Kind::Project);
-		dashboard->Enable(project_files->IsEnabled());
-		episodes->Show(current && current->kind == Kind::Series);
-		episodes->Enable(current && current->kind == Kind::Series);
-		back->Show(parent_series && current && child_id == current->id);
-	}
+        writable_selection = enabled;
+        dashboard->Enable(enabled && current && current->kind == Kind::Project);
+        if(current) dashboard->SetLabel(to_wx(current->name));
+        back->Show(parent_series && current && child_id == current->id);
+    }
+
 	void ShowEpisodes() {
 		if (!current || current->kind != Kind::Series) return;
-		if (edit_metadata->IsEnabled()) Database().Visit(*current, "series");
-		auto page = CreateWorkbenchSeries(this, *current, Roots::Resolve(*c->path).database, edit_metadata->IsEnabled(),
+		if (writable_selection) Database().Visit(*current, "series");
+		auto page = CreateWorkbenchSeries(content, *current, Roots::Resolve(*c->path).database, writable_selection,
 			[this] { return LoadTemplate(TemplateDirectory(), Kind::Project).folders; },
 			[this](Manifest const& s, Manifest child) {
 				parent_series = Location{s.id, s.name, s.root};
 				child_id = child.id;
 				Run([&] { Select(std::move(child)); });
+                CallAfter([this] { Run([&] { ShowActivity(WorkbenchActivityPage::Dashboard); }); });
 			},
 			[this](Manifest const& series) {
 				if (parent_series && parent_series->id == series.id && parent_series->root == series.root &&
@@ -278,13 +341,11 @@ class WorkbenchHome final : public wxPanel {
 				if (current && current->id == series.id && current->root == series.root && current->bytes != series.bytes)
 					Select(series, "series");
 			}, [this](wxWindow* page) {
-				GetSizer()->Detach(page);
-				page->Hide(); landing->Show(); Layout();
+				content->GetSizer()->Detach(page);
+				page->Hide(); ShowLanding();
 				(back->IsShown() ? back : episodes)->SetFocus();
 			});
-		landing->Hide();
-		GetSizer()->Add(page, wxSizerFlags(1).Expand());
-		Layout(); page->SetFocus();
+		DisplayContent(page); page->SetFocus();
 	}
 	enum class Placed { Cancelled, Kept, Changed };
 	// Settles where an opened folder is registered: a folder that moved takes over its registration once the user
@@ -337,7 +398,7 @@ class WorkbenchHome final : public wxPanel {
 		auto placed = Place(manifest, located);
 		if (placed == Placed::Cancelled) return;
 		if (locate->IsShown()) { locate->Hide(); landing->Layout(); }
-		selected_location.reset(); remove_registration->Disable();
+		selected_location.reset();
 		current = std::move(manifest);
 		details->SetLabelText(to_wx(current->name) + "  —  " + WorkbenchStatusLabel(current->metadata.status) + "\n" + to_wx(current->root)
 		    + "\n" + _("Last updated") + "  " + wxDateTime(static_cast<time_t>(current->updated_at)).FormatISOCombined(' '));
@@ -347,7 +408,7 @@ class WorkbenchHome final : public wxPanel {
 		Layout();
 		// A registration error must leave the real manifest visible.
 		Database().Visit(*current, page);
-		selected_location = Database().RegisteredLocation(current->id); remove_registration->Enable();
+		selected_location = Database().RegisteredLocation(current->id);
 		EnableSelectionActions(true);
 		RefreshList();
 		if (placed == Placed::Changed && current->kind == Kind::Series) {
@@ -362,14 +423,15 @@ class WorkbenchHome final : public wxPanel {
 			}
 		}
 	}
-	void CreateNew(Kind kind) {
+	bool CreateNew(Kind kind) {
 		auto folders = LoadTemplate(TemplateDirectory(), kind).folders;
 		wxDirDialog parent(this, _("Choose the parent directory"), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
-		if (parent.ShowModal() != wxID_OK) return;
-		wxTextEntryDialog name(this, _("Name of the new folder"), kind == Kind::Project ? _("New Project") : _("New Series"));
-		if (name.ShowModal() != wxID_OK) return;
+		if (parent.ShowModal() != wxID_OK) return false;
+		ui::TextEntryDialog name(this, _("Name of the new folder"), kind == Kind::Project ? _("New Project") : _("New Series"));
+		if (name.ShowModal() != wxID_OK) return false;
 		Database();
 		Select(workbench::Create(from_wx(parent.GetPath()), from_wx(name.GetValue()), kind, folders));
+        return true;
 	}
 	void RegisterExisting() {
 		wxDirDialog picker(this, _("Register Existing Folder"), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
@@ -381,7 +443,7 @@ class WorkbenchHome final : public wxPanel {
 			if (Database().CheckPlacement(m).state == Placement::Detached) Database().RegisterExisting(m);
 			Select(std::move(m)); return;
 		}
-		wxTextEntryDialog confirm(this, _("Add project metadata to this folder. Existing files stay in place."),
+		ui::TextEntryDialog confirm(this, _("Add project metadata to this folder. Existing files stay in place."),
 		                          _("Project display name"), to_wx(root.filename()));
 		if (confirm.ShowModal() != wxID_OK) return;
 		Database();
@@ -390,7 +452,7 @@ class WorkbenchHome final : public wxPanel {
 	void Remove() {
 		if (!selected_location) return;
 		bool project = current && current->kind == Kind::Project && current->id == selected_location->id;
-		bool folder = project && project_files->IsEnabled();
+		bool folder = project && (writable_selection && current && current->kind == Kind::Project);
 		auto choice = ChooseWorkbenchRemoval(this, current && current->kind == Kind::Series ? _("Remove Series") : _("Remove Project"),
 			wxString::Format(_("How should %s be removed?"), to_wx(selected_location->name)), {
 				{"unmanage", _("Remove from this workbench only"),
@@ -424,7 +486,7 @@ class WorkbenchHome final : public wxPanel {
 		if ((selected_location && selected_location->id == target.id && selected_location->root == target.root) ||
 		    (current && current->id == target.id && current->root == target.root)) {
 			current.reset(); selected_location.reset(); parent_series.reset(); child_id.clear();
-			remove_registration->Disable(); EnableSelectionActions(false); details->SetLabelText({}); ShowCover();
+			 EnableSelectionActions(false); details->SetLabelText({}); ShowCover();
 		}
 		offset = 0; RefreshList();
 	}
@@ -436,7 +498,7 @@ class WorkbenchHome final : public wxPanel {
 	}
 	void MoveFolder() {
 		if (BackgroundBusy()) return;
-		if (!current || !edit_metadata->IsEnabled() || !CheckEditor(current->root, true)) return;
+		if (!current || !writable_selection || !CheckEditor(current->root, true)) return;
 		auto expected = *current;
 		wxDirDialog picker(this, wxString::Format(_("Move %s into"), to_wx(expected.name)), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
 		if (picker.ShowModal() != wxID_OK) return;
@@ -489,7 +551,7 @@ class WorkbenchHome final : public wxPanel {
 	}
 	void Background(wxString const& starting, wxString const& cancelled, std::function<Finish(std::stop_token, Say const&)> work) {
 		if (BackgroundBusy()) return;
-		move_folder->Disable();
+
 		cancel_background->Show();
 		Layout();
 		SetStatus(starting);
@@ -513,7 +575,7 @@ class WorkbenchHome final : public wxPanel {
 	void BackgroundEnded(Finish const& finish) {
 		if (background.joinable()) background.join();
 		cancel_background->Hide();
-		move_folder->Enable(edit_metadata->IsEnabled());
+
 		Layout();
 		Run([&] { finish(*this); });
 	}
@@ -526,11 +588,11 @@ class WorkbenchHome final : public wxPanel {
 		wxDialog dialog(this, wxID_ANY, wxString::Format(_("Back Up %s"), to_wx(expected.name)), wxDefaultPosition, wxDefaultSize,
 		                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER, "workbench-backup");
 		auto sizer = new wxBoxSizer(wxVERTICAL);
-		auto full = new wxRadioButton(&dialog, wxID_ANY, _("Full backup: the project's files, its settings, history and covers"),
+		auto full = new ui::RadioButton(&dialog, wxID_ANY, _("Full backup: the project's files, its settings, history and covers"),
 		                              wxDefaultPosition, wxDefaultSize, wxRB_GROUP, wxDefaultValidator, "workbench-backup-full");
-		auto video = new wxCheckBox(&dialog, wxID_ANY, _("Include video files"), wxDefaultPosition, wxDefaultSize, 0,
+		auto video = new ui::CheckBox(&dialog, wxID_ANY, _("Include video files"), wxDefaultPosition, wxDefaultSize, 0,
 		                            wxDefaultValidator, "workbench-backup-video");
-		auto light = new wxRadioButton(&dialog, wxID_ANY, _("Light backup: settings, covers, subtitles and text only"),
+		auto light = new ui::RadioButton(&dialog, wxID_ANY, _("Light backup: settings, covers, subtitles and text only"),
 		                               wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-backup-light");
 		auto summary = new wxStaticText(&dialog, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, 0, "workbench-backup-summary");
 		full->SetValue(true);
@@ -538,7 +600,7 @@ class WorkbenchHome final : public wxPanel {
 		sizer->Add(video, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(24)));
 		sizer->Add(light, wxSizerFlags().Border());
 		sizer->Add(summary, wxSizerFlags(1).Expand().Border());
-		auto buttons = dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
+		auto buttons = ui::DialogButtons(&dialog,wxOK | wxCANCEL);
 		buttons->GetAffirmativeButton()->SetLabel(_("Back Up…"));
 		sizer->Add(buttons, wxSizerFlags().Expand().Border());
 		bool open = wxGetApp().HasOpenFilesIn(expected.root);
@@ -653,7 +715,7 @@ class WorkbenchHome final : public wxPanel {
 			"after a restore, accounts are checked or authorized again."));
 		about->Wrap(FromDIP(480));
 		sizer->Add(about, wxSizerFlags().Expand().Border());
-		auto list = new wxListView(&dialog, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(480, 220)), wxLC_REPORT | wxLC_SINGLE_SEL);
+		auto list = new ui::List(&dialog, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(480, 220)), wxLC_REPORT | wxLC_SINGLE_SEL);
 		list->SetName("workbench-library-backup-list");
 		list->AppendColumn(_("Made"), wxLIST_FORMAT_LEFT, FromDIP(170));
 		list->AppendColumn(_("Kind"), wxLIST_FORMAT_LEFT, FromDIP(170));
@@ -662,12 +724,12 @@ class WorkbenchHome final : public wxPanel {
 		auto message = new wxStaticText(&dialog, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, 0, "workbench-library-backup-status");
 		sizer->Add(message, wxSizerFlags().Expand().Border());
 		auto row = new wxBoxSizer(wxHORIZONTAL);
-		auto now = new wxButton(&dialog, wxID_ANY, _("Back Up Now"), wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-library-backup-now");
-		auto restore = new wxButton(&dialog, wxID_ANY, _("Restore Selected…"), wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-library-restore");
+		auto now = new ui::Button(&dialog, wxID_ANY, _("Back Up Now"), wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-library-backup-now");
+		auto restore = new ui::Button(&dialog, wxID_ANY, _("Restore Selected…"), wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator, "workbench-library-restore");
 		row->Add(now, wxSizerFlags().Border(wxRIGHT));
 		row->Add(restore);
 		row->AddStretchSpacer();
-		row->Add(new wxButton(&dialog, wxID_CLOSE, _("Close")));
+		row->Add(new ui::Button(&dialog, wxID_CLOSE, _("Close")));
 		sizer->Add(row, wxSizerFlags().Expand().Border());
 		std::vector<workbench::LibraryBackup> backups;
 		auto fill = [&] {
@@ -725,7 +787,7 @@ class WorkbenchHome final : public wxPanel {
 	}
 	bool RemoveFolder(FolderDisposition mode) {
 		if (BackgroundBusy()) return false;
-		if (!selected_location || !current || current->kind != Kind::Project || !project_files->IsEnabled()) return false;
+		if (!selected_location || !current || current->kind != Kind::Project || !(writable_selection && current && current->kind == Kind::Project)) return false;
 		if (!CheckEditor(selected_location->root)) return false;
 		auto preview = Database().PreviewFolderRemoval(*selected_location);
 		bool trash = mode == FolderDisposition::Trash;
@@ -774,7 +836,7 @@ class WorkbenchHome final : public wxPanel {
 		if (pending.size() > 1) {
 			wxArrayString labels;
 			for (auto const& location : pending) labels.Add(to_wx(location.name) + "  —  " + to_wx(location.root));
-			wxSingleChoiceDialog select(this, _("Choose a folder to verify."), _("Confirm Folder Removal"), labels);
+			ui::SingleChoiceDialog select(this, _("Choose a folder to verify."), _("Confirm Folder Removal"), labels);
 			if (select.ShowModal() != wxID_OK) return;
 			choice = select.GetSelection();
 		}
@@ -816,9 +878,10 @@ class WorkbenchHome final : public wxPanel {
 		Database().ConfirmFolderRemoval(target);
 		RefreshAfterFolderChange(target);
 	}
-	void OpenFolder() {
+	bool OpenFolder() {
 		wxDirDialog picker(this, _("Open Project or Series"), {}, wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
-		if (picker.ShowModal() == wxID_OK) Select(workbench::Open(from_wx(picker.GetPath())));
+		if (picker.ShowModal() != wxID_OK) return false;
+        Select(workbench::Open(from_wx(picker.GetPath())));return true;
 	}
 	void ImportEditorPreferences() {
 		wxFileDialog file(this, _("Choose an older Aegisub configuration"), {}, "config.json",
@@ -833,7 +896,7 @@ class WorkbenchHome final : public wxPanel {
 		for (auto const& change : preview.choices)
 			choices.Add(to_wx(change.key) + "  —  " + (change.incoming ? _("Enabled") : _("Disabled")));
 		auto message = _("Select the editor preferences to import.") + "\n" + to_wx(preview.source) + "\n→ " + to_wx(preview.destination);
-		wxMultiChoiceDialog select(this, message, _("Import Editor Preferences"), choices);
+		ui::MultiChoiceDialog select(this, message, _("Import Editor Preferences"), choices);
 		if (select.ShowModal() != wxID_OK || select.GetSelections().empty()) return;
 		auto selection = select.GetSelections();
 		auto backup = ImportPreferences(preview, {selection.begin(), selection.end()}, *config::opt);
@@ -843,7 +906,7 @@ class WorkbenchHome final : public wxPanel {
 		wxArrayString kinds;
 		kinds.Add(_("Project"));
 		kinds.Add(_("Series"));
-		wxSingleChoiceDialog select(this, _("Choose a directory template"), _("Directory Templates"), kinds);
+		ui::SingleChoiceDialog select(this, _("Choose a directory template"), _("Directory Templates"), kinds);
 		if (select.ShowModal() != wxID_OK) return;
 		auto kind = select.GetSelection() == 0 ? Kind::Project : Kind::Series;
 		auto directory = TemplateDirectory();
@@ -852,19 +915,19 @@ class WorkbenchHome final : public wxPanel {
 		auto box = new wxBoxSizer(wxVERTICAL);
 		auto grid = new wxFlexGridSizer(2, FromDIP(6), FromDIP(12));
 		grid->AddGrowableCol(1);
-		std::map<std::string, wxTextCtrl*> fields;
+		std::map<std::string, ui::TextInput*> fields;
 		std::map<std::string, wxString> const labels{{"audio", _("Audio")}, {"video", _("Video")}, {"subtitles", _("Subtitles")},
 			{"translations", _("Translations")}, {"exports", _("Exports")}, {"episodes", _("Episodes")}};
 		for (auto const& [role, path] : original.folders) {
 			grid->Add(new wxStaticText(&dialog, wxID_ANY, labels.at(role)), wxSizerFlags().CenterVertical());
-			auto field = new wxTextCtrl(&dialog, wxID_ANY, to_wx(path));
+			auto field = new ui::TextInput(&dialog, wxID_ANY, to_wx(path));
 			fields.emplace(role, field);
 			grid->Add(field, wxSizerFlags().Expand());
 		}
 		box->Add(grid, wxSizerFlags(1).Expand().Border(wxALL, FromDIP(12)));
 		auto files = new wxBoxSizer(wxHORIZONTAL);
-		auto import = new wxButton(&dialog, wxID_ANY, _("Import Template…"));
-		auto share = new wxButton(&dialog, wxID_ANY, _("Export Template…"));
+		auto import = new ui::Button(&dialog, wxID_ANY, _("Import Template…"));
+		auto share = new ui::Button(&dialog, wxID_ANY, _("Export Template…"));
 		files->Add(import);
 		files->Add(share, wxSizerFlags().Border(wxLEFT, FromDIP(6)));
 		box->Add(files, wxSizerFlags().Border(wxLEFT | wxRIGHT, FromDIP(12)));
@@ -891,204 +954,136 @@ class WorkbenchHome final : public wxPanel {
 			                  "JSON (*.json)|*.json", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 			if (file.ShowModal() == wxID_OK) attempt([&] { ExportTemplate(from_wx(file.GetPath()), kind, values()); });
 		});
-		box->Add(dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL), wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
+		box->Add(ui::DialogButtons(&dialog,wxOK | wxCANCEL), wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
 		dialog.SetSizerAndFit(box);
 		while (dialog.ShowModal() == wxID_OK)
 			if (attempt([&] { SaveTemplate(directory, kind, values(), original); })) return;
 	}
+	void ShowLanding() {
+		for (auto child : content->GetChildren()) child->Hide();
+		landing->Show();
+		for (auto button : nav_buttons) button->SetActive(button == nav_library);
+		content->Layout(); Layout();
+	}
+	void DisplayContent(wxWindow* page) {
+		for (auto child : content->GetChildren()) child->Hide();
+		if (!content->GetSizer()->GetItem(page)) content->GetSizer()->Add(page, 1, wxEXPAND);
+		page->Show(); content->Layout(); Layout();
+	}
+	void ShowAppearance() {
+		if (appearance_page) { DisplayContent(appearance_page); return; }
+		auto panel = new wxScrolledWindow(content,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxBORDER_NONE);
+		appearance_page=panel;panel->SetName("workbench-appearance");panel->SetScrollRate(0,FromDIP(12));
+		auto layout=new wxBoxSizer(wxVERTICAL);auto heading=new wxStaticText(panel,wxID_ANY,_("Appearance"));ui::Heading(heading);layout->Add(heading,0,wxBOTTOM,FromDIP(22));
+		auto row=[&](wxString const& label,wxString const& help,char const* option,char const* name,std::vector<std::pair<int,wxString>> values) {
+			auto card=new ui::Card(panel);auto line=new wxBoxSizer(wxHORIZONTAL);auto description=new wxBoxSizer(wxVERTICAL);auto title=new wxStaticText(card,wxID_ANY,label);ui::Heading(title,11);description->Add(title,0,wxBOTTOM,FromDIP(4));auto hint=new wxStaticText(card,wxID_ANY,help);hint->SetForegroundColour(ui::Colours().dim);description->Add(hint,0,wxEXPAND);line->Add(description,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(18));
+			auto choice=new ui::Choice(card,wxID_ANY);choice->SetName(name);int current=ui::Preference(option,0),selection=0;for(size_t i=0;i<values.size();++i){choice->Append(values[i].second);if(values[i].first==current)selection=static_cast<int>(i);}choice->SetSelection(selection);line->Add(choice,0,wxALIGN_CENTER_VERTICAL);
+			choice->Bind(wxEVT_CHOICE,[this,choice,option,values](wxCommandEvent&) { Run([&] {auto setting=OPT_SET(option);auto previous=setting->GetInt();setting->SetInt(values.at(choice->GetSelection()).first);try{config::opt->Flush();}catch(...){setting->SetInt(previous);throw;}ui::RefreshStyle(this);}); });
+			auto padding=new wxBoxSizer(wxVERTICAL);padding->Add(line,1,wxEXPAND|wxALL,FromDIP(18));card->SetSizer(padding);layout->Add(card,0,wxEXPAND|wxBOTTOM,FromDIP(10));
+		};
+		row(_("Application mode"),_("Choose light, dark, or follow the system appearance."),"App/Theme","workbench-appearance-theme",{{0,_("Follow system")},{1,_("Light")},{2,_("Dark")}});
+		row(_("Accent colour"),_("Used for selected navigation, buttons and active states."),"Workbench/Appearance/Accent","workbench-appearance-accent",{{0,_("Blue")},{1,_("Purple")},{2,_("Green")},{3,_("Amber")}});
+		row(_("List density"),_("Choose comfortable or compact project and file rows."),"Workbench/Appearance/Density","workbench-appearance-density",{{0,_("Comfortable")},{1,_("Compact")}});
+		row(_("Corner radius"),_("Adjust the corners of workbench cards and controls."),"Workbench/Appearance/Radius","workbench-appearance-radius",{{8,_("Standard")},{12,_("Soft")},{4,_("Square")}});
+		auto actions=new wxBoxSizer(wxHORIZONTAL);auto editor=new ui::Button(panel,wxID_ANY,_("Settings"));editor->SetName("workbench-editor-settings");editor->SetTone(ui::Tone::Subtle);editor->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){cmd::call("app/options",c);});actions->Add(editor);layout->Add(actions,0,wxTOP,FromDIP(10));
+		auto padding=new wxBoxSizer(wxVERTICAL);padding->Add(layout,1,wxEXPAND|wxALL,FromDIP(28));panel->SetSizer(padding);ui::Style(panel);DisplayContent(panel);
+	}
+
+	void ToolsMenu(wxWindow* anchor) {
+		ui::Menu(anchor, {
+			{_("Open Subtitles..."), [this] { cmd::call("subtitle/open",c); }},
+            {_("Accounts"), [this] { Run([&] { ShowWorkbenchAccounts(this, Roots::Resolve(*c->path).database); }); }},
+			{_("Download Tools"), [this] { Run([&] { ShowWorkbenchTools(this); }); }},
+			{_("Directory Templates"), [this] { Run([&] { EditTemplate(); }); }},
+			{_("Choose Template Library Folder"), [this] { Run([&] {
+				wxDirDialog picker(this, _("Choose Template Library Folder"), to_wx(TemplateDirectory()), wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+				if (picker.ShowModal() != wxID_OK) return;
+				auto path = from_wx(picker.GetPath()); LoadTemplate(path, Kind::Project); LoadTemplate(path, Kind::Series);
+				auto option = OPT_SET("Path/Workbench Templates"); auto previous = option->GetString(); auto relative=Path(path).lexically_relative(c->path->Decode("?user"));option->SetString(!relative.empty()&&*relative.begin()!=".."?(Path("?user")/relative).generic_string():path);
+				try { config::opt->Flush(); } catch (...) { option->SetString(previous); throw; }
+			}); }},
+			{_("Registration Tasks"), [this] { Run([&] { ShowActivity(WorkbenchActivityPage::Tasks); }); }},
+			{_("Restore Backup…"), [this] { Run([&] { RestoreFromBackup(); }); }},
+			{_("Library Backups"), [this] { Run([&] { LibraryBackups(); }); }},
+			{_("Import Editor Preferences"), [this] { Run([&] { ImportEditorPreferences(); }); }},
+			{_("New Window"), [this] { cmd::call("app/new_window", c); }}
+		});
+	}
+	void ProjectMenu(wxWindow* anchor) {
+		ui::Menu(anchor, {
+			{_("Rename Project or Series"), [this] { Run([&] { auto expected=*current;ui::TextEntryDialog dialog(this,_("Display name"),_("Rename Project or Series"),to_wx(expected.name));if(dialog.ShowModal()==wxID_OK)Select(workbench::Rename(expected,from_wx(dialog.GetValue()))); }); }, writable_selection},
+            {_("Project Details"), [this] { Run([&] { if (auto changed = EditWorkbenchMetadata(this, *current)) Select(std::move(*changed)); }); }, writable_selection},
+			{_("Choose Cover…"), [this] { Run([&] { ChooseCover(); }); }, writable_selection},
+			{_("Move Folder…"), [this] { Run([&] { MoveFolder(); }); }, writable_selection && !background.joinable()},
+			{_("Back Up…"), [this] { Run([&] { BackUp(); }); }, writable_selection},
+			{_("Open Project Folder"), [this] { Run([&] { if (!wxLaunchDefaultApplication(to_wx(current->root))) throw std::runtime_error("Could not open project folder."); }); }, writable_selection},
+			{_("Remove…"), [this] { Run([&] { Remove(); }); }, selected_location.has_value()}
+		});
+	}
 public:
 	WorkbenchHome(wxWindow *parent, agi::Context *context, wxWindow *&editor_button)
 	: wxPanel(parent), c(context) {
-		SetName("workbench-home");
-		auto scroller = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL);
-		scroller->SetScrollRate(0, FromDIP(12));
-		landing = scroller;
-		auto layout = new wxBoxSizer(wxVERTICAL);
-		title = new wxStaticText(landing, wxID_ANY, _("Workbench"));
-		title->SetFont(title->GetFont().Larger().Bold());
-		layout->Add(title, wxSizerFlags().Border(wxBOTTOM, FromDIP(12)));
-		auto add = [&](wxSizer *row, wxString const& label, auto action, wxWindow* host = nullptr) {
-			auto button = new wxButton(host ? host : landing, wxID_ANY, label);
-			button->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { Run(action); });
-			row->Add(button, wxSizerFlags().Border(wxRIGHT, FromDIP(6)));
-			return button;
-		};
-		auto projects = new wxWrapSizer(wxHORIZONTAL);
-		auto sidebar = new wxBoxSizer(wxVERTICAL);
-		auto tools = new wxCollapsiblePane(landing, wxID_ANY, _("Tools and Settings"), wxDefaultPosition, wxDefaultSize, wxCP_NO_TLW_RESIZE);
-		tools->SetName("workbench-tools-section");
-		auto tool_actions = new wxBoxSizer(wxVERTICAL);
-		auto management = new wxCollapsiblePane(landing, wxID_ANY, _("Project Details and Management"), wxDefaultPosition, wxDefaultSize, wxCP_NO_TLW_RESIZE);
-		management->SetName("workbench-project-management");
-		auto managed = new wxBoxSizer(wxVERTICAL);
-		auto manage_actions = new wxWrapSizer;
-		add(sidebar, _("Home"), [this] { Browse(LibraryView::All, true, _("Workbench")); })->SetName("workbench-nav-home");
-		add(sidebar, _("All Projects"), [this] { Browse(LibraryView::All, false, _("All Projects")); })->SetName("workbench-nav-all");
-		add(sidebar, _("Series Projects"), [this] { Browse(LibraryView::Series, false, _("Series Projects")); })->SetName("workbench-nav-series");
-		add(sidebar, _("Recently Opened"), [this] { Browse(LibraryView::Recent, false, _("Recently Opened")); })->SetName("workbench-nav-recent");
-		add(sidebar, _("Download Center"), [this] { ShowWorkbenchDownloads(this, c, Roots::Resolve(*c->path).database); })->SetName("workbench-nav-downloads");
-		add(tool_actions, _("Accounts"), [this] { ShowWorkbenchAccounts(this, Roots::Resolve(*c->path).database); }, tools->GetPane())->SetName("workbench-nav-accounts");
-		add(tool_actions, _("Download Tools"), [this] { ShowWorkbenchTools(this); }, tools->GetPane())->SetName("workbench-nav-tools");
-		add(sidebar, _("Search…"), [this] { SearchEverything(); })->SetName("workbench-nav-search");
-		add(tool_actions, _("Restore Backup…"), [this] { RestoreFromBackup(); }, tools->GetPane())->SetName("workbench-nav-restore");
-		add(tool_actions, _("Library Backups"), [this] { LibraryBackups(); }, tools->GetPane())->SetName("workbench-nav-library-backups");
-		add(tool_actions, _("Settings"), [this] { cmd::call("app/options", c); }, tools->GetPane());
-		add(projects, _("New Project"), [this] { CreateNew(Kind::Project); })->SetName("workbench-create-project");
-		add(manage_actions, _("New Series"), [this] { CreateNew(Kind::Series); }, management->GetPane())->SetName("workbench-create-series");
-		add(projects, _("Open Project or Series"), [this] { OpenFolder(); })->SetName("workbench-open-project");
-		add(manage_actions, _("Register Existing Folder"), [this] { RegisterExisting(); }, management->GetPane())->SetName("workbench-register-folder");
-		add(tool_actions, _("Directory Templates"), [this] { EditTemplate(); }, tools->GetPane())->SetName("workbench-templates");
-		add(tool_actions, _("Choose Template Library Folder"), [this] {
-			wxDirDialog picker(this, _("Choose Template Library Folder"), to_wx(TemplateDirectory()), wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
-			if (picker.ShowModal() == wxID_OK) {
-				auto path = from_wx(picker.GetPath());
-				// Validate both templates before making this the active library.
-				LoadTemplate(path, Kind::Project);
-				LoadTemplate(path, Kind::Series);
-				auto option = OPT_SET("Path/Workbench Templates");
-				auto old_path = option->GetString();
-				auto relative = Path(path).lexically_relative(c->path->Decode("?user"));
-				option->SetString(!relative.empty() && *relative.begin() != ".."
-				                  ? (Path("?user") / Path(relative)).generic_string() : path);
-				try { config::opt->Flush(); }
-				catch (...) { option->SetString(old_path); throw; }
-			}
-		}, tools->GetPane())->SetName("workbench-template-library");
-		tools->GetPane()->SetSizer(tool_actions);
-		sidebar->Add(tools, wxSizerFlags().Expand().Border(wxTOP, FromDIP(12)));
-		layout->Add(projects, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(8)));
-		auto visits = new wxBoxSizer(wxHORIZONTAL);
-		last_project = new wxStaticText(landing, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-		last_project->SetMinSize(FromDIP(wxSize(80, -1)));
-		visits->Add(last_project, wxSizerFlags(1).CenterVertical().Border(wxRIGHT, FromDIP(12)));
-		resume = add(visits, _("Continue Last Project"), [this] {
-			auto last = Database().List(0, 1, LibraryView::Recent);
-			if (!last.empty()) OpenLocation(last.front(), true);
-		});
-		resume->SetName("workbench-resume-project"); resume->Disable();
-		layout->Add(visits, wxSizerFlags().Expand());
-		unfinished = new wxStaticText(landing, wxID_ANY, {}); unfinished->SetName("workbench-unfinished");
-		layout->Add(unfinished, wxSizerFlags().Expand().Border(wxTOP, FromDIP(4)));
-		search = new wxTextCtrl(landing, wxID_ANY);
-		search->SetName("workbench-project-search"); search->SetHint(_("Search by project name or folder"));
-		search->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { Run([&] { offset = 0; RefreshList(); }); });
-		auto filters = new wxBoxSizer(wxHORIZONTAL);
-		filters->Add(search, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
-		state_filter = new wxChoice(landing, wxID_ANY);
-		state_filter->SetName("workbench-state-filter");
-		state_filter->Append(_("All statuses"));
-		for (auto state : {"todo", "doing", "review", "done", "paused"}) state_filter->Append(WorkbenchStatusLabel(state));
-		state_filter->SetSelection(0);
-		state_filter->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { Run([&] { offset = 0; RefreshList(); }); });
-		filters->Add(state_filter, wxSizerFlags().CenterVertical());
-		layout->Add(filters, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, FromDIP(8)));
-		list = new wxListView(landing, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
-		list->SetMinSize(FromDIP(wxSize(-1, 180)));
-		list->SetName("workbench-projects");
-		list->AppendColumn(_("Project"), wxLIST_FORMAT_LEFT, FromDIP(260));
-		list->AppendColumn(_("Production status"), wxLIST_FORMAT_LEFT, FromDIP(120));
-		list->AppendColumn(_("Last updated"), wxLIST_FORMAT_LEFT, FromDIP(145));
-		list->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-			list->SetColumnWidth(0, std::max(FromDIP(160), list->GetClientSize().x - FromDIP(275)));
-			event.Skip();
-		});
-		list->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent& event) {
-			auto item = event.GetIndex();
-			if (item >= 0 && static_cast<size_t>(item) < locations.size())
-				Run([&] { OpenLocation(locations[item], false); });
-		});
-		list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
-			auto item = event.GetIndex();
-			if (item >= 0 && static_cast<size_t>(item) < locations.size()) Run([&] {
-				OpenLocation(locations[item], false);
-				if (current && current->kind == Kind::Series) ShowEpisodes();
-				else ShowActivity(WorkbenchActivityPage::Dashboard);
-			});
-		});
-		layout->Add(list, wxSizerFlags(1).Expand());
-		auto pages = new wxWrapSizer(wxHORIZONTAL);
-		previous = add(pages, _("Previous"), [this] { offset = std::max(0, offset - page_size); RefreshList(); });
-		next = add(pages, _("Next"), [this] { offset += page_size; RefreshList(); });
-		add(pages, _("Refresh"), [this] { index.reset(); offset = 0; RefreshList(); });
-		rename = add(manage_actions, _("Rename Project or Series"), [this] {
-			if (!current) return;
-			auto expected = *current;
-			wxTextEntryDialog dialog(this, _("Display name"), _("Rename Project or Series"), to_wx(expected.name));
-			if (dialog.ShowModal() == wxID_OK) Select(workbench::Rename(expected, from_wx(dialog.GetValue())));
-		}, management->GetPane());
-		rename->SetName("workbench-rename");
-		move_folder = add(manage_actions, _("Move Folder…"), [this] { MoveFolder(); }, management->GetPane());
-		move_folder->SetName("workbench-move-folder");
-		backup = add(manage_actions, _("Back Up…"), [this] { BackUp(); }, management->GetPane());
-		backup->SetName("workbench-backup");
-		cancel_background = add(pages, _("Cancel"), [this] { background.request_stop(); SetStatus(_("Cancelling…")); });
-		cancel_background->SetName("workbench-cancel-background");
-		cancel_background->Hide();
-		edit_metadata = add(manage_actions, _("Project Details"), [this] {
-			if (!current) return;
-			auto expected = *current;
-			if (auto updated = EditWorkbenchMetadata(this, expected)) Select(std::move(*updated));
-		}, management->GetPane());
-		edit_metadata->SetName("workbench-edit-metadata");
-		choose_cover = add(manage_actions, _("Choose Cover…"), [this] { ChooseCover(); }, management->GetPane());
-		choose_cover->SetName("workbench-choose-cover");
-		dashboard = add(pages, _("Project Overview"), [this] { ShowActivity(WorkbenchActivityPage::Dashboard); });
-		dashboard->SetName("workbench-dashboard");
-		project_files = add(pages, _("Project Files"), [this] { ShowActivity(WorkbenchActivityPage::Files); });
-		project_files->SetName("workbench-files");
-		episodes = add(pages, _("Series Episodes"), [this] { ShowEpisodes(); });
-		episodes->SetName("workbench-episodes");
-		back = add(pages, _("Back to Series"), [this] {
-			if (!parent_series) return;
-			auto series = workbench::Open(parent_series->root);
-			if (series.id != parent_series->id || series.kind != Kind::Series) throw std::runtime_error("The series at this location changed.");
-			Run([&] { Select(std::move(series)); });
-			ShowEpisodes();
-		});
-		back->SetName("workbench-back-series");
-		registration_tasks = add(pages, _("Registration Tasks"), [this] { ShowActivity(WorkbenchActivityPage::Tasks); });
-		registration_tasks->SetName("workbench-tasks");
-		layout->Add(pages, wxSizerFlags().Expand().Border(wxTOP, FromDIP(6)));
-		auto removal = new wxWrapSizer(wxHORIZONTAL);
-		remove_registration = add(manage_actions, _("Remove…"), [this] { Remove(); }, management->GetPane());
-		remove_registration->SetName("workbench-remove-project"); remove_registration->Disable();
-		locate = add(removal, _("Locate Folder…"), [this] { Locate(); });
-		locate->SetName("workbench-locate-folder"); locate->Hide();
-		confirm_removal = add(removal, _("Review Interrupted Folder Removal…"), [this] { ConfirmRemovedFolder(); });
-		confirm_removal->SetName("workbench-confirm-folder-removal"); confirm_removal->Hide();
-		previous->Disable(); next->Disable(); EnableSelectionActions(false);
-		layout->Add(removal, wxSizerFlags().Expand().Border(wxTOP, FromDIP(6)));
-		details = new wxStaticText(management->GetPane(), wxID_ANY, {});
-		status = new wxStaticText(landing, wxID_ANY, {});
-		details->SetName("workbench-project-details");
-		status->SetName("workbench-status");
-		auto metadata = new wxBoxSizer(wxHORIZONTAL);
-		cover = new wxStaticBitmap(management->GetPane(), wxID_ANY, wxNullBitmap);
-		cover->SetName("workbench-cover");
-		ShowCover();
-		metadata->Add(cover, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
-		metadata->Add(details, wxSizerFlags(1).CenterVertical());
-		managed->Add(metadata, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(8)));
-		managed->Add(manage_actions, wxSizerFlags().Expand());
-		management->GetPane()->SetSizer(managed);
-		layout->Add(management, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, FromDIP(8)));
-		layout->Add(status, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(8)));
-		auto editors = new wxWrapSizer(wxHORIZONTAL);
-		editor_button = add(editors, _("Open Editor"), [this] { c->frame->ShowEditor(); });
-		add(editors, _("Open Subtitles..."), [this] { cmd::call("subtitle/open", c); });
-		add(tool_actions, _("New Window"), [this] { cmd::call("app/new_window", c); }, tools->GetPane());
-		add(tool_actions, _("Import Editor Preferences"), [this] { ImportEditorPreferences(); }, tools->GetPane())->SetName("workbench-import-preferences");
-		layout->Add(editors, wxSizerFlags().Expand());
+		SetName("workbench-home"); SetBackgroundColour(ui::Colours().mica);
 		auto outer = new wxBoxSizer(wxHORIZONTAL);
-		outer->Add(sidebar, wxSizerFlags().Border(wxTOP | wxLEFT, FromDIP(12)));
-		outer->Add(layout, wxSizerFlags(1).Expand().Border(wxALL, FromDIP(20)));
-		landing->SetSizer(outer);
-		auto pages_layout = new wxBoxSizer(wxVERTICAL);
-		pages_layout->Add(landing, wxSizerFlags(1).Expand());
-		SetSizer(pages_layout);
-		Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [this, scroller](wxCollapsiblePaneEvent&) { landing->Layout(); scroller->FitInside(); Layout(); });
-		Run([this] { RefreshList(); });
+		auto sidebar = new wxPanel(this, wxID_ANY); sidebar->SetName("workbench-sidebar"); sidebar->SetBackgroundColour(ui::Colours().mica); sidebar->SetMinSize(FromDIP(wxSize(220,-1)));
+		auto navigation = new wxBoxSizer(wxVERTICAL);
+		auto section = new wxStaticText(sidebar, wxID_ANY, _("Workbench")); section->SetForegroundColour(ui::Colours().dim);
+		navigation->Add(section, 0, wxALL, FromDIP(12));
+		auto nav = [&](wxString const& label, wxString const& glyph, char const* name, auto action) {
+			auto button = new ui::Button(sidebar, wxID_ANY, label); button->SetName(name); button->SetToolTip(label); button->SetGlyph(glyph); button->SetTone(ui::Tone::Navigation);
+			button->Bind(wxEVT_BUTTON, [this, action, button](wxCommandEvent&) { Run(action); if(button->GetName()!="workbench-nav-search")for(auto item:nav_buttons)item->SetActive(item==button); });
+			navigation->Add(button, 0, wxEXPAND | wxBOTTOM, FromDIP(3)); nav_buttons.push_back(button); return button;
+		};
+		nav_library = nav(_("All Projects"), "▦", "workbench-nav-home", [this] { ShowLanding(); Browse(LibraryView::All, true, _("All Projects")); }); nav_library->SetActive(true);
+		nav(_("Download Center"), "↓", "workbench-nav-downloads", [this] { DisplayContent(CreateWorkbenchDownloads(content, c, Roots::Resolve(*c->path).database)); });
+		nav(_("Search…"), "⌕", "workbench-nav-search", [this] { SearchEverything(); });
+		navigation->AddSpacer(FromDIP(20));
+		auto current_label = new wxStaticText(sidebar, wxID_ANY, _("Recently Opened")); current_label->SetForegroundColour(ui::Colours().dim); navigation->Add(current_label,0,wxALL,FromDIP(12));
+		episodes = nav(_("Series Projects"), "▱", "workbench-nav-series", [this] { if(current && current->kind==Kind::Series) ShowEpisodes(); else { ShowLanding(); Browse(LibraryView::Series,false,_("Series Projects")); } });
+		dashboard = nav(_("Project Overview"), "□", "workbench-dashboard", [this] { ShowActivity(WorkbenchActivityPage::Dashboard); }); dashboard->Disable();
+		back = nav(_("Back to Series"), "←", "workbench-back-series", [this] { if(!parent_series)return; auto s=Open(parent_series->root);if(s.id!=parent_series->id)throw std::runtime_error("The series at this location changed.");Select(std::move(s));ShowEpisodes(); }); back->Hide();
+		nav(_("Recently Opened"), "◷", "workbench-nav-recent", [this] { ShowLanding(); Browse(LibraryView::Recent,false,_("Recently Opened")); });
+		navigation->AddStretchSpacer();
+		auto tools = new ui::Button(sidebar,wxID_ANY,_("Tools and Settings"));tools->SetTone(ui::Tone::Navigation);tools->SetGlyph("⚙");tools->SetName("workbench-tools-section");tools->Bind(wxEVT_BUTTON,[this,tools](wxCommandEvent&){ToolsMenu(tools);});navigation->Add(tools,0,wxEXPAND|wxBOTTOM,FromDIP(4));
+		auto settings = new ui::Button(sidebar,wxID_ANY,_("Settings"));settings->SetTone(ui::Tone::Navigation);settings->SetGlyph("☷");settings->SetName("workbench-nav-appearance");settings->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){Run([&]{ShowAppearance();});});navigation->Add(settings,0,wxEXPAND);
+		sidebar->SetSizer(navigation); outer->Add(sidebar,0,wxEXPAND|wxALL,FromDIP(8));
+		content = new ui::Card(this,true);content->SetName("workbench-content");content->SetSizer(new wxBoxSizer(wxVERTICAL));outer->Add(content,1,wxEXPAND|wxTOP,FromDIP(8));
+		auto scroller = new wxScrolledWindow(content,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxTAB_TRAVERSAL|wxBORDER_NONE);scroller->SetScrollRate(0,FromDIP(12));landing=scroller;landing->SetBackgroundColour(ui::Colours().layer);
+		auto layout = new wxBoxSizer(wxVERTICAL);
+		auto add = [&](wxWindow* host, wxSizer* row, wxString const& label, char const* name, auto action, ui::Tone tone=ui::Tone::Normal) {
+			auto button=new ui::Button(host,wxID_ANY,label);button->SetName(name);button->SetTone(tone);button->Bind(wxEVT_BUTTON,[this,action](wxCommandEvent&){Run(action);});row->Add(button,0,wxRIGHT,FromDIP(8));return button;
+		};
+		auto heading = new wxBoxSizer(wxHORIZONTAL);title=new wxStaticText(landing,wxID_ANY,_("All Projects"));ui::Heading(title);heading->Add(title,1,wxALIGN_CENTER_VERTICAL);
+		editor_button=add(landing,heading,_("Open Editor"),"workbench-open-editor",[this]{c->frame->ShowEditor();},ui::Tone::Subtle);
+		add(landing,heading,_("Open Project or Series"),"workbench-open-project",[this]{if(OpenFolder() && current){if(current->kind==Kind::Series)ShowEpisodes();else ShowActivity(WorkbenchActivityPage::Dashboard);}});
+		auto create=add(landing,heading,_("New Project"),"workbench-create-project",[]{},ui::Tone::Primary);
+		create->Bind(wxEVT_BUTTON,[this,create](wxCommandEvent&){ui::Menu(create,{{_("New Project"),[this]{Run([&]{if(CreateNew(Kind::Project))ShowActivity(WorkbenchActivityPage::Dashboard);});}},{_("New Series"),[this]{Run([&]{if(CreateNew(Kind::Series))ShowEpisodes();});}},{_("Register Existing Folder"),[this]{Run([&]{RegisterExisting();});}}});});
+		layout->Add(heading,0,wxEXPAND|wxBOTTOM,FromDIP(20));
+		auto resume_card=new ui::Card(landing);auto visits=new wxBoxSizer(wxHORIZONTAL);last_project=new wxStaticText(resume_card,wxID_ANY,_("Recently Opened"),wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);last_project->SetMinSize(FromDIP(wxSize(120,-1)));visits->Add(last_project,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(12));
+		resume=add(resume_card,visits,_("Continue Last Project"),"workbench-resume-project",[this]{auto last=Database().List(0,1,LibraryView::Recent);if(!last.empty())OpenLocation(last.front(),true);});visits->AddSpacer(FromDIP(4));auto padded=new wxBoxSizer(wxVERTICAL);padded->Add(visits,1,wxEXPAND|wxALL,FromDIP(18));resume_card->SetSizer(padded,false);layout->Add(resume_card,0,wxEXPAND|wxBOTTOM,FromDIP(22));
+		auto find=new wxBoxSizer(wxHORIZONTAL);auto all=new wxStaticText(landing,wxID_ANY,_("All Projects"));ui::Heading(all,11);find->Add(all,1,wxALIGN_CENTER_VERTICAL);search=new ui::TextInput(landing,wxID_ANY,{},wxDefaultPosition,FromDIP(wxSize(280,32)),wxBORDER_SIMPLE);search->SetName("workbench-project-search");search->SetDescriptiveText(_("Search by project name or folder"));search->Bind(wxEVT_TEXT,[this](wxCommandEvent&){Run([&]{offset=0;RefreshList();});});find->Add(search,0,wxALIGN_CENTER_VERTICAL);layout->Add(find,0,wxEXPAND|wxBOTTOM,FromDIP(10));
+		auto filters=new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);std::vector<wxString> state_names{_("All statuses")};for(auto state:{"todo","doing","review","done","paused"})state_names.push_back(WorkbenchStatusLabel(state));
+		for(size_t i=0;i<state_names.size();++i){auto chip=add(landing,filters,state_names[i],("workbench-filter-"+std::to_string(i)).c_str(),[this,i]{state_selection=static_cast<int>(i);offset=0;RefreshList();},ui::Tone::Chip);filter_buttons.push_back(chip);}
+		layout->Add(filters,0,wxEXPAND|wxBOTTOM,FromDIP(14));
+		list=new ui::List(landing);list->SetName("workbench-projects");list->open_on_name=true;list->toggle=[this](long row){if(row<0||size_t(row)>=locations.size())return;auto id=locations[row].id;if(expanded_series.contains(id))expanded_series.erase(id);else expanded_series.insert(id);Run([&]{RefreshList();});};list->SetMinSize(FromDIP(wxSize(-1,240)));list->AppendColumn(_("Project"),wxLIST_FORMAT_LEFT,FromDIP(350));list->AppendColumn(_("Production status"),wxLIST_FORMAT_LEFT,FromDIP(140));list->AppendColumn(_("Last updated"),wxLIST_FORMAT_LEFT,FromDIP(145));
+		list->Bind(wxEVT_LIST_ITEM_SELECTED,[this](wxListEvent& e){auto i=e.GetIndex();if(i>=0&&size_t(i)<locations.size())Run([&]{OpenLocation(locations[i],false);});});
+		list->Bind(wxEVT_LIST_ITEM_ACTIVATED,[this](wxListEvent& e){auto i=e.GetIndex();if(i>=0&&size_t(i)<locations.size())Run([&]{OpenLocation(locations[i],false);if(current&&current->kind==Kind::Series)ShowEpisodes();else ShowActivity(WorkbenchActivityPage::Dashboard);});});
+		list->Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent&){ProjectMenu(list);});layout->Add(list,1,wxEXPAND);
+		auto footer=new wxBoxSizer(wxHORIZONTAL);previous=add(landing,footer,_("Previous"),"workbench-previous",[this]{offset=std::max(0,offset-page_size);RefreshList();},ui::Tone::Subtle);next=add(landing,footer,_("Next"),"workbench-next",[this]{offset+=page_size;RefreshList();},ui::Tone::Subtle);add(landing,footer,_("Refresh"),"workbench-refresh",[this]{index.reset();offset=0;RefreshList();},ui::Tone::Subtle);registration_tasks=add(landing,footer,_("Registration Tasks"),"workbench-tasks",[this]{ShowActivity(WorkbenchActivityPage::Tasks);},ui::Tone::Subtle);footer->AddStretchSpacer();
+		add(landing,footer,_("Project Details and Management"),"workbench-project-management",[this]{auto focus=FindFocus();ProjectMenu(focus?focus:list);},ui::Tone::Subtle);layout->Add(footer,0,wxEXPAND|wxTOP,FromDIP(8));
+		unfinished=new wxStaticText(landing,wxID_ANY,{});unfinished->SetName("workbench-unfinished");layout->Add(unfinished,0,wxEXPAND|wxTOP,FromDIP(4));
+		auto repair=new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);locate=add(landing,repair,_("Locate Folder…"),"workbench-locate-folder",[this]{Locate();});locate->Hide();confirm_removal=add(landing,repair,_("Review Interrupted Folder Removal…"),"workbench-confirm-folder-removal",[this]{ConfirmRemovedFolder();});confirm_removal->Hide();layout->Add(repair,0,wxEXPAND);
+		// Selection diagnostics remain available without filling the project table with metadata.
+		details=new wxStaticText(landing,wxID_ANY,{},wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);details->SetName("workbench-project-details");details->SetForegroundColour(ui::Colours().dim);auto selection_row=new wxBoxSizer(wxHORIZONTAL);cover=new wxStaticBitmap(landing,wxID_ANY,wxNullBitmap);cover->SetName("workbench-cover");cover->Hide();selection_row->Add(cover,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(10));selection_row->Add(details,1,wxALIGN_CENTER_VERTICAL);layout->Add(selection_row,0,wxEXPAND|wxTOP,FromDIP(8));
+		auto padded_layout=new wxBoxSizer(wxVERTICAL);padded_layout->Add(layout,1,wxEXPAND|wxALL,FromDIP(28));landing->SetSizer(padded_layout);content->GetSizer()->Add(landing,1,wxEXPAND);
+		auto root_layout = new wxBoxSizer(wxVERTICAL);root_layout->Add(outer,1,wxEXPAND);
+		auto progress_row = new wxBoxSizer(wxHORIZONTAL);
+		status=new wxStaticText(this,wxID_ANY,{});status->SetName("workbench-status");status->SetForegroundColour(ui::Colours().red);status->Hide();progress_row->Add(status,1,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
+		cancel_background=add(this,progress_row,_("Cancel"),"workbench-cancel-background",[this]{background.request_stop();SetStatus(_("Cancelling…"));});cancel_background->Hide();root_layout->Add(progress_row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(16));SetSizer(root_layout);
+		Bind(wxEVT_SIZE,[this,sidebar](wxSizeEvent& event){bool compact=GetClientSize().x<FromDIP(1000);if(compact!=sidebar_compact){sidebar_compact=compact;sidebar->SetMinSize(FromDIP(wxSize(compact?54:220,-1)));for(auto child:sidebar->GetChildren()){if(auto button=dynamic_cast<ui::Button*>(child))button->SetMinSize(FromDIP(wxSize(compact?38:-1,36)));else child->Show(!compact);}Layout();}event.Skip();});
+        EnableSelectionActions(false);ui::Style(this);Run([this]{RefreshList();});
 	}
+
 };
 }
 

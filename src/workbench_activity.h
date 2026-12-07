@@ -15,3 +15,7 @@ void ShowWorkbenchActivity(wxWindow* parent, workbench::Path const& database,
                            agi::Context* context, std::optional<workbench::Manifest> const& project, WorkbenchActivityPage page,
                            std::function<void()> notify_home, WorkbenchFocus const& focus = {});
 void CloseWorkbenchProjectActivity(workbench::Path const& database, workbench::Location const& project);
+wxWindow* CreateWorkbenchActivity(wxWindow* parent, workbench::Path const& database,
+                           agi::Context* context, std::optional<workbench::Manifest> const& project, WorkbenchActivityPage page,
+                           std::function<void()> notify_home, WorkbenchFocus const& focus = {},
+                           std::function<void(wxWindow*)> project_menu = {});
