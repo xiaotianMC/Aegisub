@@ -2,11 +2,16 @@
 #include "workbench_ui.h"
 #include "theme.h"
 #include "options.h"
+#include "compat.h"
+#include "libresrc/libresrc.h"
 #include <libaegisub/exception.h>
 #include <wx/access.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
 #include <wx/dialog.h>
+#include <wx/display.h>
+#include <wx/bmpbndl.h>
+#include <wx/image.h>
 #include <wx/checkbox.h>
 #include <wx/radiobut.h>
 #include <wx/textctrl.h>
@@ -105,7 +110,23 @@ wxSize Button::DoGetBestSize() const { auto extent=GetTextExtent(GetLabel());ret
 void Button::SetLabel(wxString const& label){wxControl::SetLabel(label);InvalidateBestSize();Refresh();}
 void Button::SetTone(Tone value){tone=value;InvalidateBestSize();Refresh();}
 void Button::SetActive(bool value){active=value;Refresh();}
-void Button::SetGlyph(wxString const& value){glyph=value;InvalidateBestSize();Refresh();}
+void Button::SetGlyph(wxString const& value){glyph=value;glyph_bitmap=wxNullBitmap;InvalidateBestSize();Refresh();}
+void Button::DrawGlyph(wxDC& dc, wxRect const& box, wxColour const& ink) {
+    int pixels=FromDIP(20);
+    if(!glyph_bitmap.IsOk() || glyph_pixels!=pixels || glyph_colour!=ink) {
+        auto name=from_wx(glyph);
+        auto body=libresrc_modern_icon(name);
+        if(name=="projects") body="<rect x='3' y='3' width='7' height='7' rx='1'/><rect x='14' y='3' width='7' height='7' rx='1'/><rect x='3' y='14' width='7' height='7' rx='1'/><rect x='14' y='14' width='7' height='7' rx='1'/>";
+        if(name=="back") body="<path d='M19 12H5M12 19L5 12L12 5'/>";
+        if(!body) return;
+        auto bitmap=libresrc_modern_bundle(body,20).GetBitmapFor(this);
+        auto image=bitmap.ConvertToImage();
+        image.SetRGB(wxRect(wxPoint(0,0),image.GetSize()),ink.Red(),ink.Green(),ink.Blue());
+        glyph_bitmap=wxBitmap(image);glyph_bitmap.SetScaleFactor(bitmap.GetScaleFactor());
+        glyph_pixels=pixels;glyph_colour=ink;
+    }
+    dc.DrawBitmap(glyph_bitmap,box.x+(box.width-pixels)/2,box.y+(box.height-pixels)/2,true);
+}
 bool Button::Enable(bool value){bool changed=wxControl::Enable(value);Refresh();return changed;}
 void Button::Activate(){if(!IsEnabled())return;wxCommandEvent e(wxEVT_BUTTON,GetId());e.SetEventObject(this);ProcessWindowEvent(e);}
 void Button::Paint(wxPaintEvent&){
@@ -122,7 +143,7 @@ void Button::Paint(wxPaintEvent&){
     if(tone==Tone::Navigation&&active){dc.SetPen(*wxTRANSPARENT_PEN);dc.SetBrush(wxBrush(p.accent));dc.DrawRoundedRectangle(0,rect.height/2-FromDIP(8),FromDIP(3),FromDIP(16),FromDIP(2));}
     if(tone==Tone::Tab&&active){dc.SetPen(wxPen(p.accent,FromDIP(3)));dc.DrawLine(FromDIP(9),rect.height-2,rect.width-FromDIP(9),rect.height-2);}
     auto font=GetFont();if(active||tone==Tone::Primary)font.SetWeight(wxFONTWEIGHT_SEMIBOLD);
-    if(tone==Tone::Navigation){auto area=rect;area.Deflate(FromDIP(12),0);if(!glyph.empty()){Text(dc,glyph,wxRect(area.x,area.y,FromDIP(24),area.height),active?p.accent:fg,font);area.x+=FromDIP(30);area.width-=FromDIP(30);}Text(dc,GetLabel(),area,fg,font);}
+    if(tone==Tone::Navigation){auto area=rect;area.Deflate(FromDIP(12),0);bool compact=!glyph.empty()&&rect.width<FromDIP(100);if(!glyph.empty()){DrawGlyph(dc,compact?rect:wxRect(area.x,area.y,FromDIP(24),area.height),IsEnabled()&&active?p.accent:fg);area.x+=FromDIP(32);area.width-=FromDIP(32);}if(!compact)Text(dc,GetLabel(),area,fg,font);}
     else{auto label=glyph.empty()?GetLabel():glyph+"  "+GetLabel();dc.SetFont(font);dc.SetTextForeground(fg);dc.DrawLabel(wxControl::Ellipsize(label,dc,wxELLIPSIZE_END,std::max(0,rect.width-FromDIP(16))),rect,wxALIGN_CENTER);}
     if(HasFocus()){dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.SetPen(wxPen(p.accent,FromDIP(2)));auto focus=GetClientRect();focus.Deflate(2);dc.DrawRoundedRectangle(focus,FromDIP(4));}
 }
@@ -130,7 +151,7 @@ namespace {
 class Flyout final : public wxPopupTransientWindow {
 public:
     Flyout(wxWindow* anchor,std::vector<Action> actions):wxPopupTransientWindow(anchor,wxBORDER_NONE){
-        SetBackgroundColour(Colours().card);auto sizer=new wxBoxSizer(wxVERTICAL);wxWindow* first=nullptr;
+        SetBackgroundColour(Colours().card);auto sizer=new wxBoxSizer(wxVERTICAL);sizer->SetMinSize(FromDIP(wxSize(180,-1)));wxWindow* first=nullptr;
         wxWindow* host=this;
         if(actions.size()>12){auto scroll=new wxScrolledWindow(this,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxBORDER_NONE);scroll->SetBackgroundColour(Colours().card);scroll->SetScrollRate(0,FromDIP(36));host=scroll;}
         SetName("workbench-flyout");
@@ -138,7 +159,14 @@ public:
             button->Bind(wxEVT_BUTTON,[this,fn=std::move(action.run)](wxCommandEvent&){SetName("workbench-flyout-closing");Dismiss();CallAfter([this,fn]{Destroy();if(fn)fn();});});sizer->Add(button,0,wxEXPAND|wxALL,FromDIP(3));}
         Bind(wxEVT_CHAR_HOOK,[this,host](wxKeyEvent& e){if(e.GetKeyCode()==WXK_ESCAPE){SetName("workbench-flyout-closing");Dismiss();Destroy();return;}if(e.GetKeyCode()==WXK_UP||e.GetKeyCode()==WXK_DOWN){std::vector<wxWindow*> buttons;for(auto child:host->GetChildren())if(child->IsEnabled())buttons.push_back(child);if(buttons.empty())return;auto current=std::find(buttons.begin(),buttons.end(),wxWindow::FindFocus());int index=current==buttons.end()?0:static_cast<int>(current-buttons.begin());index=(index+(e.GetKeyCode()==WXK_DOWN?1:-1)+static_cast<int>(buttons.size()))%static_cast<int>(buttons.size());buttons[index]->SetFocus();}else e.Skip();});
         if(host!=this){auto size=sizer->GetMinSize();host->SetSizer(sizer);host->SetMinSize({size.x+FromDIP(20),FromDIP(480)});auto outer=new wxBoxSizer(wxVERTICAL);outer->Add(host,1,wxEXPAND);SetSizerAndFit(outer);static_cast<wxScrolledWindow*>(host)->FitInside();}else SetSizerAndFit(sizer);
-        Position(anchor->ClientToScreen({0,anchor->GetSize().y}),anchor->GetSize());Popup(first);
+        auto trigger=anchor->GetScreenRect();auto size=GetSize();int display=wxDisplay::GetFromWindow(anchor);
+        auto bounds=wxDisplay(display==wxNOT_FOUND?0:display).GetClientArea();int gap=FromDIP(4);
+        int x=trigger.x,y=trigger.GetBottom()+1+gap;
+        if(x+size.x>bounds.GetRight()+1)x=trigger.GetRight()+1-size.x;
+        if(y+size.y>bounds.GetBottom()+1)y=trigger.y-gap-size.y;
+        x=std::clamp(x,bounds.x,std::max(bounds.x,bounds.GetRight()+1-size.x));
+        y=std::clamp(y,bounds.y,std::max(bounds.y,bounds.GetBottom()+1-size.y));
+        Move(x,y,wxSIZE_NO_ADJUSTMENTS);Popup(first);
     }
     void OnDismiss() override { Destroy(); }
 };

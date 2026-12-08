@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #pragma once
 #include <wx/control.h>
+#include <wx/bitmap.h>
 #include <wx/dialog.h>
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
@@ -28,6 +29,10 @@ class Button : public wxControl {
     Tone tone = Tone::Normal;
     bool hovered = false, pressed = false, active = false;
     wxString glyph;
+    wxBitmap glyph_bitmap;
+    wxColour glyph_colour;
+    int glyph_pixels = 0;
+    void DrawGlyph(wxDC&, wxRect const&, wxColour const&);
     void Paint(wxPaintEvent&);
     void Activate();
 protected:

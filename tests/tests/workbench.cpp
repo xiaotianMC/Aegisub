@@ -50,6 +50,8 @@
 #include <wx/collpane.h>
 #include <wx/choicdlg.h>
 #include <wx/dirdlg.h>
+#include <wx/display.h>
+#include <wx/popupwin.h>
 #include <wx/filedlg.h>
 #include <wx/image.h>
 #include <wx/infobar.h>
@@ -5483,4 +5485,25 @@ TEST_F(workbench_home, fluent_library_groups_an_episode_once_and_keeps_membershi
     auto row=series_row();ASSERT_GE(row,0);ASSERT_TRUE(list->decorations[row].series);ASSERT_TRUE(bool(list->toggle));list->toggle(row);EXPECT_EQ(2,list->GetItemCount());
     row=series_row();list->toggle(row);EXPECT_EQ(3,list->GetItemCount());
     index.Unmanage(index.RegisteredLocation(episode.id));Click(frame,"workbench-refresh");EXPECT_EQ(2,list->GetItemCount());EXPECT_EQ(1u,Open(series.root).episodes.size());EXPECT_TRUE(fs::exists(episode.root));
+}
+
+TEST_F(workbench_home, fluent_menus_stay_aligned_to_their_buttons_inside_the_display) {
+    auto frame=Launch();
+    int display=wxDisplay::GetFromWindow(frame);
+    auto bounds=wxDisplay(display==wxNOT_FOUND?0:display).GetClientArea();
+    auto window=bounds;window.Deflate(frame->FromDIP(24));frame->SetSize(window);
+    wxTheApp->Yield();
+    auto inspect=[&](char const* name,bool below) {
+        auto anchor=frame->FindWindow(name);ASSERT_NE(nullptr,anchor);
+        wxCommandEvent click(wxEVT_BUTTON,anchor->GetId());click.SetEventObject(anchor);anchor->ProcessWindowEvent(click);
+        auto popup=wxWindow::FindWindowByName("workbench-flyout");ASSERT_NE(nullptr,popup);
+        auto trigger=anchor->GetScreenRect(), menu=popup->GetScreenRect();
+        EXPECT_TRUE(bounds.Contains(menu));
+        EXPECT_GE(menu.width,popup->FromDIP(180));
+        EXPECT_EQ(below?trigger.GetBottom()+1+popup->FromDIP(4):trigger.y-popup->FromDIP(4)-menu.height,menu.y);
+        EXPECT_EQ(trigger.x+menu.width<=bounds.GetRight()+1?trigger.x:trigger.GetRight()+1-menu.width,menu.x);
+        popup->Destroy();wxTheApp->ProcessPendingEvents();wxTheApp->ProcessIdle();
+    };
+    inspect("workbench-create-project",true);
+    inspect("workbench-tools-section",false);
 }
