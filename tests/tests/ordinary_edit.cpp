@@ -1421,6 +1421,41 @@ TEST_F(ordinary_edit, preferences_search_highlights_labels_and_shows_a_matching_
     EXPECT_TRUE(prefs.MatchingPages().empty());
 }
 
+TEST_F(ordinary_edit, preferences_workbench_is_opt_in_and_saves_only_on_apply) {
+    auto file = config::path->Decode("?user/workbench-enabled-test.json");
+    agi::Options saved{file, GET_DEFAULT_CONFIG(default_config)};
+    auto old_options = config::opt;
+    config::opt = &saved;
+    BOOST_SCOPE_EXIT_ALL(&) { config::opt = old_options; };
+    EXPECT_FALSE(OPT_GET("Workbench/Enabled")->GetBool());
+    {
+        Preferences prefs(window);
+        FlatCheck *check = nullptr;
+        for (size_t i = 0; i < prefs.Book()->GetPageCount(); ++i)
+            if (auto page = dynamic_cast<OptionPage*>(prefs.Book()->GetPage(i)))
+                if (auto control = dynamic_cast<FlatCheck*>(page->ControlOf("Workbench/Enabled"))) check = control;
+        ASSERT_NE(nullptr, check);
+        EXPECT_FALSE(check->GetValue());
+        prefs.Search("early development");
+        EXPECT_FALSE(prefs.MatchingPages().empty());
+        check->Toggle();
+        ASSERT_NE(nullptr, prefs.Pending("Workbench/Enabled"));
+        EXPECT_TRUE(prefs.Pending("Workbench/Enabled")->GetBool());
+        EXPECT_FALSE(OPT_GET("Workbench/Enabled")->GetBool());
+    }
+    EXPECT_FALSE(OPT_GET("Workbench/Enabled")->GetBool()) << "closing without Apply preserves the setting";
+    {
+        Preferences prefs(window);
+        prefs.SetOption(std::make_unique<agi::OptionValueBool>("Workbench/Enabled", true));
+        wxCommandEvent apply(wxEVT_BUTTON, wxID_APPLY);
+        prefs.GetEventHandler()->ProcessEvent(apply);
+        EXPECT_TRUE(OPT_GET("Workbench/Enabled")->GetBool());
+    }
+    agi::Options reopened{file, GET_DEFAULT_CONFIG(default_config), agi::Options::FLUSH_SKIP};
+    reopened.ConfigUser();
+    EXPECT_TRUE(reopened.Get("Workbench/Enabled")->GetBool());
+}
+
 TEST_F(ordinary_edit, preferences_rows_are_drawn_controls_that_set_their_options) {
     auto undo_levels = OPT_GET("Limits/Undo Levels")->GetInt();
     ASSERT_NE(81, undo_levels);
@@ -9453,6 +9488,12 @@ class workbench_window : public testing::Test {
 protected:
     AutomationScripts scripts;
     std::vector<wxWeakRef<FrameMain>> frames;
+    bool workbench_was_enabled = false;
+
+    void SetUp() override {
+        workbench_was_enabled = OPT_GET("Workbench/Enabled")->GetBool();
+        OPT_SET("Workbench/Enabled")->SetBool(true);
+    }
 
     agi::Context& Open(bool main) {
         auto& session = main ? wxGetApp().NewWorkbenchContext() : wxGetApp().NewProjectContext();
@@ -9468,8 +9509,25 @@ protected:
         }
         wxTheApp->ProcessPendingEvents();
         wxTheApp->ProcessIdle();
+        OPT_SET("Workbench/Enabled")->SetBool(workbench_was_enabled);
     }
 };
+
+TEST_F(workbench_window, disabling_workbench_opens_and_reuses_the_subtitle_editor) {
+    OPT_SET("Workbench/Enabled")->SetBool(false);
+    auto& editor = Open(true);
+    EXPECT_FALSE(editor.frame->HasWorkbench());
+    EXPECT_FALSE(editor.frame->IsHome());
+    EXPECT_FALSE(cmd::get("app/workbench")->Validate(&editor));
+    EXPECT_EQ(&editor, &Open(true)) << "opening files reuses the initial editor instead of leaving a blank window";
+    editor.project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
+    EXPECT_NE(nullptr, editor.project->VideoProvider());
+    OPT_SET("Workbench/Enabled")->SetBool(true);
+    auto& workbench = Open(true);
+    EXPECT_NE(editor.frame, workbench.frame);
+    EXPECT_TRUE(workbench.frame->HasWorkbench());
+    EXPECT_TRUE(workbench.frame->IsHome());
+}
 
 TEST_F(workbench_window, closing_subtitles_uses_the_role_and_keeps_unsaved_changes_on_cancel) {
     auto& main = Open(true);

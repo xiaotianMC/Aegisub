@@ -2908,6 +2908,7 @@ protected:
 	agi::Path paths;
 	agi::Path *old_path = nullptr;
 	agi::Options *old_options = nullptr;
+	bool workbench_was_enabled = false;
 	std::unique_ptr<agi::Options> options;
 	std::unique_ptr<Automation4::AutoloadScriptManager> scripts;
 	std::vector<wxWeakRef<FrameMain>> frames;
@@ -2916,11 +2917,13 @@ protected:
 		for (auto token : {"?user", "?cache", "?state", "?data"}) paths.SetToken(token, root);
 		old_path = config::path;
 		old_options = config::opt;
+		workbench_was_enabled = OPT_GET("Workbench/Enabled")->GetBool();
 		config::path = &paths;
 		scripts = std::make_unique<Automation4::AutoloadScriptManager>("?user/no-scripts");
 		config::global_scripts = scripts.get();
 	}
 	FrameMain *Launch() {
+		OPT_SET("Workbench/Enabled")->SetBool(true);
 		auto frame = wxGetApp().NewWorkbenchContext().frame;
 		frames.emplace_back(frame);
 		return frame;
@@ -2931,6 +2934,7 @@ protected:
 		for (auto& frame : frames) if (frame && !frame->IsClosing()) frame->Destroy();
 		wxTheApp->ProcessPendingEvents();
 		wxTheApp->ProcessIdle();
+		old_options->Get("Workbench/Enabled")->SetBool(workbench_was_enabled);
 		config::global_scripts = nullptr;
 		scripts.reset();
 		config::opt = old_options;

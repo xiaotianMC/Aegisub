@@ -413,9 +413,10 @@ agi::Context& AegisubApp::NewProjectContext() {
 }
 
 agi::Context& AegisubApp::NewWorkbenchContext() {
+	auto enabled = OPT_GET("Workbench/Enabled")->GetBool();
 	for (auto frame : frames)
-		if (frame->HasWorkbench() && !frame->IsClosing()) return *frame->context;
-	return CreateFrame(FrameMode::Workbench);
+		if (frame->HasWorkbench() == enabled && !frame->IsClosing()) return *frame->context;
+	return CreateFrame(enabled ? FrameMode::Workbench : FrameMode::EditorOnly);
 }
 
 agi::Context& AegisubApp::CreateFrame(FrameMode mode) {

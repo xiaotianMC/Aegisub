@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include "workbench_editor.h"
 #include "include/aegisub/context.h"
+#include "options.h"
 #include <libaegisub/exception.h>
 #include <libaegisub/log.h>
 
@@ -26,6 +27,7 @@ void RecordWorkbenchFile(agi::Context* context, workbench::Path const& source, w
 	using namespace workbench;
 	namespace fs = std::filesystem;
 	if (!context || !context->frame || !context->path) return;
+	if (!OPT_GET("Workbench/Enabled")->GetBool()) return;
 	// Editor-only users do not create a workbench library by opening a subtitle.
 	try {
 		auto database = Roots::Resolve(*context->path).database;
@@ -42,6 +44,7 @@ void RecordWorkbenchFile(agi::Context* context, workbench::Path const& source, w
 }
 
 workbench::Path WorkbenchMovedMedia(workbench::Path const& subtitle, std::string const& stored) {
+	if (!OPT_GET("Workbench/Enabled")->GetBool()) return {};
 	try { return workbench::MovedMedia(subtitle, stored); }
 	catch (agi::Exception const& e) { LOG_W("workbench") << e.GetMessage(); }
 	catch (std::exception const& e) { LOG_W("workbench") << e.what(); }

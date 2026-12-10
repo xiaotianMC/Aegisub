@@ -9816,3 +9816,11 @@ msgstr ""
 #: src/workbench_home.cpp:974
 msgid "All statuses"
 msgstr ""
+
+#: src/preferences.cpp
+msgid "Enable workbench (early development)"
+msgstr ""
+
+#: src/preferences.cpp
+msgid "The workbench is in early development. Features may be incomplete or unstable. It is disabled by default. Restart Aegisub after changing this setting."
+msgstr ""

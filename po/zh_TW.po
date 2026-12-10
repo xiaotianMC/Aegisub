@@ -7994,3 +7994,11 @@ msgstr "資料夾移除已中斷"
 #: src/workbench_home.cpp
 msgid "Confirm that the permanent deletion is complete."
 msgstr "請確認永久刪除已完成。"
+
+#: src/preferences.cpp
+msgid "Enable workbench (early development)"
+msgstr "啟用工作台（早期開發）"
+
+#: src/preferences.cpp
+msgid "The workbench is in early development. Features may be incomplete or unstable. It is disabled by default. Restart Aegisub after changing this setting."
+msgstr "工作台處於早期開發階段，功能可能不完整或不穩定。預設停用；變更此設定後請重新啟動 Aegisub。"

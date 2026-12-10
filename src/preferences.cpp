@@ -113,6 +113,8 @@ void General(PreferencesBook *book, Preferences *parent) {
 	auto p = new OptionPage(book, parent, _("General"));
 
 	auto startup = p->PageSizer(_("Startup"));
+	p->OptionAdd(startup, _("Enable workbench (early development)"), "Workbench/Enabled",
+		{.help = _("The workbench is in early development. Features may be incomplete or unstable. It is disabled by default. Restart Aegisub after changing this setting.")});
 	p->OptionAdd(startup, _("Check for updates on startup"), "App/Auto/Check For Updates");
 	wxString autoload_modes[] = { _("Never"), _("Always"), _("Ask") };
 	wxArrayString autoload_modes_arr(3, autoload_modes);

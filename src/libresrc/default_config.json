@@ -719,6 +719,7 @@
 	},
 
 	"Workbench" : {
+		"Enabled" : false,
 		"Appearance" : {
 			"Accent" : 0,
 			"Density" : 0,

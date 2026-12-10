@@ -14318,6 +14318,14 @@ msgstr "按下"
 msgid "OK"
 msgstr "确定"
 
+#: src/preferences.cpp
+msgid "Enable workbench (early development)"
+msgstr "启用工作台（早期开发）"
+
+#: src/preferences.cpp
+msgid "The workbench is in early development. Features may be incomplete or unstable. It is disabled by default. Restart Aegisub after changing this setting."
+msgstr "工作台处于早期开发阶段，功能可能不完整或不稳定。默认禁用；更改此设置后请重启 Aegisub。"
+
 msgid "%zu browser profile will ask again."
 msgid_plural "%zu browser profiles will ask again."
 msgstr[0] "%zu 个浏览器配置文件将重新询问。"
