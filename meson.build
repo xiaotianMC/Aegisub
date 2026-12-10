@@ -707,6 +707,7 @@ if get_option('tests')
     ordinary_runner = executable('ordinary-edit-tests',
         'tests/support/ordinary_main.cpp', 'tests/tests/ordinary_edit.cpp',
         'tests/tests/lua_isolation.cpp', 'tests/tests/workbench.cpp',
+        'tests/tests/scene_refine.cpp',
         objects: ordinary_objects,
         include_directories: [libaegisub_inc, libresrc_inc, version_inc, include_directories('src')],
         dependencies: [tests_deps, deps, sqlite_dep], link_with: [libresrc, workbench_store, libaegisub],

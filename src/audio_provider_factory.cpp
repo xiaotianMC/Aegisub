@@ -83,7 +83,7 @@ agi::fs::path AudioCacheFolder(agi::Path const& path_helper) {
 
 std::unique_ptr<agi::AudioProvider> GetAudioProvider(fs::path const& filename,
                                                      Path const& path_helper,
-                                                     BackgroundRunner *br) {
+                                                     BackgroundRunner *br, bool cache_audio) {
 	auto preferred = OPT_GET("Audio/Provider")->GetString();
 	auto sorted = GetSorted(providers, preferred);
 
@@ -135,7 +135,7 @@ std::unique_ptr<agi::AudioProvider> GetAudioProvider(fs::path const& filename,
 
 	// Change provider to RAM/HD cache if needed
 	auto cache = OPT_GET("Audio/Cache/Type")->GetInt();
-	if (!cache || !needs_cache)
+	if (!cache_audio || !cache || !needs_cache)
 		return CreateLockAudioProvider(std::move(provider));
 
 	// Convert to RAM

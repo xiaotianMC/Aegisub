@@ -60,6 +60,11 @@ struct Local {
 /// Whether this build has whisper.cpp
 bool CanRunLocal();
 
+struct VoiceInterval { int start = 0, end = 0; };
+/// Speech intervals in 16 kHz mono samples, in milliseconds. Only the small
+/// VAD model is used; the audio is neither transcribed nor sent anywhere.
+std::vector<VoiceInterval> DetectVoice(agi::fs::path const& model, std::vector<float> const& samples, agi::ProgressSink *ps);
+
 /// The x86 instructions whisper.cpp is built to use, as this processor has
 /// them or not
 struct ProcessorFeatures {

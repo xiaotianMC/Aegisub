@@ -136,6 +136,7 @@ aegisub_src = files(
     'magia_timeline.cpp',
     'dialog_magia_timeline.cpp',
     'scene_detect.cpp',
+    'scene_refine.cpp',
     'scroll_effect.cpp',
     'script_panel.cpp',
     'tag_chips.cpp',

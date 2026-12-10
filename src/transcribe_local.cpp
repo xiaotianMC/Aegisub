@@ -352,6 +352,32 @@ std::string Prompt(Request const& request) {
 }
 }
 
+std::vector<VoiceInterval> DetectVoice(agi::fs::path const& model, std::vector<float> const& samples, agi::ProgressSink *ps) {
+	if (auto lacks = ProcessorLacks(); !lacks.empty()) throw agi::EnvironmentError(lacks);
+	if (samples.empty()) return {};
+	if (ps && ps->IsCancelled()) throw agi::UserCancelException("cancelled");
+	whisper_log_set(Log, nullptr);
+	auto cp = whisper_vad_default_context_params();
+	cp.use_gpu = false;
+	cp.n_threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+	std::unique_ptr<whisper_vad_context, decltype(&whisper_vad_free)> ctx(
+		whisper_vad_init_from_file_with_params(Utf8(model).c_str(), cp), whisper_vad_free);
+	if (!ctx) throw agi::EnvironmentError(from_wx(_("Could not load the voice activity model.")));
+	auto params = whisper_vad_default_params();
+	params.threshold = 0.35f;
+	params.min_speech_duration_ms = 100;
+	params.min_silence_duration_ms = 100;
+	std::unique_ptr<whisper_vad_segments, decltype(&whisper_vad_free_segments)> segments(
+		whisper_vad_segments_from_samples(ctx.get(), params, samples.data(), static_cast<int>(samples.size())), whisper_vad_free_segments);
+	if (!segments) throw agi::EnvironmentError(from_wx(_("Could not analyse voice activity.")));
+	if (ps && ps->IsCancelled()) throw agi::UserCancelException("cancelled");
+	std::vector<VoiceInterval> result;
+	for (int i = 0; i < whisper_vad_segments_n_segments(segments.get()); ++i)
+		result.push_back({static_cast<int>(std::floor(whisper_vad_segments_get_segment_t0(segments.get(), i) * 10)),
+			static_cast<int>(std::ceil(whisper_vad_segments_get_segment_t1(segments.get(), i) * 10))});
+	return result;
+}
+
 speech::Transcript RunLocal(Request const& request, Local const& settings, std::vector<float> const& samples, agi::ProgressSink *ps) {
 	if (auto const lacks = ProcessorLacks(); !lacks.empty())
 		throw agi::EnvironmentError(agi::format(from_wx(_("Whisper built in needs a processor with %s, which this one does not have.")), lacks));
@@ -458,6 +484,9 @@ speech::Transcript RunLocal(Request const& request, Local const& settings, std::
 #else
 bool CanRunLocal() { return false; }
 std::string Gpu() { return ""; }
+std::vector<VoiceInterval> DetectVoice(agi::fs::path const&, std::vector<float> const&, agi::ProgressSink *) {
+	throw agi::EnvironmentError(from_wx(_("This build of Aegisub has no Whisper built in.")));
+}
 speech::Transcript RunLocal(Request const&, Local const&, std::vector<float> const&, agi::ProgressSink *) {
 	throw agi::EnvironmentError(from_wx(_("This build of Aegisub has no Whisper built in.")));
 }
