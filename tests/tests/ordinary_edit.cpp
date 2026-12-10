@@ -109,6 +109,9 @@
 #include "include/aegisub/video_provider.h"
 #include "bilingual.h"
 #include "keyframe_snap.h"
+#include "scene_refine.h"
+#include "dialog_scene_refine.h"
+#include <wx/listctrl.h>
 #include "speech_lines.h"
 #include "speech_transcribe.h"
 #include "transcribe_local.h"
@@ -695,7 +698,6 @@ TEST_F(ordinary_edit, all_migrated_command_operators_reject_comparison_before_an
         "time/start/increase",
         "time/start/decrease",
         "time/snap/start_video",
-        "time/snap/scene_nearby",
         "time/next",
         "time/prev",
     };
@@ -5615,8 +5617,7 @@ TEST_F(ordinary_edit, timing_processor_is_drawn_ticks_and_millisecond_fields) {
             ASSERT_NE(nullptr,styles); ASSERT_NE(nullptr,lead_out); ASSERT_NE(nullptr,keys);
             for(unsigned i=0;i<styles->GetCount();++i)EXPECT_TRUE(styles->IsChecked(i)) << "every style to begin with";
             EXPECT_FALSE(keys->IsEnabled()) << "no keyframes";
-            auto detect=button_labelled(dialog,_("&Detect Scene Changes")); ASSERT_NE(nullptr,detect);
-            EXPECT_FALSE(detect->IsEnabled()) << "no video to find scene changes in";
+            EXPECT_EQ(nullptr,button_labelled(dialog,_("&Detect Scene Changes"))) << "the standalone detection entry was retired";
             auto leads=fields_named(dialog,_("Lead")); ASSERT_EQ(2u,leads.size());
             EXPECT_EQ("100",leads[0]->GetValue()); EXPECT_FALSE(leads[1]->IsEnabled());
             lead_out->Toggle(); EXPECT_TRUE(leads[1]->IsEnabled()) << "a field is used while its box is ticked";
@@ -8479,7 +8480,7 @@ TEST(timing_adjust, lead_stops_at_lines_it_did_not_overlap_and_moves_only_its_ta
     EXPECT_EQ(fps.TimeAtFrame(fps.FrameAtTime(1000,agi::vfr::END)-2,agi::vfr::END),ShiftTime(1000,-2,false,fps,agi::vfr::END));
 }
 
-TEST_F(ordinary_edit, timing_page_edits_times_snaps_to_scene_changes_and_adds_lead) {
+TEST_F(ordinary_edit, timing_page_edits_times_and_adds_lead) {
     c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
     ASSERT_NE(nullptr,c->project->VideoProvider());
     PumpFirstFrame(c.get(),window);
@@ -8504,7 +8505,7 @@ TEST_F(ordinary_edit, timing_page_edits_times_snaps_to_scene_changes_and_adds_le
     auto vc=c->videoController.get();
     auto description=c->subsController->GetUndoDescription();
 
-    EXPECT_EQ("time scene lead join shift check",shown()["cards"]);
+    EXPECT_EQ("time lead join shift check",shown()["cards"]);
     EXPECT_EQ(wxS("0:00:01.60 → 0:00:05.60"),shown()["line"]);
     EXPECT_EQ(fmt_tl("%d characters per second",CharactersPerSecond("Hello, world",4000,true,true)),shown()["summary.cps"]);
     EXPECT_EQ(_("No line before it"),shown()["summary.prev"]);
@@ -8517,40 +8518,8 @@ TEST_F(ordinary_edit, timing_page_edits_times_snaps_to_scene_changes_and_adds_le
     OPT_SET("Subtitle/Character Counter/CPS Error Threshold")->SetInt(2);
     EXPECT_EQ(wxS(" error"),shown()["summary.cps"].Right(6));
 
-    // Scene changes: frame 50 is 10 frames after the start, frame 150 ends
-    // the scene the end is in. Moving the start in that far needs more than
-    // the few frames a start may move later by default.
-    EXPECT_EQ(fmt_tl("Start: none within %d ms",100),shown()["scene.start"]);
-    EXPECT_EQ(wxS(" disabled"),shown()["scene.snap_start"].Right(9));
-    BOOST_SCOPE_EXIT_ALL(&){
-        for(auto o:{"Start Earlier","End Later"})OPT_SET(std::string("Timing/Scene Snap/")+o)->SetInt(500);
-        for(auto o:{"Start Later","End Earlier"})OPT_SET(std::string("Timing/Scene Snap/")+o)->SetInt(100); };
-    shown(); page->EnterNumber("scene.in",500,true);
-    EXPECT_EQ(500,OPT_GET("Timing/Scene Snap/Start Later")->GetInt());
-    EXPECT_EQ(500,OPT_GET("Timing/Scene Snap/End Earlier")->GetInt());
-    EXPECT_EQ(500,OPT_GET("Timing/Scene Snap/Start Earlier")->GetInt()) << "out is set apart";
-    EXPECT_EQ(fmt_plural(10,"Start %d frame early","Start %d frames early",10),shown()["scene.start"]);
-    page->Press("scene.snap_start");
-    EXPECT_EQ(c->project->Timecodes().TimeAtFrame(50,agi::vfr::START),times(0).first);
-    EXPECT_EQ(5600,times(0).second) << "only the start";
-    EXPECT_EQ(_("Start on a scene change"),shown()["scene.start"]);
-    EXPECT_EQ(wxS(" disabled"),shown()["scene.snap_start"].Right(9));
-    page->Press("scene.snap_end");
-    EXPECT_EQ(c->project->Timecodes().TimeAtFrame(149,agi::vfr::END),times(0).second);
-    c->subsController->Undo(); c->subsController->Undo();
-    EXPECT_EQ(std::make_pair(1600,5600),times(0));
-    EXPECT_EQ(description,c->subsController->GetUndoDescription());
-    // The end moves out: the out distance is the one that reaches it
-    shown(); page->EnterNumber("scene.out",100,true);
-    EXPECT_EQ(100,OPT_GET("Timing/Scene Snap/Start Earlier")->GetInt());
-    EXPECT_EQ(100,OPT_GET("Timing/Scene Snap/End Later")->GetInt());
-    EXPECT_EQ(fmt_tl("End: none within %d ms",100),shown()["scene.end"]);
-    EXPECT_EQ(wxS(" disabled"),shown()["scene.snap_end"].Right(9));
-    shown(); page->EnterNumber("scene.out",500,true);
-    shown(); page->Press("scene.both");
-    EXPECT_EQ(std::make_pair(c->project->Timecodes().TimeAtFrame(50,agi::vfr::START),c->project->Timecodes().TimeAtFrame(149,agi::vfr::END)),times(0));
-    c->subsController->Undo();
-    EXPECT_EQ(std::make_pair(1600,5600),times(0));
+    EXPECT_EQ(0u,shown().count("scene.snap_start"));
+    EXPECT_EQ(0u,shown().count("scene.both"));
 
     // A drag is one step, snapped to the video's frames: at 25 fps a
     // frame's start time is 20 ms before its timestamp
@@ -8651,10 +8620,10 @@ TEST_F(ordinary_edit, timing_page_edits_times_snaps_to_scene_changes_and_adds_le
     c->subsController->Undo();
     EXPECT_EQ(std::make_pair(1600,5600),times(0));
 
-    // Detection is available both with loaded keyframes and without them.
-    EXPECT_EQ(1u,shown().count("scene.detect"));
+    // The retired scene detection entry is absent in both states.
+    EXPECT_EQ(0u,shown().count("scene.detect"));
     c->project->CloseKeyframes();
-    EXPECT_EQ(1u,shown().count("scene.detect"));
+    EXPECT_EQ(0u,shown().count("scene.detect"));
 
     // The panel opens on the page last shown
     auto again=new StylePanel(window,c.get());
@@ -10435,264 +10404,13 @@ TEST(keyframe_snap, moves_near_ends_onto_scene_changes) {
     EXPECT_EQ(cut,int(mostly_after.Start)) << "starts at the cut";EXPECT_EQ(cut+180,int(mostly_after.End));
 }
 
-TEST_F(ordinary_edit, detect_scene_changes_loads_them_as_keyframes_and_keeps_them) {
-    c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
-    ASSERT_NE(nullptr,c->project->VideoProvider());
-    PumpFirstFrame(c.get(),window);
-    BOOST_SCOPE_EXIT_ALL(&){ c->project->CloseKeyframes(); c->project->CloseVideo(); };
-    EXPECT_FALSE(c->project->CanCloseKeyframes());
-    std::filesystem::remove_all(std::filesystem::path(config::path->Decode("?user/scenes").wstring()));
-    int confirmations = 0;
-    int answer = wxID_CANCEL;
-    ProbeModal confirm([&](wxDialog* dialog) -> int {
-        if (!dynamic_cast<wxMessageDialog*>(dialog)) return wxID_NONE;
-        EXPECT_EQ(_("Detect Scene Changes"), dialog->GetTitle());
-        ++confirmations;
-        return answer;
-    });
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ(0, confirmations);
-    EXPECT_EQ((std::vector<int>{0}),c->project->Keyframes()) << "one plain shot";
-    EXPECT_TRUE(c->project->CanCloseKeyframes());
-    std::vector<agi::fs::path> cached,measured;
-    for(auto const& f:std::filesystem::directory_iterator(std::filesystem::path(config::path->Decode("?user/scenes").wstring()))){
-        agi::fs::path file(f.path().wstring());
-        auto name=file.filename().string();
-        if(name.ends_with(".key.txt"))cached.push_back(file);
-        else if(name.ends_with(".measures"))measured.push_back(file);
-    }
-    ASSERT_EQ(1u,cached.size());
-    ASSERT_EQ(1u,measured.size()) << "what reading the video found is kept too";
-    // Distinct false cuts in both cache layers expose either shortcut.
-    agi::keyframe::Save(cached[0],{0,10,20});
-    auto measures=scene_detect::LoadMeasures(measured[0]);
-    ASSERT_EQ(250u,measures.diffs.size());
-    measures.diffs[100]=0.9;measures.across[100]=1.;
-    scene_detect::SaveMeasures(measured[0],measures);
-    auto const original_row = LiveRead(*c).Events.front().Id;
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ(1, confirmations);
-    EXPECT_EQ(original_row, LiveRead(*c).Events.front().Id);
-    EXPECT_EQ((std::vector<int>{0}), c->project->Keyframes());
-    EXPECT_EQ((std::vector<int>{0,10,20}), agi::keyframe::Load(cached[0]));
-    EXPECT_FLOAT_EQ(0.9f, scene_detect::LoadMeasures(measured[0]).diffs.at(100));
 
-    // The result on disk also requires confirmation after closing the keyframes.
-    c->project->CloseKeyframes();
-    answer = wxID_YES;
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ(2, confirmations);
-    EXPECT_EQ((std::vector<int>{0}), c->project->Keyframes());
-    EXPECT_EQ((std::vector<int>{0}), agi::keyframe::Load(cached[0]));
-    EXPECT_EQ(0., scene_detect::LoadMeasures(measured[0]).diffs.at(100));
 
-    // Without active detected keyframes, an unused setting can still use saved measures.
-    c->project->CloseKeyframes();
-    scene_detect::SaveMeasures(measured[0],measures);
-    int const sensitivity=OPT_GET("Tool/Scene Detection/Sensitivity")->GetInt();
-    BOOST_SCOPE_EXIT_ALL(&){ OPT_SET("Tool/Scene Detection/Sensitivity")->SetInt(sensitivity); };
-    OPT_SET("Tool/Scene Detection/Sensitivity")->SetInt(sensitivity==2?0:2);
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ((std::vector<int>{0,100}),c->project->Keyframes());
-    EXPECT_EQ(2, confirmations);
 
-    // Dissolves looked for: from the same measures, the video not read
-    // again. One made up in them at frame 200, mixed from 194 to 206.
-    measures=scene_detect::LoadMeasures(measured[0]);
-    for(int i=200;i<=206;++i){measures.far_difference[i]=0.9;measures.blend[i]=0.;measures.moved[i]=0.9;}
-    scene_detect::SaveMeasures(measured[0],measures);
-    // Start without a loaded or saved result for either dissolve setting.
-    c->project->CloseKeyframes();
-    for(auto const& f:std::filesystem::directory_iterator(std::filesystem::path(config::path->Decode("?user/scenes").wstring())))
-        if(f.path().filename().string().ends_with(".key.txt"))std::filesystem::remove(f.path());
-    bool const gradual=OPT_GET("Tool/Scene Detection/Gradual")->GetBool();
-    BOOST_SCOPE_EXIT_ALL(&){ OPT_SET("Tool/Scene Detection/Gradual")->SetBool(gradual); };
-    OPT_SET("Tool/Scene Detection/Gradual")->SetBool(false);
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ((std::vector<int>{0,100}),c->project->Keyframes()) << "dissolves not looked for";
-    c->project->CloseKeyframes();
-    OPT_SET("Tool/Scene Detection/Gradual")->SetBool(true);
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ((std::vector<int>{0,100,197}),c->project->Keyframes()) << "the dissolve, at its middle";
 
-    // Another band left out for subtitles: other cells compared, so the
-    // video is read again, into measures of their own
-    int const band=OPT_GET("Tool/Scene Detection/Subtitle Band")->GetInt();
-    BOOST_SCOPE_EXIT_ALL(&){ OPT_SET("Tool/Scene Detection/Subtitle Band")->SetInt(band); };
-    OPT_SET("Tool/Scene Detection/Subtitle Band")->SetInt(band==30?10:30);
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ(3, confirmations) << "changing settings with active detected cuts also confirms regeneration";
-    EXPECT_EQ((std::vector<int>{0}),c->project->Keyframes()) << "read again: one plain shot";
-    int kept=0;
-    for(auto const& f:std::filesystem::directory_iterator(std::filesystem::path(config::path->Decode("?user/scenes").wstring())))
-        kept+=f.path().filename().string().ends_with(".measures");
-    EXPECT_EQ(2,kept);
-    auto banded=scene_detect::LoadMeasures(measured[0]);
-    ASSERT_EQ(250u,banded.far_difference.size());
-    EXPECT_FLOAT_EQ(0.9f,static_cast<float>(banded.far_difference[200])) << "the first band's are as they were";
-    c->project->CloseKeyframes();
-    EXPECT_FALSE(c->project->CanCloseKeyframes());
-}
 
-TEST_F(ordinary_edit, detect_scene_changes_and_regenerate_all_subtitles_one_blank_line_per_shot) {
-    c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
-    ASSERT_NE(nullptr,c->project->VideoProvider());
-    PumpFirstFrame(c.get(),window);
-    BOOST_SCOPE_EXIT_ALL(&){ c->project->CloseKeyframes(); c->project->CloseVideo(); };
-    auto const& fps=c->project->Timecodes();
-    std::filesystem::remove_all(std::filesystem::path(config::path->Decode("?user/scenes").wstring()));
-    // A new file: its one empty line makes way for one a shot
-    ASSERT_EQ(1u,LiveRead(*c).Events.size());
-    cmd::call("keyframe/detect",c.get());
-    ASSERT_EQ(1u,LiveRead(*c).Events.size()) << "one plain shot";
-    EXPECT_EQ(0,int(LiveRead(*c).Events.front().Start));
-    EXPECT_EQ(fps.TimeAtFrame(249,agi::vfr::END),int(LiveRead(*c).Events.front().End));
 
-    agi::fs::path cached;
-    for(auto const& f:std::filesystem::directory_iterator(std::filesystem::path(config::path->Decode("?user/scenes").wstring())))
-        if(f.path().filename().string().ends_with(".key.txt"))cached=agi::fs::path(f.path().wstring());
-    ASSERT_FALSE(cached.empty());
-    agi::keyframe::Save(cached,{0,100,200});
-    c->project->LoadKeyframes(cached);
-    {
-        auto write = c->subtitleAccess->TryWrite();
-        auto& file = LiveWriteForTest(*c);
-        file.Events.front().Text = "translation";
-        auto comment = new AssDialogue;
-        comment->Comment = true;
-        comment->Text = "timing note";
-        file.Events.push_back(*comment);
-        file.Commit("translated timeline", AssFile::COMMIT_DIAG_ADDREM);
-    }
-    // Regenerate from the detected cuts. Declining leaves the entire edit,
-    // including the selection and undo history, untouched.
-    int confirmations = 0;
-    int answer = wxID_NO;
-    ProbeModal confirm([&](wxDialog* dialog) -> int {
-        if (!dynamic_cast<wxMessageDialog*>(dialog)) return wxID_NONE;
-        ++confirmations;
-        return answer;
-    });
-    auto const original_row = LiveRead(*c).Events.front().Id;
-    auto const history = c->subsController->GetUndoDescription();
-    cmd::call("keyframe/timeline",c.get());
-    EXPECT_EQ(1, confirmations);
-    ASSERT_EQ(2u, LiveRead(*c).Events.size());
-    EXPECT_EQ("translation", LiveRead(*c).Events.front().Text.get());
-    EXPECT_EQ("timing note", LiveRead(*c).Events.back().Text.get());
-    EXPECT_EQ(original_row, c->selectionController->ReadActiveLine()->Id);
-    EXPECT_EQ(history, c->subsController->GetUndoDescription());
-    answer = wxID_YES;
-    cmd::call("keyframe/timeline",c.get());
-    EXPECT_EQ(2, confirmations);
-    ASSERT_EQ(3u,LiveRead(*c).Events.size());
-    std::vector<std::pair<int,int>> times;
-    for(auto const& line:LiveRead(*c).Events){ times.emplace_back(line.Start,line.End); EXPECT_EQ("",line.Text.get()); EXPECT_FALSE(line.Comment); }
-    EXPECT_EQ((std::vector<std::pair<int,int>>{
-        {0,fps.TimeAtFrame(99,agi::vfr::END)},
-        {fps.TimeAtFrame(100,agi::vfr::START),fps.TimeAtFrame(199,agi::vfr::END)},
-        {fps.TimeAtFrame(200,agi::vfr::START),fps.TimeAtFrame(249,agi::vfr::END)}}),times);
-    EXPECT_EQ(3u,c->selectionController->ReadSelectedLines().size()) << "the lines made are selected";
-    // One undo restores the complete original, including IDs and comments.
-    c->subsController->Undo();
-    ASSERT_EQ(2u,LiveRead(*c).Events.size());
-    EXPECT_EQ(original_row, LiveRead(*c).Events.front().Id);
-    EXPECT_EQ("translation", LiveRead(*c).Events.front().Text.get());
-    EXPECT_TRUE(LiveRead(*c).Events.back().Comment);
-    EXPECT_EQ("timing note", LiveRead(*c).Events.back().Text.get());
-    c->subsController->Redo();
-    ASSERT_EQ(3u,LiveRead(*c).Events.size());
 
-    // Confirmed re-detection scans the plain video and rebuilds even written rows.
-    { auto write=c->subtitleAccess->TryWrite(); LiveWriteForTest(*c).Events.front().Text="hello"; LiveWriteForTest(*c).Commit("type",AssFile::COMMIT_DIAG_TEXT); }
-    cmd::call("keyframe/detect",c.get());
-    EXPECT_EQ(3, confirmations);
-    ASSERT_EQ(1u,LiveRead(*c).Events.size());
-    EXPECT_EQ((std::vector<int>{0}),c->project->Keyframes());
-    EXPECT_EQ("", LiveRead(*c).Events.front().Text.get());
-    EXPECT_EQ(0, int(LiveRead(*c).Events.front().Start));
-    EXPECT_EQ(fps.TimeAtFrame(249,agi::vfr::END), int(LiveRead(*c).Events.front().End));
-    c->subsController->Undo();
-    ASSERT_EQ(3u, LiveRead(*c).Events.size());
-    EXPECT_EQ("hello", LiveRead(*c).Events.front().Text.get());
-}
-
-TEST_F(ordinary_edit, timeline_from_scene_changes_gives_the_shots_with_no_line_one_and_keeps_the_rest) {
-    c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
-    ASSERT_NE(nullptr,c->project->VideoProvider());
-    PumpFirstFrame(c.get(),window);
-    agi::fs::path kf((std::filesystem::current_path()/"timeline-keyframes.txt").wstring());
-    agi::keyframe::Save(kf,{0,100,200});
-    c->project->LoadKeyframes(kf);
-    BOOST_SCOPE_EXIT_ALL(&){ c->project->CloseKeyframes(); c->project->CloseVideo(); };
-    auto const& fps=c->project->Timecodes();
-    auto command=cmd::get("keyframe/timeline");
-    ASSERT_TRUE(command->Validate(c.get()));
-    // A line written in the middle shot, and a comment over the first: a
-    // comment is not shown, so that shot still has none
-    {auto write=c->subtitleAccess->TryWrite();auto& f=LiveWriteForTest(*c);
-     auto& row=f.Events.front();row.Start=fps.TimeAtFrame(110,agi::vfr::START);row.End=fps.TimeAtFrame(180,agi::vfr::END);row.Text="hello";
-     auto note=new AssDialogue;note->Comment=true;note->Start=0;note->End=1000;note->Text="note";f.Events.push_back(*note);
-     f.Commit("lines",AssFile::COMMIT_DIAG_ADDREM);}
-    auto description=c->subsController->GetUndoDescription();
-    cmd::call("keyframe/timeline",c.get());
-    std::vector<std::tuple<int,int,std::string>> lines;
-    for(auto const& line:LiveRead(*c).Events) lines.emplace_back(line.Start,line.End,line.Text.get());
-    EXPECT_EQ((std::vector<std::tuple<int,int,std::string>>{
-        {0,fps.TimeAtFrame(99,agi::vfr::END),""},
-        {fps.TimeAtFrame(110,agi::vfr::START),fps.TimeAtFrame(180,agi::vfr::END),"hello"},
-        {0,1000,"note"},
-        {fps.TimeAtFrame(200,agi::vfr::START),fps.TimeAtFrame(249,agi::vfr::END),""}}),lines) << "among the others by time, all kept";
-    EXPECT_EQ(2u,c->selectionController->ReadSelectedLines().size());
-    c->subsController->Undo();
-    EXPECT_EQ(2u,LiveRead(*c).Events.size()) << "one undo step";
-    EXPECT_EQ(description,c->subsController->GetUndoDescription());
-    c->subsController->Redo();
-    // Every shot has a line now: nothing added, no empty undo step
-    cmd::call("keyframe/timeline",c.get());
-    EXPECT_EQ(4u,LiveRead(*c).Events.size());
-    c->subsController->Undo();
-    EXPECT_EQ(2u,LiveRead(*c).Events.size());
-}
-
-TEST_F(ordinary_edit, snap_to_nearby_scene_changes_moves_the_selected_lines_in_one_step) {
-    c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");
-    ASSERT_NE(nullptr,c->project->VideoProvider());
-    PumpFirstFrame(c.get(),window);
-    agi::fs::path kf((std::filesystem::current_path()/"snap-keyframes.txt").wstring());
-    agi::keyframe::Save(kf,{0,50,150});
-    c->project->LoadKeyframes(kf);
-    BOOST_SCOPE_EXIT_ALL(&){ c->project->CloseKeyframes(); c->project->CloseVideo(); };
-    // Timed to the audio, a line starts and ends further from the cuts than
-    // the timing post-processor's few frames: the default distance out
-    // reaches the end, 400 ms on; the start, 400 ms in, stays
-    {auto write=c->subtitleAccess->TryWrite();auto& row=LiveWriteForTest(*c).Events.front();
-     row.Start=1600;row.End=5600;LiveWriteForTest(*c).Commit("times",AssFile::COMMIT_DIAG_TIME);}
-    {auto id=LiveRead(*c).Events.front().Id;c->selectionController->SetSelectionAndActiveIDs({id},id);}
-    auto description=c->subsController->GetUndoDescription();
-    ASSERT_TRUE(cmd::get("time/snap/scene_nearby")->Validate(c.get()));
-    cmd::call("time/snap/scene_nearby",c.get());
-    auto const& row=LiveRead(*c).Events.front();
-    EXPECT_EQ(1600,int(row.Start));
-    EXPECT_EQ(c->project->Timecodes().TimeAtFrame(149,agi::vfr::END),int(row.End));
-    c->subsController->Undo();
-    // Set to reach in that far, the start goes too
-    BOOST_SCOPE_EXIT_ALL(&){ OPT_SET("Timing/Scene Snap/Start Later")->SetInt(100); };
-    OPT_SET("Timing/Scene Snap/Start Later")->SetInt(500);
-    cmd::call("time/snap/scene_nearby",c.get());
-    EXPECT_EQ(c->project->Timecodes().TimeAtFrame(50,agi::vfr::START),int(LiveRead(*c).Events.front().Start));
-    EXPECT_EQ(c->project->Timecodes().TimeAtFrame(149,agi::vfr::END),int(LiveRead(*c).Events.front().End));
-    c->subsController->Undo();
-    EXPECT_EQ(1600,int(LiveRead(*c).Events.front().Start));EXPECT_EQ(5600,int(LiveRead(*c).Events.front().End));
-    EXPECT_EQ(description,c->subsController->GetUndoDescription());
-    // Nothing within the distance: nothing changed, no empty undo step
-    OPT_SET("Timing/Scene Snap/Start Later")->SetInt(100);
-    OPT_SET("Timing/Scene Snap/End Later")->SetInt(100);
-    BOOST_SCOPE_EXIT_ALL(&){ OPT_SET("Timing/Scene Snap/End Later")->SetInt(500); };
-    cmd::call("time/snap/scene_nearby",c.get());
-    EXPECT_EQ(1600,int(LiveRead(*c).Events.front().Start));EXPECT_EQ(5600,int(LiveRead(*c).Events.front().End));
-    EXPECT_EQ(description,c->subsController->GetUndoDescription());
-}
 
 TEST_F(ordinary_edit, one_scene_snap_distance_set_before_goes_out_and_a_little_way_in) {
     BOOST_SCOPE_EXIT_ALL(&){
@@ -12158,6 +11876,89 @@ TEST_F(ordinary_edit, flat_check_boxes_and_buttons_keep_space_and_enter_from_hot
     EXPECT_FALSE(down(check,'X')) << "other keys still go on";
     down(check,WXK_SPACE);
     EXPECT_EQ(4,toggled) << "Space on it still ticks it";
+}
+
+TEST_F(ordinary_edit, scene_refinement_preview_apply_is_one_undo_step_and_keeps_every_field) {
+    agi::vfr::Framerate fps(25,1);
+    int id;
+    {auto write=c->subtitleAccess->TryWrite();auto& f=LiveWriteForTest(*c);auto& r=f.Events.front();
+     r.Start=2100;r.End=5800;r.Text="An existing complete subtitle";r.Actor="speaker";r.Margin={10,20,30};
+     f.Commit("refine fixture",AssFile::COMMIT_DIAG_FULL);id=r.Id;}
+    auto description=c->subsController->GetUndoDescription();
+    auto edit=c->subtitleAccess->TryBeginInteraction({id});ASSERT_TRUE(edit);
+    auto snapshot=c->subtitleAccess->Snapshot();
+    auto plan=scene_refine::Prepare(*snapshot,{id},{{50},{150}},250,fps,{},{{{0,10000}}, {}});
+    ASSERT_EQ(1u,plan.changes.size());ASSERT_TRUE(plan.changes[0].Selectable());
+    EXPECT_EQ(2100,int(LiveRead(*c).Events.front().Start));
+    wxString error;
+    EXPECT_TRUE(ApplySceneRefinements(*edit,plan,{},error));
+    EXPECT_EQ(description,c->subsController->GetUndoDescription()) << "no empty undo entry";
+    ASSERT_TRUE(ApplySceneRefinements(*edit,plan,{0},error)) << error;
+    edit->End();
+    auto const& r=LiveRead(*c).Events.front();
+    EXPECT_EQ(id,r.Id);EXPECT_EQ("An existing complete subtitle",r.Text.get());
+    EXPECT_EQ("speaker",r.Actor.get());EXPECT_EQ((std::array<int,3>{10,20,30}),r.Margin);
+    EXPECT_EQ(plan.changes[0].new_start,int(r.Start));EXPECT_EQ(plan.changes[0].new_end,int(r.End));
+    c->subsController->Undo();
+    EXPECT_EQ(2100,int(LiveRead(*c).Events.front().Start));EXPECT_EQ(5800,int(LiveRead(*c).Events.front().End));
+    EXPECT_EQ(description,c->subsController->GetUndoDescription());
+    c->subsController->Redo();EXPECT_EQ(plan.changes[0].new_start,int(LiveRead(*c).Events.front().Start));
+}
+
+TEST_F(ordinary_edit, scene_refinement_cancel_and_stale_preview_never_write) {
+    int id;
+    {auto write=c->subtitleAccess->TryWrite();auto& f=LiveWriteForTest(*c);auto& r=f.Events.front();
+     r.Start=2100;r.End=5800;r.Text="Keep this text";f.Commit("refine fixture",AssFile::COMMIT_DIAG_FULL);id=r.Id;}
+    auto description=c->subsController->GetUndoDescription();
+    auto edit=c->subtitleAccess->TryBeginInteraction({id});ASSERT_TRUE(edit);
+    auto snapshot=c->subtitleAccess->Snapshot();
+    agi::vfr::Framerate fps(25,1);
+    auto plan=scene_refine::Prepare(*snapshot,{id},{{50},{150}},250,fps,{});
+    edit->End();
+    EXPECT_EQ(description,c->subsController->GetUndoDescription());
+    EXPECT_EQ(2100,int(LiveRead(*c).Events.front().Start));
+    wxString error;
+    EXPECT_FALSE(ApplySceneRefinements(*edit,plan,{0},error));EXPECT_FALSE(error.empty());
+    auto stale=c->subtitleAccess->TryBeginInteraction({id});ASSERT_TRUE(stale);
+    {auto write=c->subtitleAccess->TryWrite();auto& f=LiveWriteForTest(*c);f.Events.front().Text="Newer edit";f.Commit("newer edit",AssFile::COMMIT_DIAG_TEXT);}
+    auto newer=c->subsController->GetUndoDescription();
+    EXPECT_FALSE(ApplySceneRefinements(*stale,plan,{0},error));
+    EXPECT_EQ("Newer edit",LiveRead(*c).Events.front().Text.get());
+    EXPECT_EQ(2100,int(LiveRead(*c).Events.front().Start));EXPECT_EQ(newer,c->subsController->GetUndoDescription());
+}
+
+TEST_F(ordinary_edit, scene_refinement_replaces_old_actions_and_analysis_preserves_the_complete_timeline) {
+    auto registered=cmd::get_registered_commands();
+    for(auto old:{"keyframe/detect","keyframe/timeline","time/snap/scene_nearby"})
+        EXPECT_EQ(registered.end(),std::find(registered.begin(),registered.end(),old)) << old;
+    EXPECT_NE(registered.end(),std::find(registered.begin(),registered.end(),"autotiming/refine_scenes"));
+    c->project->LoadVideo("?dummy:25:250:64:48:64:64:64:");PumpFirstFrame(c.get(),window);
+    BOOST_SCOPE_EXIT_ALL(&){c->project->CloseKeyframes();c->project->CloseVideo();};
+    {auto write=c->subtitleAccess->TryWrite();auto& f=LiveWriteForTest(*c);f.Events.front().Text="Already complete";f.Commit("fixture",AssFile::COMMIT_DIAG_TEXT);}
+    agi::fs::path kf((std::filesystem::current_path()/"refine-existing-keyframes.txt").wstring());
+    agi::keyframe::Save(kf,{0,50,150});c->project->LoadKeyframes(kf);
+    auto before=c->subtitleAccess->Snapshot();auto keys=c->project->Keyframes();
+    auto description=c->subsController->GetUndoDescription();
+    bool visited=false;
+    ProbeModal probe([&](wxDialog* dialog)->int {
+        if(dialog->GetTitle()!=_("Refine timing at scene changes"))return wxID_NONE;
+        // Nested progress dialogs share this title too.
+        auto button=dialog->FindWindowByName("scene_refine.analyse",dialog);
+        if(!button)return wxID_NONE;
+        visited=true;
+        wxCommandEvent press(wxEVT_BUTTON,button->GetId());press.SetEventObject(button);
+        button->GetEventHandler()->ProcessEvent(press);
+        auto list=dynamic_cast<wxListCtrl*>(dialog->FindWindowByName("scene_refine.results",dialog));
+        EXPECT_NE(nullptr,list);if(!list)return wxID_CANCEL;
+        EXPECT_EQ(1,list->GetItemCount());EXPECT_FALSE(dialog->FindWindow(wxID_APPLY)->IsEnabled());
+        return wxID_CANCEL;
+    });
+    cmd::call("autotiming/refine_scenes",c.get());
+    EXPECT_TRUE(visited);EXPECT_EQ(1u,LiveRead(*c).Events.size());
+    EXPECT_EQ("Already complete",LiveRead(*c).Events.front().Text.get());
+    EXPECT_EQ(int(before->Events.front().Start),int(LiveRead(*c).Events.front().Start));
+    EXPECT_EQ(int(before->Events.front().End),int(LiveRead(*c).Events.front().End));
+    EXPECT_EQ(keys,c->project->Keyframes());EXPECT_EQ(description,c->subsController->GetUndoDescription());
 }
 
 

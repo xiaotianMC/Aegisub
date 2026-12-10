@@ -14,7 +14,7 @@ struct KeyframeSnapThresholds {
 	int before_start = 0, after_start = 0, before_end = 0, after_end = 0;
 	/// Those the timing post-processor keeps
 	static KeyframeSnapThresholds FromOptions();
-	/// Those Snap to Nearby Scene Changes and the style panel keep: a start
+	/// Those scene refinement and imported speech timings keep: a start
 	/// moved earlier or an end later may go further than one moved in, which
 	/// would cover a word or cut one off
 	static KeyframeSnapThresholds FromSceneSnap();

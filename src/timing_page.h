@@ -34,7 +34,7 @@ public:
 	/// Read the current line again now, rather than when idle
 	void UpdateNow();
 
-	/// What each part shows, by name ("time.start", "scene.start",
+	/// What each part shows, by name ("time.start", "lead.in",
 	/// "summary.cps"…), " disabled" after one that can't be used; "cards"
 	/// the cards in order; for tests
 	std::map<std::string, wxString> Shown() const;
@@ -44,7 +44,7 @@ public:
 	/// Act as typing @p text into a field and pressing Enter does
 	bool TypeInto(std::string const& name, wxString const& text);
 	/// Act as clicking a button does: "time.start_now", "time.start_next",
-	/// "scene.snap_start", "scene.both", "lead.add_in", "join.apply",
+	/// "lead.add_in", "join.apply",
 	/// "shift.later"…
 	void Press(std::string const& name);
 	/// Act as choosing @p index of a switch does: "shift.unit" (time, frames)
@@ -108,9 +108,6 @@ private:
 	/// Move the selected lines' starts (@p end false) or ends a frame on
 	/// (@p frames 1) or back (-1)
 	void StepFrame(bool end, int frames);
-	/// Move the selected lines' start or end onto the nearest scene change
-	/// within the distance, as Snap to Nearby Scene Changes does both
-	void SnapEnd(bool end);
 	/// Add lead-in, lead-out or both to the selected lines
 	void Lead(bool in, bool out);
 	/// Join the selected lines next to each other, as the timing
@@ -125,7 +122,6 @@ private:
 	void AddRow(wxSizer *row, bool first = false);
 	void BuildSummary();
 	void BuildTimes();
-	void BuildScene();
 	void BuildLead();
 	void BuildJoin();
 	void BuildShift();

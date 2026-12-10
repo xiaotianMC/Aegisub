@@ -214,39 +214,10 @@ DialogTimingProcessor::DialogTimingProcessor(agi::Context *c)
 		keysEnable->Enable(false);
 		keysEnable->SetToolTip(_("Keyframe snapping needs keyframes and timecodes"));
 	}
-	// The video's own keyframes are where its encoder put them, not always
-	// where the picture cuts: the cuts can be found and used instead
-	auto detect = new FlatButton(parent, _("&Detect Scene Changes"));
-	detect->SetToolTip(_("Find the frames where the picture cuts to another shot and use them as the keyframes, to snap the lines' times to"));
-	detect->Enable(!!c->project->VideoProvider());
 	auto keys_note = flat::DimLabel(parent, _("The video's own keyframes are not always scene changes"));
 	keys_note->Show(c->project->VideoProvider() && !c->project->CanCloseKeyframes());
-	detect->Bind(wxEVT_BUTTON, [this, c, keys_note](wxCommandEvent &) {
-		bool loaded = false;
-		agi::signal::Connection listener = c->project->AddKeyframesListener([&loaded](std::vector<int> const&) { loaded = true; });
-		cmd::call("keyframe/detect", c);
-		if (!loaded) return;
-		bool available = !c->project->Keyframes().empty() && c->project->Timecodes().IsLoaded();
-		if (available && !keysEnable->IsEnabled()) {
-			keysEnable->Enable();
-			keysEnable->SetToolTip(_("Enable snapping of subtitles to nearest keyframe, if distance is within threshold"));
-		}
-		if (available && !keysEnable->IsChecked()) {
-			// As a click does, so the thresholds and OK follow
-			keysEnable->SetValue(true);
-			wxCommandEvent evt(wxEVT_CHECKBOX, keysEnable->GetId());
-			evt.SetEventObject(keysEnable);
-			evt.SetInt(1);
-			keysEnable->GetEventHandler()->ProcessEvent(evt);
-		}
-		keys_note->Show(!c->project->CanCloseKeyframes());
-		d.Layout();
-		UpdateControls();
-	});
 	auto keys_top = new wxBoxSizer(wxHORIZONTAL);
 	keys_top->Add(keysEnable, wxSizerFlags().CenterVertical());
-	keys_top->AddStretchSpacer();
-	keys_top->Add(detect, wxSizerFlags().CenterVertical());
 
 	auto keys = new wxGridSizer(2, row, gap);
 	keys->Add(make_ctrl(parent, _("Starts before"), &beforeStart, keysEnable,

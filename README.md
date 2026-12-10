@@ -6,6 +6,10 @@ The bug tracker can be found at https://github.com/TypesettingTools/Aegisub/issu
 
 Support is available on [Discord](https://discord.com/invite/AZaVyPr) or [IRC](irc://irc.rizon.net/aegisub).
 
+## Scene-aware timing refinement
+
+Use **Auto Timing → Refine timing at scene changes…** to preview adjustments to an existing subtitle timeline, with local voice activity protection and one-step undo. See [the workflow](docs/scene-refinement.md).
+
 ## Building Aegisub
 
 ### Windows

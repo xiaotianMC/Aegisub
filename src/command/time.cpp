@@ -230,42 +230,6 @@ struct time_snap_end_video final : public validate_video_loaded {
 	}
 };
 
-struct time_snap_scene_nearby final : public Command {
-	CMD_NAME("time/snap/scene_nearby")
-	STR_MENU("Snap to &Nearby Scene Changes")
-	STR_DISP("Snap to Nearby Scene Changes")
-	STR_HELP("Move the selected lines' starts and ends onto the keyframes near them, as far as the distances set in Preferences > Timing")
-	CMD_TYPE(COMMAND_VALIDATE)
-
-	bool Validate(const agi::Context *c) override {
-		return !c->project->Keyframes().empty() && c->project->Timecodes().IsLoaded()
-			&& !c->selectionController->ReadSelectedSet().empty();
-	}
-
-	void operator()(agi::Context *c) override {
-		auto edit_scope = c->subtitleAccess->TryWrite();
-		if (!edit_scope) return;
-		if (c->project->Keyframes().empty() || !c->project->Timecodes().IsLoaded()) return;
-		SubtitleRowEdit staged(c);
-		if (staged.rows.empty()) return;
-		auto provider = c->project->VideoProvider();
-		auto moved = SnapToKeyframes({staged.rows.begin(), staged.rows.end()}, c->project->Keyframes(),
-			provider ? provider->GetFrameCount() : 0, c->project->Timecodes(), KeyframeSnapThresholds::FromSceneSnap());
-		// Say what was done, and when nothing was, why: a line far from
-		// any cut is otherwise left with no sign the command ran
-		if (c->frame) {
-			if (moved.starts + moved.ends == 0)
-				c->frame->StatusTimeout(_("No scene change near enough to the selected lines' starts or ends: the distances are set in Preferences > Timing"), 10000);
-			else
-				c->frame->StatusTimeout(fmt_tl("Snapped %d starts and %d ends to scene changes", moved.starts, moved.ends), 10000);
-		}
-		if (moved.starts + moved.ends == 0) return;
-		auto edit = c->subtitleAccess->Edit(edit_scope->Lease());
-		edit.UpdateRows(staged.Values());
-		edit.Commit(_("snap to scene changes"), AssFile::COMMIT_DIAG_TIME);
-	}
-};
-
 struct time_snap_scene final : public validate_video_loaded {
 	CMD_NAME("time/snap/scene")
 	CMD_ICON(snap_subs_to_scene)
@@ -496,7 +460,6 @@ namespace cmd {
 		reg(std::make_unique<time_shift>());
 		reg(std::make_unique<time_snap_end_video>());
 		reg(std::make_unique<time_snap_scene>());
-		reg(std::make_unique<time_snap_scene_nearby>());
 		reg(std::make_unique<time_snap_start_video>());
 		reg(std::make_unique<time_start_decrease>());
 		reg(std::make_unique<time_start_increase>());

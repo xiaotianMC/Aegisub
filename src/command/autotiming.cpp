@@ -9,6 +9,7 @@
 #include "../audio_controller.h"
 #include "../async_video_provider.h"
 #include "../dialog_progress.h"
+#include "../dialog_scene_refine.h"
 #include "../dialogs.h"
 #include "../bilingual.h"
 #include "../compat.h"
@@ -468,6 +469,18 @@ struct autotiming_clear_marks final : public Command {
 
 namespace cmd {
 	void init_autotiming() {
+		struct Refine final : Command {
+			CMD_NAME("autotiming/refine_scenes")
+			STR_MENU("Refine timing at scene changes...")
+			STR_DISP("Refine timing at scene changes")
+			STR_HELP("Preview conservative timing adjustments for existing subtitles using scene cuts and local voice activity")
+			CMD_TYPE(COMMAND_VALIDATE)
+			bool Validate(agi::Context const* c) override {
+				return c->project->VideoProvider() && c->project->Timecodes().IsLoaded() && !c->subtitleAccess->Read().Events.empty();
+			}
+			void operator()(agi::Context *c) override { if (Validate(c)) ShowSceneRefinementDialog(c); }
+		};
+		reg(std::make_unique<Refine>());
 		reg(std::make_unique<autotiming_bilingual>());
 		reg(std::make_unique<autotiming_clear_marks>());
 		reg(std::make_unique<autotiming_import_speech>());

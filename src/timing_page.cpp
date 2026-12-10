@@ -352,19 +352,6 @@ void TimingPage::StepFrame(bool at_end, int frames) {
 	else Seek(start);
 }
 
-void TimingPage::SnapEnd(bool at_end) {
-	if (c->project->Keyframes().empty() || !c->project->Timecodes().IsLoaded()) return;
-	auto provider = c->project->VideoProvider();
-	int const frames = provider ? provider->GetFrameCount() : 0;
-	auto limits = KeyframeSnapThresholds::FromSceneSnap();
-	// Only the end pressed for moves
-	if (at_end) limits.before_start = limits.after_start = 0;
-	else limits.before_end = limits.after_end = 0;
-	Write(_("snap to scene changes"), [&](std::vector<AssDialogue*> const& rows, AssDialogue &) {
-		SnapToKeyframes({rows.begin(), rows.end()}, c->project->Keyframes(), frames, c->project->Timecodes(), limits);
-	});
-}
-
 void TimingPage::Lead(bool in, bool out) {
 	int const lead_in = in ? OPT_GET("Tool/Timing Post Processor/Lead/IN")->GetInt() : 0;
 	int const lead_out = out ? OPT_GET("Tool/Timing Post Processor/Lead/OUT")->GetInt() : 0;
@@ -539,86 +526,6 @@ void TimingPage::BuildTimes() {
 		length->SetNumber(end - start, line_id != 0);
 		length->Enable(line_id != 0);
 	});
-}
-
-void TimingPage::BuildScene() {
-	AddCardTitle("scene", _("Scene changes"));
-	bool const have = !c->project->Keyframes().empty() && c->project->Timecodes().IsLoaded();
-	bool const own = HasVideo() && !c->project->CanCloseKeyframes();
-	if (have) {
-		bool first = true;
-		for (bool at_end : {false, true}) {
-			std::string const name = at_end ? "end" : "start";
-			auto row = new wxBoxSizer(wxHORIZONTAL);
-			auto where = Add<Caption>("scene." + name);
-			row->Add(where, 1, wxALIGN_CENTER_VERTICAL);
-			auto snap = Add<TextButton>("scene.snap_" + name, _("Snap"),
-				at_end ? _("Move the selected lines' ends to the frame before the nearest scene change, if it is within the distance")
-					: _("Move the selected lines' starts onto the nearest scene change, if it is within the distance"));
-			snap->on_click = [this, at_end] { SnapEnd(at_end); };
-			row->Add(snap, 0, wxEXPAND | wxLEFT, FromDIP(4));
-			AddRow(row, first);
-			first = false;
-			refreshers.push_back([this, at_end, where, snap] {
-				SceneCut cut;
-				auto provider = c->project->VideoProvider();
-				int const ms = at_end ? end : start;
-				if (!line_id || !NearestSceneCut(c->project->Keyframes(), provider ? provider->GetFrameCount() : 0, c->project->Timecodes(), ms, at_end, cut)) {
-					where->SetText(wxString());
-					snap->Enable(false);
-					return;
-				}
-				// Out and in reach as far as they are each set to
-				int const distance = KeyframeSnapThresholds::FromSceneSnap().Limit(at_end, cut.time > ms);
-				bool within = std::abs(cut.time - ms) <= distance;
-				where->SetText(CutText(at_end, within, cut.frames, distance));
-				snap->Enable(within && cut.frames != 0);
-			});
-		}
-
-		auto row = new wxBoxSizer(wxHORIZONTAL);
-		// Out: a start earlier, an end later. In: the other ways, which would
-		// cover a word or cut one off. Preferences > Timing sets the four apart.
-		auto out = Add<Field>("scene.out", wxGETTEXT_IN_CONTEXT("snap", "Out"), "ms", false,
-			_("How far a start may move earlier or an end later to a scene change, here and for Snap to Nearby Scene Changes (Preferences > Timing)"));
-		out->SetNumberHandler({0, 5000, 10}, [](double v, bool) {
-			int const ms = static_cast<int>(std::lround(v));
-			OPT_SET("Timing/Scene Snap/Start Earlier")->SetInt(ms);
-			OPT_SET("Timing/Scene Snap/End Later")->SetInt(ms);
-		});
-		row->Add(out, 1, wxEXPAND);
-		auto in = Add<Field>("scene.in", wxGETTEXT_IN_CONTEXT("snap", "In"), "ms", false,
-			_("How far a start may move later or an end earlier to a scene change: a few frames, or the line hides a word (Preferences > Timing)"));
-		in->SetNumberHandler({0, 5000, 10}, [](double v, bool) {
-			int const ms = static_cast<int>(std::lround(v));
-			OPT_SET("Timing/Scene Snap/Start Later")->SetInt(ms);
-			OPT_SET("Timing/Scene Snap/End Earlier")->SetInt(ms);
-		});
-		row->Add(in, 1, wxEXPAND | wxLEFT, FromDIP(4));
-		auto both = Add<TextButton>("scene.both", _("Snap both"), cmd::get("time/snap/scene_nearby")->StrHelp());
-		both->on_click = [this] { cmd::call("time/snap/scene_nearby", c); };
-		row->Add(both, 0, wxEXPAND | wxLEFT, FromDIP(4));
-		AddRow(row);
-		refreshers.push_back([this, out, in, both] {
-			out->SetNumber(OPT_GET("Timing/Scene Snap/Start Earlier")->GetInt(), true);
-			in->SetNumber(OPT_GET("Timing/Scene Snap/Start Later")->GetInt(), true);
-			both->Enable(line_id != 0);
-		});
-	}
-	else {
-		auto none = Add<Caption>("scene.none");
-		none->SetText(_("No scene changes are known for this video"));
-		card_body->Add(none, 0, wxEXPAND);
-	}
-	if (own) {
-		auto note = Add<Caption>("scene.note");
-		note->SetText(_("The video's own keyframes are not always scene changes"));
-		card_body->Add(note, 0, wxEXPAND | wxTOP, FromDIP(3));
-	}
-	auto detect = Add<TextButton>("scene.detect", cmd::get("keyframe/detect")->StrDisplay(c), cmd::get("keyframe/detect")->StrHelp());
-	detect->on_click = [this] { cmd::call("keyframe/detect", c); };
-	detect->Enable(HasVideo());
-	card_body->Add(detect, 0, wxEXPAND | wxTOP, FromDIP(3));
 }
 
 void TimingPage::BuildLead() {
@@ -901,7 +808,6 @@ void TimingPage::Build() {
 	BuildSummary();
 	if (line_id) {
 		BuildTimes();
-		BuildScene();
 		BuildLead();
 		BuildJoin();
 		BuildShift();

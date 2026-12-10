@@ -4,12 +4,10 @@
 
 | 菜单项 | 命令 | 说明 |
 | --- | --- | --- |
+| 按画面切换精修时间轴… | `autotiming/refine_scenes` | [保留已有内容，预览并选择应用](scene-refinement.md) |
 | 听写音频... | `autotiming/transcribe` | 见下 |
 | 导入语音识别结果... | `autotiming/import_speech` | 见下 |
 | MagiaTimeline 硬字幕打轴... | `tool/magiatimeline` | 从“时间”菜单移过来 |
-| 按画面切换生成时间轴 | `keyframe/timeline` | 见[画面切换检测](scene-detection.md) |
-| 检测画面切换... | `keyframe/detect` | “视频”菜单里也有 |
-| 吸附到附近的画面切换 | `time/snap/scene_nearby` | “时间”菜单和字幕表格右键菜单里也有 |
 | 生成双语轴 | `autotiming/bilingual` | 见下 |
 | 清除自动打轴标记 | `autotiming/clear_marks` | 见下 |
 
@@ -43,7 +41,7 @@ whisperx ep01.wav --language ja --model large-v3 --diarize --hf_token <令牌> -
 2. 不足最短时长（默认 1 秒）的向后延长，不越过下一行和切换点。
 3. 相邻两行间隔不超过时间后处理器的“相邻间隔”时连起来；间隔里有切换点时，两行都对到切换点。
 4. 一头离切换点不到 300 毫秒（在行内）时，这一头对到切换点。
-5. 已有画面切换时，最后用“吸附到附近的画面切换”的四个方向距离对齐到帧。
+5. 已有画面切换时，最后复用关键帧吸附底层，按四个方向的距离对齐到帧。
 
 **标记**：置信度低于阈值（默认 0.3）的词写成 `?词`，连续的几个合成一个。日文按 ICU 分出的词算：一个词各字置信度的平均低于阈值才标（WhisperX 给日文的分数是逐字对齐的把握，不是听写的把握，单字分数很多是 0；真正听错的词未必标得出来，比如人名）；说话人（如 `SPEAKER_00`）写进 Actor 栏；整行是括号标注（“（笑い）”）或只有 ♪、〜 的行改成注释行，不混进对白。
 

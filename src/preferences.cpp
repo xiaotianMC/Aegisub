@@ -251,13 +251,13 @@ void Audio(PreferencesBook *book, Preferences *parent) {
 	// Out, a line shows a little longer; in, it would cover a word or cut one
 	// off, so those reach only a few frames
 	p->OptionAdd(timing, _("Snap a start earlier to a scene change within (ms)"), "Timing/Scene Snap/Start Earlier", {.min = 0, .max = 10000, .inc = 50,
-		.help = _("How far Snap to Nearby Scene Changes moves a line's start back to land on a scene change")});
+		.help = _("How far scene refinement may move a line's start back to land on a scene change")});
 	p->OptionAdd(timing, _("Snap a start later to a scene change within (ms)"), "Timing/Scene Snap/Start Later", {.min = 0, .max = 10000, .inc = 10,
-		.help = _("How far Snap to Nearby Scene Changes moves a line's start on to land on a scene change: further would hide the line's first word")});
+		.help = _("How far scene refinement may move a line's start on to land on a scene change: further would hide the line's first word")});
 	p->OptionAdd(timing, _("Snap an end later to a scene change within (ms)"), "Timing/Scene Snap/End Later", {.min = 0, .max = 10000, .inc = 50,
-		.help = _("How far Snap to Nearby Scene Changes moves a line's end on to land just before a scene change")});
+		.help = _("How far scene refinement may move a line's end on to land just before a scene change")});
 	p->OptionAdd(timing, _("Snap an end earlier to a scene change within (ms)"), "Timing/Scene Snap/End Earlier", {.min = 0, .max = 10000, .inc = 10,
-		.help = _("How far Snap to Nearby Scene Changes moves a line's end back to land just before a scene change: further would take the line away before it is said")});
+		.help = _("How far scene refinement may move a line's end back to land just before a scene change: further would take the line away before it is said")});
 
 	auto speech = p->PageSizer(_("Speech Recognition"));
 	p->OptionAdd(speech, _("Pair each line with an empty translation line"), "Tool/Speech Import/Bilingual",
@@ -428,7 +428,7 @@ void Video(PreferencesBook *book, Preferences *parent) {
 	const wxString csens_arr[] = {_("Low: only clear cuts"), wxGETTEXT_IN_CONTEXT("scene detection", "Medium"), _("High: also cuts between similar shots")};
 	wxArrayString choice_sens(3, csens_arr);
 	p->OptionChoice(playback, _("Scene change detection"), choice_sens, "Tool/Scene Detection/Sensitivity", false,
-		_("How readily Detect Scene Changes takes a change of picture for a cut. Higher finds more cuts, and more that are not."));
+		_("How readily timing refinement takes a change of picture for a cut. Higher finds more cuts, and more that are not."));
 	p->OptionAdd(playback, _("Also find dissolves and fades"), "Tool/Scene Detection/Gradual",
 		{.help = _("A change of shot that takes a few frames is placed at its middle")});
 	p->OptionAdd(playback, _("Leave out the bottom of the picture (%)"), "Tool/Scene Detection/Subtitle Band",

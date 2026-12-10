@@ -14333,3 +14333,203 @@ msgstr[0] "%zu 个浏览器配置文件将重新询问。"
 msgid "%zu download added."
 msgid_plural "%zu downloads added."
 msgstr[0] "已添加 %zu 个下载任务。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Refine timing at scene changes..."
+msgstr "按画面切换精修时间轴…"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Refine timing at scene changes"
+msgstr "按画面切换精修时间轴"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Preview conservative timing adjustments for existing subtitles using scene cuts and local voice activity"
+msgstr "结合切镜和本机人声检测，预览已有字幕的保守时间调整"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "refine timing at scene changes"
+msgstr "按切镜精修时间轴"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Aligned to a hard cut; voice is protected"
+msgstr "对齐硬切，人声已保护"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Audio not verified: review before applying"
+msgstr "音频未经验证，应用前请复核"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Moving this boundary would remove detected speech"
+msgstr "移动此边界会裁掉检测到的人声"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Dissolve or fade: review the proposed boundary"
+msgstr "叠化或淡入淡出，请复核边界"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Comment, empty text, drawing or timed effect: kept"
+msgstr "注释、空白、绘图或时间特效，保留原样"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Group has different times or protected members: kept"
+msgstr "组内时间不同或含受保护成员，保留原样"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Select the whole binding group to refine it"
+msgstr "请选中整个绑定组再精修"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Crosses a cut: text kept whole for review"
+msgstr "跨越切镜，保留完整文字供复核"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Would make the subtitle too short"
+msgstr "会使字幕显示时间过短"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Would make the subtitle too fast to read"
+msgstr "会使字幕阅读速度过快"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Would reorder lines, overlap them or create a brief gap"
+msgstr "会改变先后顺序、产生重叠或短暂闪断"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Existing overlap on this layer: kept"
+msgstr "此图层已有重叠，保留原样"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Invalid time range: kept"
+msgstr "时间范围无效，保留原样"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "No suitable cut near this boundary"
+msgstr "边界附近没有合适的切镜"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "The subtitles changed. Analyse again before applying."
+msgstr "字幕已变化，请重新分析后再应用。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Suggested: %d; review: %d; kept: %d. Nothing changes until Apply."
+msgstr "建议应用 %d 项，待复核 %d 项，保留 %d 项。点击应用后才会修改。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "The video changed. Reload it before analysing."
+msgstr "视频已变化，请重新打开后再分析。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Protect spoken words"
+msgstr "保护语音边界"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Checking voice activity near proposed boundaries..."
+msgstr "正在检查建议边界附近的人声…"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "The document is busy. Try again after the current edit."
+msgstr "文档正忙，请在当前编辑完成后重试。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Evaluating subtitle boundaries..."
+msgstr "正在计算字幕边界…"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Audio could not be verified; all suggestions need review."
+msgstr "无法验证音频，所有建议均需人工复核。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "The subtitles or media changed. Analyse again before applying."
+msgstr "字幕或媒体已变化，请重新分析后再应用。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Analysis cancelled. Subtitles were kept."
+msgstr "已取消分析，字幕保持原样。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "All dialogue lines"
+msgstr "全部对白行"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Protect speech with the local VAD model"
+msgstr "使用本机人声检测保护语音"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Analyse"
+msgstr "分析"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Start earlier (ms)"
+msgstr "开始提前（毫秒）"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Start later (ms)"
+msgstr "开始延后（毫秒）"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "End earlier (ms)"
+msgstr "结束提前（毫秒）"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "End later (ms)"
+msgstr "结束延后（毫秒）"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Original time"
+msgstr "原时间"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Proposed time"
+msgstr "建议时间"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Change"
+msgstr "移动量"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Reason"
+msgstr "原因"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Analyse to preview changes. Subtitle text and existing lines are preserved."
+msgstr "点击分析预览调整，保留字幕文字和现有行。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Play selected passage"
+msgstr "播放所选片段"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Apply selected changes"
+msgstr "应用所选修改"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Could not load the voice activity model."
+msgstr "无法加载人声检测模型。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Could not analyse voice activity."
+msgstr "无法分析人声活动。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "How far scene refinement may move the line's start back to a scene change"
+msgstr "切镜精修可将字幕开始时间提前的最大距离"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "How far scene refinement may move the line's start on to a scene change: further would hide the line's first word"
+msgstr "切镜精修可将字幕开始时间延后的最大距离；过大会遮掉开头的字"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "How far scene refinement may move the line's end back to just before a scene change: further would take the line away before it is said"
+msgstr "切镜精修可将字幕结束时间提前的最大距离；过大会让话未说完字幕就消失"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "How far scene refinement may move the line's end on to just before a scene change"
+msgstr "切镜精修可将字幕结束时间延后的最大距离"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "How readily timing refinement takes a change of picture for a cut. Higher finds more cuts, and more that are not."
+msgstr "时间轴精修判断画面切换的灵敏度；越高找到的切换越多，误判也越多。"
+
+#: src/dialog_scene_refine.cpp src/scene_refine.cpp src/preferences.cpp src/transcribe_local.cpp
+msgid "Selected lines"
+msgstr "选中行"

@@ -72,6 +72,7 @@ aegisub_src = files(
     'dialog_colorpicker.cpp',
     'dialog_detached_video.cpp',
     'dialog_dummy_video.cpp',
+    'dialog_scene_refine.cpp',
     'dialog_export.cpp',
     'dialog_export_ebu3264.cpp',
     'dialog_fonts_collector.cpp',
