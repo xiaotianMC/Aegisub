@@ -15,6 +15,33 @@ async page=>{
   ok(!await page.locator('#positionX').isVisible()&&!await page.locator('#opacity').isVisible(),'duplicate inspector transform controls removed');
   ok(!await page.locator('[data-inspector="keyframes"]').isVisible(),'duplicate inspector keyframe entry removed');
   ok(await page.locator('#strength').isVisible()&&await page.locator('#durationIn').isVisible(),'preset-specific controls retained');
+  ok(await page.locator('.ae-parent').count()===0,'parent and link column removed');
+  ok(await page.locator('#aeModesButton').count()===0,'switches and modes button removed');
+  ok(await page.locator('[data-subtitle-eye]').count()===1,'subtitle track has visibility toggle');
+  const eye=()=>page.locator('[data-subtitle-eye="0"]'),timeBeforeEye=await page.evaluate(()=>window.fxReference.time());
+  await eye().click();
+  ok(!await page.locator('#captionGroup').isVisible()&&!await page.locator('#particles').isVisible()&&await page.locator('#videoBackground').isVisible(),'track visibility hides subtitle and effects while keeping video');
+  ok(await page.evaluate(()=>window.fxReference.time())===timeBeforeEye&&await page.locator('.ae-subtitle-clip[aria-expanded="true"]').count()===0,'visibility toggle does not seek or expand subtitle');
+  await eye().click();
+  ok(await page.locator('#captionGroup').isVisible()&&await eye().getAttribute('aria-pressed')==='true','track visibility restores subtitle');
+  await page.locator('#aeTrackExample').selectOption('overlap');
+  ok(await page.locator('[data-subtitle-eye]').count()===2,'overlap tracks each have an eye toggle');
+  await eye().click();await clip(1).click();
+  ok(await page.locator('#captionGroup').isVisible(),'hiding one track keeps another track visible');
+  await clip(0).click();
+  ok(!await page.locator('#captionGroup').isVisible(),'hidden track stays hidden when selecting its subtitle');
+  await page.locator('#aeTrackExample').selectOption('sequential');
+  ok(await eye().getAttribute('aria-pressed')==='mixed','repacking preserves subtitle visibility with mixed track state');
+  await eye().click();await eye().click();
+  ok(await eye().getAttribute('aria-pressed')==='true'&&await page.locator('#captionGroup').isVisible(),'mixed track can hide all and restore all');
+  for(const width of [1916,1164,879,390]){
+    await page.setViewportSize({width,height:1000});
+    const spacing=await page.locator('#parameterPanel .pr-fx-row:visible').evaluateAll(rows=>{
+      const values=rows.flatMap(row=>{const watch=row.querySelector('.pr-stopwatch'),label=row.querySelector(':scope>label:not(.switch-label)');return watch&&label?[label.getBoundingClientRect().left-watch.getBoundingClientRect().right]:[]});return {count:values.length,min:Math.min(...values)};
+    });
+    ok(spacing.count>=4&&spacing.min>=3.9,'stopwatch and label have at least 4px separation '+width);
+  }
+  await page.setViewportSize({width:1916,height:1000});
   await page.locator('#advancedControls>summary').click();
   ok(await page.locator('#seed').isVisible()&&await page.locator('#offset').isVisible(),'random and offset controls retained');
   await page.locator('#advancedControls>summary').click();

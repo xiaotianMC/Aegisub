@@ -208,7 +208,7 @@ body.ae{--bg:#161616;--surface:#232323;--surface2:#292929;--surface3:#343434;--h
 .ae .ae-property-row.selected .track-area{background:#343434}
 .ae .diamond{width:6px;height:6px;top:7px;background:#a6a6a6}
 .ae .diamond.selected{background:#30a4f2}
-.ae .ae-layer-info{height:19px;grid-template-columns:65px 12px 19px minmax(50px,1fr) 130px 128px;gap:4px}
+.ae .ae-layer-info{height:19px;grid-template-columns:65px 12px 19px minmax(50px,1fr) 130px;gap:4px}
 .ae .ae-layer-info .ae-layer-mode{display:none}
 .ae .ae-layer-info.header{height:18px;font-size:10px;line-height:18px}
 .ae .ae-layer-info.header .ae-layer-name{font-size:11px}
@@ -261,11 +261,28 @@ body.ae{--bg:#161616;--surface:#232323;--surface2:#292929;--surface3:#343434;--h
 .ae #aeEffectsPanel[data-preset-view="preview"] .preset.selected{border:1px solid #929292;background:#3b3b3b}
 .ae #aeEffectsPanel[data-preset-view="preview"] .preset:hover{border-color:#737373}
 .ae #aeEffectsPanel .preset .thumb span{animation:none!important}
-@media(max-width:1700px){.ae .ae-layer-info{grid-template-columns:58px 11px 17px minmax(45px,1fr) 75px 85px;gap:3px}.ae .ae-parent select{width:64px}.ae .ae-switch-more svg{width:73px}.ae .ae-property-values input{width:40px}}
-@media(max-width:1400px){.ae .ae-layer-info{grid-template-columns:55px 11px 17px minmax(45px,1fr) 79px;gap:3px}.ae .ae-switch-more{display:none}.ae .ae-parent select{width:60px}.ae .ae-property-info .ae-property-kind{display:none}}
-@media(max-width:1100px){.ae .ae-layer-info{grid-template-columns:52px 10px 16px minmax(40px,1fr) 64px;gap:2px}.ae .ae-parent select{width:47px}.ae .ae-property-values input{width:37px}.ae .ae-track-tools{gap:5px;padding-left:7px;padding-right:9px}.ae .ae-track-tools .pr-sequence-time{min-width:94px;font-size:12px}.ae .ae-track-tools .ae-timeline-search{min-width:25px}.ae .ae-track-tools .iconbtn{width:16px}.ae .ae-time-header #ruler .tick{font-size:9px}}
+@media(max-width:1700px){.ae .ae-layer-info{grid-template-columns:58px 11px 17px minmax(45px,1fr) 75px;gap:3px}.ae .ae-switch-more svg{width:73px}.ae .ae-property-values input{width:40px}}
+@media(max-width:1400px){.ae .ae-layer-info{grid-template-columns:55px 11px 17px minmax(45px,1fr);gap:3px}.ae .ae-switch-more{display:none}.ae .ae-property-info .ae-property-kind{display:none}}
+@media(max-width:1100px){.ae .ae-layer-info{grid-template-columns:52px 10px 16px minmax(40px,1fr);gap:2px}.ae .ae-property-values input{width:37px}.ae .ae-track-tools{gap:5px;padding-left:7px;padding-right:9px}.ae .ae-track-tools .pr-sequence-time{min-width:94px;font-size:12px}.ae .ae-track-tools .ae-timeline-search{min-width:25px}.ae .ae-track-tools .iconbtn{width:16px}.ae .ae-time-header #ruler .tick{font-size:9px}}
 @media(max-width:900px){.ae .workspace{grid-template-rows:420px 343px auto}}
 @media(max-width:620px){.ae .workspace{grid-template-rows:360px 343px 330px auto}.ae .ae-layer-info{grid-template-columns:43px 9px 14px minmax(40px,1fr);gap:2px}.ae .ae-parent{display:none}.ae .ae-property-info>.track-name{left:29%;font-size:9px!important;max-width:27%}.ae .ae-property-values{left:57%;gap:0}.ae .ae-property-values input{width:30px;font-size:9px}.ae .ae-property-info .ae-expression{left:90%}.ae .ae-property-info .ae-property-kind{display:none}.ae .ae-property-info .ae-chrono{left:20%}.ae .ae-group-info{padding-left:35px}.ae .ae-track-tools .pr-sequence-time{font-size:11px;min-width:91px}.ae .ae-track-tools{gap:5px;padding-left:7px;padding-right:6px}.ae .ae-track-tools .ae-timeline-search{display:none}.ae .ae-track-tools .iconbtn{width:16px}.ae .ae-footer-properties #aeModesButton{left:46%;width:110px;font-size:9px!important}.ae .ae-footer-properties .ae-track-example{max-width:65px;font-size:8px}.ae .ae-footer-properties #alignButton{display:none}}
+
+
+.ae .pr-fx-row{grid-template-columns:10px 18px minmax(0,1fr) minmax(78px,1fr) 18px;column-gap:4px}
+.ae .pr-fx-row .pr-stopwatch{width:18px;height:18px;min-width:18px;position:relative}
+.ae .pr-fx-row>label:not(.switch-label){min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ae .pr-fx-row .value-pair{min-width:0}
+.ae .ae-subtitle-track-label{position:relative}
+.ae .ae-subtitle-eye{position:absolute;left:3px;top:1px;width:16px;height:18px;padding:0;z-index:2;color:#aaa}
+.ae .ae-subtitle-eye svg{width:12px;height:12px}
+.ae .ae-subtitle-eye[aria-pressed="false"]{opacity:.3}
+.ae .ae-subtitle-eye[aria-pressed="mixed"]{opacity:.65}
+.ae .ae-subtitle-eye:focus-visible{outline:1px solid #6f9bbd;outline-offset:-1px}
+.ae .ae-subtitle-track-label .ae-subtitle-select{padding-left:22px}
+.ae .ae-subtitle-copy b{min-width:0}
+.ae .ae-subtitle-copy small{flex:none}
+.ae .ae-subtitle-clip[data-visible="false"]{opacity:.4}
+.ae #scene.ae-subtitles-hidden #captionGroup,.ae #scene.ae-subtitles-hidden #particles,.ae #scene.ae-subtitles-hidden #pathOverlay{display:none!important}
 
 </style>
 </head>
@@ -625,8 +642,6 @@ return {
   const aeToolbar=document.querySelector('.timeline-toolbar');
   const aeSearch=document.createElement('label');aeSearch.className='ae-timeline-search';aeSearch.innerHTML=aeIcon('search')+'<input id="aeTimelineSearch" aria-label="搜索图层和属性">';aeToolbar.insertBefore(aeSearch,$('scopeButton'));
   const graphButton=document.createElement('button');graphButton.id='aeGraphButton';graphButton.className='iconbtn';graphButton.title='图表编辑器';graphButton.setAttribute('aria-label','图表编辑器');graphButton.setAttribute('aria-pressed','false');graphButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 3v17h17M7 16c3-1 4-10 7-10s3 8 6 4"/></svg>';aeToolbar.insertBefore(graphButton,$('alignButton'));
-  const modesButton=document.createElement('button');modesButton.id='aeModesButton';modesButton.textContent='切换开关 / 模式';modesButton.style.cssText='font-size:9px;color:#8e8e8e;padding:0';document.querySelector('.timeline-footer').prepend(modesButton);
-  $('aeModesButton').addEventListener('click',()=>{aeTimeline.classList.toggle('modes-view');document.querySelectorAll('.ae-switch-more').forEach(el=>el.style.visibility=aeTimeline.classList.contains('modes-view')?'hidden':'')});
   $('aeTimelineSearch').addEventListener('input',filterCueTracks);
   const originalTicks=[...$('ruler').children].map(t=>t.textContent);
   function graphRuler(){if(!aeTimeline.classList.contains('graph-mode'))return;const cue=window.fxReference.cue(),duration=Number($('durationIn').value)/1000;[...$('ruler').children].forEach((tick,i)=>tick.textContent=formatTime(cue.start+duration*i/8))}
@@ -659,7 +674,7 @@ return {
   const cueDetailTitle=document.createElement('div');cueDetailTitle.className='track-row ae-cue-title';cueDetailTitle.innerHTML='<div class="track-label" id="aeCueDetailName"></div><div class="track-area"></div>';cueEditor.append(cueDetailTitle);
   [aeTransform,aeAnchor,aePosition,aeScale,aeRotation,aeOpacity,aeWords,aeGlow,aeParticles,aeTranslation].forEach(row=>cueEditor.append(row));
   aeSource.hidden=true;
-  const cueGroups=[],cueClips=[],cueLaneMap=[];
+  const cueGroups=[],cueClips=[],cueLaneMap=[],cueTrackItems=[],cueVisibility=cues.map(()=>true);
   const cueRows=[aePosition,aeOpacity,aeGlow,aeParticles];
   const cueFieldIds=[...Object.keys(defaults),'variant','easing','blendMode','cutBehavior','aeFontSize','aeFontWeight','aeFontFamily','aeTracking','aeLeading','aeFillColor','aeTypeWidth'];
   const cueCheckIds=['uniformScale','inheritStyle'];
@@ -743,13 +758,15 @@ return {
   }
   function buildCueTracks(){
     aeBody.insertBefore(cueEditor,aeBackground);cueEditor.hidden=true;
-    cueGroups.forEach(group=>group.remove());cueGroups.length=0;cueClips.length=0;cueLaneMap.length=0;
+    cueGroups.forEach(group=>group.remove());cueGroups.length=0;cueClips.length=0;cueLaneMap.length=0;cueTrackItems.length=0;
     packSubtitleTracks(cues).forEach((indices,lane)=>{
       const group=document.createElement('section');group.className='ae-subtitle-group ae-subtitle-lane';group.dataset.lane=String(lane);
       const row=document.createElement('div');row.className='track-row ae-subtitle-row';row.dataset.laneRow=String(lane);
       const label=document.createElement('div');label.className='track-label';
       const button=document.createElement('button');button.className='ae-subtitle-select';button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','aeLaneDetails'+lane);button.setAttribute('aria-label','展开字幕轨道 '+String(lane+1));
       button.innerHTML='<span class="ae-subtitle-arrow">›</span><span class="ae-subtitle-index">'+String(lane+1).padStart(2,'0')+'</span><span class="ae-subtitle-kind">T</span><span class="ae-subtitle-copy"><b>字幕轨道 '+String(lane+1).padStart(2,'0')+'</b><small>'+indices.length+' 句</small></span>';button.title=indices.length+' 句 · 重叠自动分轨';label.append(button);
+      const eye=document.createElement('button');eye.type='button';eye.className='ae-subtitle-eye';eye.dataset.subtitleEye=String(lane);eye.setAttribute('aria-label','字幕轨道 '+String(lane+1)+' 可视性');eye.append(icon('eye'));label.classList.add('ae-subtitle-track-label');label.prepend(eye);
+      eye.addEventListener('click',e=>{e.stopPropagation();const show=!indices.some(index=>cueVisibility[index]);indices.forEach(index=>cueVisibility[index]=show);applySubtitleVisibility()});
       const area=document.createElement('div');area.className='track-area';
       indices.forEach(index=>{
         const cue=cues[index],clip=document.createElement('button');clip.className='ae-subtitle-bar ae-subtitle-clip';clip.dataset.subtitle=String(index);clip.setAttribute('aria-expanded','false');clip.setAttribute('aria-controls','aeLaneDetails'+lane);clip.setAttribute('aria-label','字幕 '+String(index+1).padStart(2,'0')+' · '+cue.jp);clip.title=cue.jp+'\n'+formatTime(cue.start)+' — '+formatTime(cue.end)+'\n点击展开动画属性';
@@ -763,11 +780,20 @@ return {
       const details=document.createElement('div');details.id='aeLaneDetails'+lane;details.className='ae-subtitle-details';details.hidden=true;group.append(row,details);
       button.addEventListener('click',()=>chooseTimelineCue(indices.includes(state.cue)?state.cue:indices[0]));
       area.addEventListener('pointerdown',e=>{if(e.target.closest('.ae-subtitle-clip'))return;setPlaying(false);scrub(e,area)});
-      aeBody.insertBefore(group,aeBackground);cueGroups.push(group);
+      aeBody.insertBefore(group,aeBackground);cueGroups.push(group);cueTrackItems.push(indices);
     });
     cueGroups[cueLaneMap[state.cue]].querySelector('.ae-subtitle-details').append(cueEditor);cueEditor.hidden=false;
     cueCount.textContent=cues.length+' 句 · '+cueGroups.length+' 条字幕轨';
-    openCue=-1;zoomTimeline();filterCueTracks();
+    openCue=-1;zoomTimeline();filterCueTracks();applySubtitleVisibility();
+  }
+  function applySubtitleVisibility(){
+    $('scene').classList.toggle('ae-subtitles-hidden',!cueVisibility[state.cue]);
+    cueGroups.forEach((group,lane)=>{
+      const indices=cueTrackItems[lane],shown=indices.filter(index=>cueVisibility[index]).length,eye=group.querySelector('.ae-subtitle-eye');
+      eye.setAttribute('aria-pressed',shown===indices.length?'true':shown===0?'false':'mixed');
+      eye.title=(shown?'隐藏':'显示')+'字幕轨道 '+String(lane+1)+(shown&&shown<indices.length?'（部分可见）':'');
+    });
+    cueClips.forEach((clip,index)=>{clip.dataset.visible=String(cueVisibility[index]);clip.setAttribute('aria-description',cueVisibility[index]?'字幕可见':'字幕已隐藏')});
   }
   function filterCueTracks(){
     const q=$('aeTimelineSearch').value.trim().toLowerCase();
@@ -790,6 +816,7 @@ return {
     $('aeEditingCueLabel').textContent='字幕 '+String(state.cue+1).padStart(2,'0')+' · '+state.preset.name;
     $('aeCueDetailName').textContent=String(state.cue+1).padStart(2,'0')+' · '+cues[state.cue].jp+'  /  动画属性';
     if(openCue>=0&&openCue!==state.cue){if(aeTimeline.classList.contains('graph-mode'))openCueDetails(state.cue);else closeCueDetails()}
+    applySubtitleVisibility();
   }
   $('aeGraphButton').addEventListener('click',()=>{if(aeTimeline.classList.contains('graph-mode'))openCueDetails(state.cue)});
   $('timelineAdd').addEventListener('click',()=>openCueDetails(state.cue));
@@ -833,13 +860,14 @@ return {
   });
   const switchesSvg='<svg viewBox="0 0 125 14" aria-hidden="true"><g><path d="M3 1v12M0 7h6M1 3l4 8M1 11l4-8M14 2h10v10H14zM14 5h10M18 2v10M28 3l5 8 5-8M28 7h10M42 2h9M42 7h7M44 2v11M53 2l8 11M61 2l-8 11M66 3h10v9H66zM69 1v13M72 1v13"/><circle cx="84" cy="7" r="5"/><circle cx="88" cy="7" r="5"/><path d="M100 2a5 5 0 0 0 0 10V2ZM110 4l5-3 5 3v6l-5 3-5-3zM110 4l5 3 5-3M115 7v6"/></g></svg>';
   document.querySelectorAll('.ae-switch-more').forEach(item=>item.innerHTML=switchesSvg);
+  document.querySelectorAll('.ae-parent').forEach(item=>item.remove());
   const timeHeader=document.createElement('div');timeHeader.className='ae-time-header';
   const overview=document.createElement('div');overview.className='ae-time-overview';timeHeader.append(overview,$('ruler'));
   const rulerHead=document.createElement('span');rulerHead.className='ae-ruler-indicator';rulerHead.setAttribute('aria-hidden','true');timeHeader.append(rulerHead);aeToolbar.append(timeHeader);
   const cacheRange=document.createElement('div');cacheRange.className='ae-cache-range';aeRuler.append(cacheRange);
   const secondsTicks=[...$('ruler').children].map((tick,i)=>{tick.textContent=(42+i)+'s';return tick.textContent});originalTicks.splice(0,originalTicks.length,...secondsTicks);
   const footer=document.querySelector('.timeline-footer'),footerProperties=document.createElement('div');footerProperties.className='ae-footer-properties';
-  footerProperties.append(trackExample,$('alignButton'),$('aeModesButton'));footer.append(footerProperties);
+  footerProperties.append(trackExample,$('alignButton'));footer.append(footerProperties);
   const footerZoom=document.createElement('div');footerZoom.className='ae-footer-zoom';footerZoom.append($('timelineZoom'),$('zoomValue'));footer.append(footerZoom);
   cueCount.hidden=true;
   function syncReferenceRuler(){
