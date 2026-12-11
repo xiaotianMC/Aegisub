@@ -1,0 +1,374 @@
+{
+  "tests": 33,
+  "failures": 0,
+  "disabled": 0,
+  "errors": 0,
+  "timestamp": "2026-12-11T10:46:50Z",
+  "time": "4.37s",
+  "name": "AllTests",
+  "testsuites": [
+    {
+      "name": "ordinary_edit",
+      "tests": 3,
+      "failures": 0,
+      "disabled": 0,
+      "errors": 0,
+      "timestamp": "2026-12-11T10:46:50Z",
+      "time": "0.456s",
+      "testsuite": [
+        {
+          "name": "binding_and_extradata_survive_undo_redo_and_blocked_public_entry",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\ordinary_edit.cpp",
+          "line": 386,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:50Z",
+          "time": "0.079s",
+          "classname": "ordinary_edit"
+        },
+        {
+          "name": "animation_page_edits_scroll_and_banner_effects",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\ordinary_edit.cpp",
+          "line": 8235,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.2s",
+          "classname": "ordinary_edit"
+        },
+        {
+          "name": "animation_page_edits_the_selected_lines_effects_in_times_of_the_video",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\ordinary_edit.cpp",
+          "line": 8355,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.176s",
+          "classname": "ordinary_edit"
+        }
+      ]
+    },
+    {
+      "name": "animation_tags",
+      "tests": 1,
+      "failures": 0,
+      "disabled": 0,
+      "errors": 0,
+      "timestamp": "2026-12-11T10:46:51Z",
+      "time": "0s",
+      "testsuite": [
+        {
+          "name": "read_and_write_move_fade_transform_and_origin",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\ordinary_edit.cpp",
+          "line": 8150,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0s",
+          "classname": "animation_tags"
+        }
+      ]
+    },
+    {
+      "name": "lua_macro",
+      "tests": 29,
+      "failures": 0,
+      "disabled": 0,
+      "errors": 0,
+      "timestamp": "2026-12-11T10:46:51Z",
+      "time": "3.914s",
+      "testsuite": [
+        {
+          "name": "legacy_multiple_undo_points_produce_one_history_step_each",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 179,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.09s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_empty_undo_point_description_merges_into_next_step",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 214,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.031s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_read_only_macro_creates_no_history",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 232,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.027s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_replaced_lines_get_new_ids_and_untouched_lines_keep_theirs",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 248,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.031s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_returned_selection_and_active_row_are_installed_by_id",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 271,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.031s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_script_info_styles_and_extradata_round_trip_through_history",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 285,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "0.044s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_runtime_error_and_cancel_leave_text_and_history_unchanged",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 323,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:51Z",
+          "time": "2.004s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_stored_subtitle_object_is_rejected_on_later_runs",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 350,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.04s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_failed_or_cancelled_run_leaves_no_extradata_behind",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 371,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.052s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_comparison_session_rejects_the_whole_result_without_partial_write",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 387,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.018s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_validate_parse_karaoke_does_not_write_live_extradata",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 409,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.022s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_undo_point_before_first_script_info_edit_keeps_script_info",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 428,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.033s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_edit_during_run_makes_the_result_stale",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 464,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.032s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_comparison_started_during_run_rejects_publication",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 482,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.041s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_close_during_run_keeps_old_result_out_of_the_new_document",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 500,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.028s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_user_cancel_after_completion_discards_the_result",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 513,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.035s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_validate_does_not_reenter_the_lua_state_of_a_running_macro",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 533,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:53Z",
+          "time": "0.026s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_observer_exception_after_publication_keeps_model_and_history_consistent",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 550,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.03s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_one_commit_notification_for_a_multi_step_run",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 570,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.028s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_deleting_every_line_commits_a_default_line_and_undo_restores_all",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 581,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.028s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_rewritten_bound_lines_keep_their_binding_extradata_entry",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 608,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.033s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "legacy_macro_without_a_name_applies_changes_without_history",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 631,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.03s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_macro_result_survives_save_and_reopen",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 648,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.059s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_export_filter_changes_only_its_detached_copy",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 668,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.024s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "compatibility_bundled_autoload_scripts_load_and_strip_tags_runs",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 691,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.376s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "performance_phases_for_large_documents",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 727,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:54Z",
+          "time": "0.604s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_subtitle_methods_report_cpp_errors_as_lua_errors",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 791,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:55Z",
+          "time": "0.026s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_export_filter_and_macro_of_one_script_never_share_the_running_lua_state",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 815,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:55Z",
+          "time": "0.046s",
+          "classname": "lua_macro"
+        },
+        {
+          "name": "isolation_export_filter_host_helpers_read_a_host_snapshot",
+          "file": "O:\\Aegisub-Native\\tests\\tests\\lua_isolation.cpp",
+          "line": 855,
+          "status": "RUN",
+          "result": "COMPLETED",
+          "timestamp": "2026-12-11T10:46:55Z",
+          "time": "0.03s",
+          "classname": "lua_macro"
+        }
+      ]
+    }
+  ]
+}

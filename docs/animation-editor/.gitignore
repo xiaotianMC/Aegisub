@@ -1,0 +1,4 @@
+reference/*-runtime.js
+reference/.playwright-cli/
+reference/*.log
+reference/preview-server.pid

@@ -1,0 +1,77 @@
+{
+  "valid_sample_accepted": true,
+  "invalid_samples_rejected": 14,
+  "cases": [
+    {
+      "case": "seed_overflow",
+      "rejected": true,
+      "reason": "bad random seed"
+    },
+    {
+      "case": "stream_overflow",
+      "rejected": true,
+      "reason": "bad random stream"
+    },
+    {
+      "case": "unknown_property",
+      "rejected": true,
+      "reason": "unresolved property"
+    },
+    {
+      "case": "unknown_node",
+      "rejected": true,
+      "reason": "unresolved property"
+    },
+    {
+      "case": "unknown_layer",
+      "rejected": true,
+      "reason": "bad keyframe layer"
+    },
+    {
+      "case": "unknown_source",
+      "rejected": true,
+      "reason": "bad anchor source"
+    },
+    {
+      "case": "unknown_unit",
+      "rejected": true,
+      "reason": "bad anchor unit"
+    },
+    {
+      "case": "missing_primary",
+      "rejected": true,
+      "reason": "missing primary source"
+    },
+    {
+      "case": "bad_ownership",
+      "rejected": true,
+      "reason": "inconsistent output owner"
+    },
+    {
+      "case": "missing_ownership",
+      "rejected": true,
+      "reason": "incomplete ownership"
+    },
+    {
+      "case": "utf8_mid_character",
+      "rejected": true,
+      "reason": "'utf-8' codec can't decode byte 0xe6 in position 0: unexpected end of data"
+    },
+    {
+      "case": "nonfinite",
+      "rejected": true,
+      "reason": "nonfinite number"
+    },
+    {
+      "case": "reversed_time",
+      "rejected": true,
+      "reason": "invalid source time"
+    },
+    {
+      "case": "fractional_offset",
+      "rejected": true,
+      "reason": "bad time offset"
+    }
+  ],
+  "scope": "data-only candidate contract, not app roundtrip"
+}

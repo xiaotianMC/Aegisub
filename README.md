@@ -12,6 +12,8 @@ Use **Auto Timing → Refine timing at scene changes…** to preview adjustments
 
 ## Building Aegisub
 
+For the planned subtitle animation editor, see the [UI design handoff and interactive reference](docs/animation-editor/README.md). It describes the window's features, confirmed AE-style shared-track layout, interaction flows, and UI states, with implementation details in a separate technical appendix.
+
 ### Windows
 
 Prerequisites:

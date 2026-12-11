@@ -1,0 +1,229 @@
+{
+  "schema": "fx.animation.group",
+  "version": 1,
+  "group_uid": "a4215753-6434-47bd-9405-c34f93aa2f23",
+  "template": {
+    "id": "builtin.two-line-handoff",
+    "revision": 1,
+    "engine": "ass-tags-v1",
+    "base_snapshot": {
+      "structure": {
+        "mode": "fixed",
+        "sentence_count": 2,
+        "repeatable": {
+          "unit_sentence_count": 2,
+          "min_repeats": 1,
+          "max_repeats": null
+        }
+      },
+      "nodes": [
+        {
+          "node_id": "paragraph.handoff",
+          "kind": "paragraph",
+          "properties": [
+            {
+              "property_id": "handoff.overlap_ms",
+              "type": "integer",
+              "value": 100
+            },
+            {
+              "property_id": "handoff.opacity",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "value": 1
+            }
+          ]
+        },
+        {
+          "node_id": "sentence.fade",
+          "kind": "sentence",
+          "properties": [
+            {
+              "property_id": "fade.in_ms",
+              "type": "integer",
+              "value": 150
+            }
+          ]
+        },
+        {
+          "node_id": "layer.foreground",
+          "kind": "layer",
+          "properties": [
+            {
+              "property_id": "ass.layer",
+              "type": "integer",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "upgrade": {
+      "state": "pinned",
+      "target_revision": null,
+      "conflicts": []
+    }
+  },
+  "keyframes": [
+    {
+      "node_id": "paragraph.handoff",
+      "property_id": "handoff.opacity",
+      "layer_uid": "l1",
+      "time": {
+        "anchor": "source.start",
+        "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd",
+        "offset_ms": -100
+      },
+      "value": 1,
+      "easing": "linear"
+    },
+    {
+      "node_id": "paragraph.handoff",
+      "property_id": "handoff.opacity",
+      "layer_uid": "l1",
+      "time": {
+        "anchor": "source.start",
+        "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd",
+        "offset_ms": 100
+      },
+      "value": 0,
+      "easing": "linear"
+    }
+  ],
+  "units": [
+    {
+      "uid": "u1",
+      "kind": "word",
+      "span_utf8": [
+        0,
+        6
+      ],
+      "start_ms": 1003,
+      "end_ms": 2300,
+      "reading": "みらい",
+      "reading_spans": [
+        {
+          "span_utf8": [
+            0,
+            6
+          ],
+          "text": "みらい"
+        }
+      ],
+      "locks": [
+        "text",
+        "timing"
+      ],
+      "provenance": "manual",
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61"
+    },
+    {
+      "uid": "u2",
+      "kind": "grapheme",
+      "span_utf8": [
+        6,
+        9
+      ],
+      "start_ms": 2300,
+      "end_ms": 3007,
+      "reading": "",
+      "reading_spans": [],
+      "locks": [],
+      "provenance": "manual",
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61"
+    }
+  ],
+  "resources": [
+    {
+      "kind": "font",
+      "logical_name": "Noto Sans CJK JP",
+      "relative_path": "fonts/NotoSansCJKjp-Regular.otf",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "license": "OFL-1.1",
+      "required": true
+    }
+  ],
+  "random": {
+    "algorithm": "pcg32-v1",
+    "seed": "8745029181103472640",
+    "stream": "54"
+  },
+  "generation": {
+    "engine_version": "probe-1",
+    "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "output_uids": [
+      "da405629-ab76-454c-ad27-aea9d0468184",
+      "7a37fd80-1667-4a3f-9428-12f6d0742198"
+    ],
+    "state": "dirty"
+  },
+  "kind": "paragraph",
+  "sources": [
+    {
+      "text": "未来へ",
+      "start_ms": 1003,
+      "end_ms": 3007,
+      "style": "Default",
+      "actor": "",
+      "layer": 0,
+      "margins": [
+        0,
+        0,
+        0
+      ],
+      "effect": "",
+      "was_comment": false,
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61"
+    },
+    {
+      "text": "光の中で",
+      "start_ms": 3107,
+      "end_ms": 5203,
+      "style": "Default",
+      "actor": "",
+      "layer": 0,
+      "margins": [
+        0,
+        0,
+        0
+      ],
+      "effect": "",
+      "was_comment": false,
+      "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd"
+    }
+  ],
+  "primary_source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+  "instances": [
+    {
+      "instance_uid": "i1",
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+      "template_node_id": "sentence.fade",
+      "overrides": [
+        {
+          "node_id": "sentence.fade",
+          "property_id": "fade.in_ms",
+          "value": 200
+        }
+      ]
+    },
+    {
+      "instance_uid": "i2",
+      "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd",
+      "template_node_id": "sentence.fade",
+      "overrides": []
+    }
+  ],
+  "layers": [
+    {
+      "layer_uid": "l1",
+      "instance_uid": "i1",
+      "template_node_id": "layer.foreground"
+    },
+    {
+      "layer_uid": "l2",
+      "instance_uid": "i2",
+      "template_node_id": "layer.foreground"
+    }
+  ]
+}
