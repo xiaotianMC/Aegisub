@@ -242,7 +242,11 @@ void AssParser::ParseExtradataLine(std::string const &rawdata) {
 
 		// ensure next_extradata_id is always at least 1 more than the largest existing id
 		target->next_extradata_id = std::max(id+1, target->next_extradata_id);
-		target->Extradata.push_back(ExtradataEntry{id, std::move(key), std::move(value)});
+		// References are looked up by binary search. ASS data lines may arrive
+		// in any order, so maintain that invariant at the parser boundary.
+		auto pos = std::lower_bound(target->Extradata.begin(), target->Extradata.end(), id,
+			[](ExtradataEntry const& entry, uint32_t value) { return entry.id < value; });
+		target->Extradata.insert(pos, ExtradataEntry{id, std::move(key), std::move(value)});
 	}
 }
 

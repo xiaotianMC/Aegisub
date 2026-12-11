@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-11",
+  "platform": "Windows x64 / MSVC 19.51",
+  "scope": "S0 native storage probes using actual SubsController and ASS codec; no animation group operations implemented",
+  "build": "Changed ass_file.cpp and ass_parser.cpp compiled with cached application flags; linked editor and test executable against existing dependency objects",
+  "native_probes": {
+    "tests": 9,
+    "failures": 0,
+    "cases": [
+      {
+        "name": "native_save_reopen_preserves_all_payloads_and_source_output_rows",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "millisecond_source_snapshot_survives_centisecond_event_serialization",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "unknown_json_and_unrelated_metadata_are_preserved_opaquely",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "metadata_edit_undo_redo_and_save_use_real_history",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "comparison_blocks_save_and_metadata_changes",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "failed_save_preserves_filename_dirty_state_and_metadata",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "deleting_primary_source_loses_group_but_keeps_dangling_markers",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "export_keeps_baked_rows_but_drops_authoring_payloads",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "missing_reference_never_resolves_to_next_id_and_reference_order_is_independent",
+        "result": "COMPLETED"
+      }
+    ]
+  },
+  "related_regression": {
+    "filter": "*save*:*extradata*:*history*:*lua_isolation*:*animation_persistence*",
+    "tests": 67,
+    "failures": 0,
+    "disabled": 0,
+    "errors": 0,
+    "suites": [
+      "ordinary_edit",
+      "audio_edit",
+      "visual_edit",
+      "model_installation",
+      "document_lifecycle",
+      "workbench_window",
+      "lua_macro",
+      "workbench_storage",
+      "workbench_home",
+      "animation_persistence"
+    ],
+    "note": "Initial sandbox run: 62 passed, 5 workbench tests denied canonical directory access. Fresh isolated run outside sandbox: all 67 passed."
+  },
+  "contract_validation": {
+    "valid_sample_accepted": true,
+    "invalid_samples_rejected": 29
+  },
+  "unimplemented": [
+    "schema freeze",
+    "animation generation and disabling",
+    "copy identity remapping",
+    "primary-source deletion recovery",
+    "version migration",
+    "future-version read-only animation UI"
+  ],
+  "local_evidence": {
+    "native": "build/animation-persistence-tests/runs/isolated-db2eo195/animation-persistence-results.json",
+    "regression": "build/animation-persistence-tests/regression-unsandboxed/isolated-9i9x606c/animation-regression-results.json",
+    "build_script": "build/build-animation-persistence-tests.py",
+    "build_log": "build/animation-persistence-overlay-build.log"
+  },
+  "production_build": {
+    "result": "passed",
+    "executable": "build/preview/aegisub.exe",
+    "log": "build/animation-persistence-production-direct.log",
+    "method": "Incremental Ninja build using the existing Meson-generated graph and cached dependencies; 51 steps including both modified production objects and final editor link.",
+    "environment_workarounds": "Process-only _CL_=/Z7 avoids the MSVC C1902 PDB self-check failure; Git cmd directory first in PATH and preview-tools in PYTHONPATH. No user/global configuration changes."
+  }
+}

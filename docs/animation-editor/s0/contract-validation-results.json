@@ -1,7 +1,82 @@
 {
   "valid_sample_accepted": true,
-  "invalid_samples_rejected": 14,
+  "invalid_samples_rejected": 29,
   "cases": [
+    {
+      "case": "unknown_schema",
+      "rejected": true,
+      "reason": "unknown schema"
+    },
+    {
+      "case": "future_version",
+      "rejected": true,
+      "reason": "unsupported group version"
+    },
+    {
+      "case": "boolean_version",
+      "rejected": true,
+      "reason": "unsupported group version"
+    },
+    {
+      "case": "owner_version",
+      "rejected": true,
+      "reason": "unsupported owner version"
+    },
+    {
+      "case": "empty_source_time",
+      "rejected": true,
+      "reason": "invalid source time"
+    },
+    {
+      "case": "boolean_comment",
+      "rejected": true,
+      "reason": "invalid source metadata"
+    },
+    {
+      "case": "negative_margin",
+      "rejected": true,
+      "reason": "invalid source margins"
+    },
+    {
+      "case": "fractional_integer_override",
+      "rejected": true,
+      "reason": "bad property numeric type"
+    },
+    {
+      "case": "boolean_keyframe",
+      "rejected": true,
+      "reason": "bad property numeric type"
+    },
+    {
+      "case": "keyframe_out_of_range",
+      "rejected": true,
+      "reason": "property out of range"
+    },
+    {
+      "case": "resource_parent",
+      "rejected": true,
+      "reason": "unsafe resource path"
+    },
+    {
+      "case": "resource_absolute",
+      "rejected": true,
+      "reason": "unsafe resource path"
+    },
+    {
+      "case": "resource_drive",
+      "rejected": true,
+      "reason": "unsafe resource path"
+    },
+    {
+      "case": "resource_backslash",
+      "rejected": true,
+      "reason": "unsafe resource path"
+    },
+    {
+      "case": "resource_hash",
+      "rejected": true,
+      "reason": "invalid resource hash"
+    },
     {
       "case": "seed_overflow",
       "rejected": true,

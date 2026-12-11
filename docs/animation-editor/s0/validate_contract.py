@@ -21,6 +21,8 @@ def validate(g, owners):
         elif isinstance(v, list):
             for x in v: walk(x)
     walk(g)
+    require(g['schema'] == 'fx.animation.group', 'unknown schema')
+    require(type(g['version']) is int and g['version'] == 1, 'unsupported group version')
     def unique(rows, key):
         ids = [r[key] for r in rows]
         require(all(isinstance(x, str) and x for x in ids), 'empty identity')
@@ -31,7 +33,10 @@ def validate(g, owners):
     require(g['primary_source_uid'] in sources, 'missing primary source')
     for s in sources.values():
         uuid.UUID(s['source_uid'])
-        require(type(s['start_ms']) is int and type(s['end_ms']) is int and 0 <= s['start_ms'] <= s['end_ms'], 'invalid source time')
+        require(type(s['start_ms']) is int and type(s['end_ms']) is int and 0 <= s['start_ms'] < s['end_ms'], 'invalid source time')
+        require(all(isinstance(s[k], str) for k in ('text', 'style', 'actor', 'effect')), 'invalid source text field')
+        require(type(s['was_comment']) is bool and type(s['layer']) is int, 'invalid source metadata')
+        require(len(s['margins']) == 3 and all(type(x) is int and x >= 0 for x in s['margins']), 'invalid source margins')
     instances = unique(g['instances'], 'instance_uid')
     layers = unique(g['layers'], 'layer_uid')
     units = unique(g['units'], 'uid')
@@ -40,9 +45,15 @@ def validate(g, owners):
     def prop(node, name):
         require(node in props and name in props[node], 'unresolved property')
         return props[node][name]
+    def value(p, v):
+        require(p['type'] in ('integer', 'number'), 'unsupported property type')
+        require(type(v) is int if p['type'] == 'integer' else type(v) in (int, float), 'bad property numeric type')
+        require(p.get('minimum', -math.inf) <= v <= p.get('maximum', math.inf), 'property out of range')
+    for properties in props.values():
+        for p in properties.values(): value(p, p['value'])
     for i in instances.values():
         require(i['source_uid'] in sources and i['template_node_id'] in nodes, 'bad instance reference')
-        for o in i['overrides']: prop(o['node_id'], o['property_id'])
+        for o in i['overrides']: value(prop(o['node_id'], o['property_id']), o['value'])
     for l in layers.values():
         require(l['instance_uid'] in instances and l['template_node_id'] in nodes, 'bad layer reference')
     for u in units.values():
@@ -57,14 +68,19 @@ def validate(g, owners):
     for k in g['keyframes']:
         p = prop(k['node_id'], k['property_id'])
         require(k['layer_uid'] in layers, 'bad keyframe layer')
-        require(type(k['value']) in (int, float), 'bad keyframe numeric type')
-        require(p.get('minimum', -math.inf) <= k['value'] <= p.get('maximum', math.inf), 'property out of range')
+        value(p, k['value'])
         t = k['time']; require(t['source_uid'] in sources, 'bad anchor source')
         require(type(t['offset_ms']) is int, 'bad time offset')
         require(t['anchor'] in ('source.start','source.end','unit.start','unit.end'), 'bad anchor')
         if t['anchor'].startswith('unit.'):
             require(t.get('unit_uid') in units and units[t['unit_uid']]['source_uid'] == t['source_uid'], 'bad anchor unit')
     require(g['random']['algorithm'] == 'pcg32-v1', 'unknown random algorithm')
+    for r in g['resources']:
+        path = r['relative_path']
+        require(isinstance(path, str) and path and '\\' not in path and ':' not in path
+                and not path.startswith('/') and all(p not in ('', '.', '..') for p in path.split('/')), 'unsafe resource path')
+        require(isinstance(r['sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', r['sha256']), 'invalid resource hash')
+        require(type(r['required']) is bool, 'invalid resource requirement')
     for key, maximum in [('seed', 2**64-1), ('stream', 2**63-1)]:
         v = g['random'][key]
         require(isinstance(v,str) and re.fullmatch(r'0|[1-9][0-9]*',v) and int(v) <= maximum, 'bad random '+key)
@@ -73,6 +89,7 @@ def validate(g, owners):
     for x in out: uuid.UUID(x)
     require(len(owners) == len(out) and {o['output_uid'] for o in owners} == set(out), 'incomplete ownership')
     for o in owners:
+        require(type(o['version']) is int and o['version'] == 1, 'unsupported owner version')
         require(o['group_uid'] == g['group_uid'] and o['source_uid'] in sources and o['instance_uid'] in instances and o['layer_uid'] in layers, 'bad output owner')
         require(layers[o['layer_uid']]['instance_uid'] == o['instance_uid'] and instances[o['instance_uid']]['source_uid'] == o['source_uid'], 'inconsistent output owner')
 
@@ -86,6 +103,21 @@ if __name__ == '__main__':
             owners.append(json.loads(re.sub(r'#([0-9A-Fa-f]{2})',lambda m:chr(int(m[1],16)),raw)))
     validate(g,owners)
     mutations={
+        'unknown_schema': lambda d,o:d.update(schema='another.plugin'),
+        'future_version': lambda d,o:d.update(version=2),
+        'boolean_version': lambda d,o:d.update(version=True),
+        'owner_version': lambda d,o:o[0].update(version=2),
+        'empty_source_time': lambda d,o:d['sources'][0].update(end_ms=d['sources'][0]['start_ms']),
+        'boolean_comment': lambda d,o:d['sources'][0].update(was_comment=1),
+        'negative_margin': lambda d,o:d['sources'][0].update(margins=[-1,0,0]),
+        'fractional_integer_override': lambda d,o:d['instances'][0]['overrides'][0].update(value=1.5),
+        'boolean_keyframe': lambda d,o:d['keyframes'][0].update(value=True),
+        'keyframe_out_of_range': lambda d,o:d['keyframes'][0].update(value=2),
+        'resource_parent': lambda d,o:d['resources'][0].update(relative_path='../font.ttf'),
+        'resource_absolute': lambda d,o:d['resources'][0].update(relative_path='/font.ttf'),
+        'resource_drive': lambda d,o:d['resources'][0].update(relative_path='C:/font.ttf'),
+        'resource_backslash': lambda d,o:d['resources'][0].update(relative_path='fonts\\..\\font.ttf'),
+        'resource_hash': lambda d,o:d['resources'][0].update(sha256='missing'),
         'seed_overflow': lambda d,o:d['random'].update(seed=str(2**64)),
         'stream_overflow': lambda d,o:d['random'].update(stream=str(2**63)),
         'unknown_property': lambda d,o:d['keyframes'][0].update(property_id='missing'),

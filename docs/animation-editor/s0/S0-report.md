@@ -1,6 +1,6 @@
 # S0 evidence and proposed v1 contract
 
-Baseline: codex/compare-tab 73f63a4, 2026-12-11. No production source changed. All files here are ignored by existing build*/ rule. This is a proposal with existing-path validation, not implementation or player certification.
+Original investigation baseline: codex/compare-tab 73f63a4, 2026-12-11. That investigation changed no production source. The native persistence supplement below adds storage fixes and integration probes; files are now tracked under docs/animation-editor/s0. This remains a candidate contract, not animation-group implementation or player certification.
 
 ## Observed persistence
 
@@ -10,6 +10,29 @@ Baseline: codex/compare-tab 73f63a4, 2026-12-11. No production source changed. A
 - Proposed source treatment: preserve original full row fields in JSON; Comment source while animation enabled; generated Dialogue rows only are visible. Disabling restores was_comment; deleting/replacing outputs targets only matching group_uid + output_uid. Never remove all Effect=fx rows. Templater currently does so in automation/autoload/kara-templater.lua:62-65.
 - ASS serialization rounds to centiseconds; original 1003/3007 ms source must remain in JSON for exact restoration. The same limitation applies to output event boundaries; retain ms internally, report quantization on delivery.
 - Normal save/reopen, history, gating paths were exercised by cached ordinary-edit-tests; 33 passed, 0 failed in fresh tests/run_isolated.py root. regression-results.json is machine evidence. This confirms current support paths, not new animation group code.
+
+## 原生持久化补验（2026-12-11）
+
+新增 `tests/tests/animation_persistence.cpp`，接入 Meson 的 `ordinary editing integration`。探针通过真实 `SubsController::Load/Save/Undo/Redo` 与 ASS 编解码器处理现有跨句动画样本，输出留在隔离目录，不写用户配置或样本旁备份。结果见 `native-persistence-results.json`。
+
+本轮新增 9 项原生测试、67 项保存 / 附加数据 / 历史 / Lua 相关回归全部通过，29 个非法数据变体被拒绝。首次沙箱回归有 5 项工作台目录 `canonical` 权限失败，在正常权限的新隔离目录复跑全部通过。Windows `build/preview/aegisub.exe` 已完成增量编译链接；环境中 MSVC C1902 通过进程级 `_CL_=/Z7` 绕过，版本生成通过将 Git cmd 目录放在 PATH 首位后直接运行已有 Ninja 图完成，未修改全局配置。
+
+- 首轮实测发现：样本附加数据定义按 `0,2,1,3` 排列，解析器未排序，而读取 / 清理按有序 ID 二分查找，造成源行 / 输出标记错配，保存重开报 `Missing candidate extradata reference`。修复解析入口维护 ID 顺序，并让查找必须精确匹配 ID；引用列表顺序不再影响查找。
+- 覆盖：连续保存重开、原始毫秒 JSON、未知未来版本和无关附加数据原样保留、元数据撤销重做、比较时拒绝写入 / 保存、保存失败不改状态、烘焙导出以及缺失 ID 不误指向相邻记录。
+- 删除主源行再保存，会清除失去引用的组 JSON，而其余源行 / 输出所有权标记仍在；撤销可恢复。这是已确认的恢复需求，尚无动画组自动恢复功能。
+- 普通 ASS 事件会按厘秒量化，1003/3007 ms 的精确原始值仅在 JSON 中保留；该测试未实现禁用动画后的毫秒恢复。
+- 现有存储层可原样保留未知版本；“未来版本只读”仍需动画模型实施。导出保留烘焙行并移除创作元数据，不能当作可继续编辑的工程文件。
+- Python 候选验证扩充至 29 个非法变体，增加版本、源行字段、参数整数 / 布尔类型、资源路径与哈希检查；仍不是完整 schema 验证器。
+
+复跑（已配置 `-Dtests=true` 的构建目录）：
+
+```powershell
+meson compile -C <build-dir> ordinary-edit-tests
+python tests/run_isolated.py <build-dir>/ordinary-edit-tests.exe --output-root <build-dir>/animation-data --gtest_filter=animation_persistence.* --gtest_output=json:animation-persistence-results.json
+python docs/animation-editor/s0/validate_contract.py
+```
+
+本轮是 S0 的真实存储补验及底层修复，**不冻结 v1**。后续仍需明确 schema、源行无关附加数据的快照结构，并在原生组操作中验证禁用恢复、完整复制重映射、删主源恢复和失败迁移。项目为桌面 C++ 应用；本轮未新增移动端存储，也未验证其他操作系统。
 
 ## Reuse boundaries
 
