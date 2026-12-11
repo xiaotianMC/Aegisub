@@ -2,7 +2,26 @@ async page=>{
   const checks=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
   const ok=(v,n)=>{if(!v)throw Error(n);checks.push(n)};
   const clip=i=>page.locator('.ae-subtitle-clip[data-subtitle="'+i+'"]');
-  await page.setViewportSize({width:1920,height:1040});await page.reload();await clip(0).waitFor();
+  await page.setViewportSize({width:1916,height:1000});await page.reload();await clip(0).waitFor();
+  const reference=await page.evaluate(()=>{
+    const timeline=document.querySelector('.timeline').getBoundingClientRect(),label=document.querySelector('.ae-subtitle-row .track-label').getBoundingClientRect(),footer=document.querySelector('.timeline-footer').getBoundingClientRect();
+    return {width:timeline.width,height:timeline.height,divider:label.right-timeline.left,firstRow:label.top-timeline.top,footer:footer.top-timeline.top,font:getComputedStyle(document.querySelector('.ae-subtitle-copy b')).fontSize};
+  });
+  ok(reference.width===1916&&reference.height===343,'AE reference timeline 1916 by 343');
+  ok(reference.divider===532,'AE reference property divider at 532px');
+  ok(reference.firstRow===84,'AE reference first layer begins at 84px');
+  ok(reference.footer===327,'AE reference footer begins at 327px');
+  ok(reference.font==='11px','AE reference 11px layer label font');
+  ok(!await page.locator('#positionX').isVisible()&&!await page.locator('#opacity').isVisible(),'duplicate inspector transform controls removed');
+  ok(!await page.locator('[data-inspector="keyframes"]').isVisible(),'duplicate inspector keyframe entry removed');
+  ok(await page.locator('#strength').isVisible()&&await page.locator('#durationIn').isVisible(),'preset-specific controls retained');
+  await page.locator('#advancedControls>summary').click();
+  ok(await page.locator('#seed').isVisible()&&await page.locator('#offset').isVisible(),'random and offset controls retained');
+  await page.locator('#advancedControls>summary').click();
+  await clip(0).click();await page.locator('#timelineBody').evaluate(e=>e.scrollTop=0);
+  await page.locator('.timeline').screenshot({path:'fx-animation-editor-ae-timeline.png',scale:'css'});
+  await clip(0).click();
+  await page.setViewportSize({width:1920,height:1040});
   const algorithm=await page.evaluate(()=>{
     const pack=window.fxReference.packTracks;
     const touching=JSON.stringify(pack([{start:2,end:3},{start:0,end:1},{start:1,end:2}]))==='[[1,2,0]]';
@@ -21,14 +40,16 @@ async page=>{
   ok(await page.locator('.ae-subtitle-lane').count()===1,'three sequential subtitles share one track');
   ok(await page.locator('.ae-subtitle-lane .ae-subtitle-clip').count()===3,'all subtitle blocks in shared track');
   ok(await page.locator('.ae-subtitle-clip[aria-expanded="true"]').count()===0,'blocks initially collapsed');
-  ok(await page.locator('.ae-subtitle-row .track-label').first().evaluate(e=>e.getBoundingClientRect().height)===23,'subtitle track uses normal 23px row height');
-  ok(await page.locator('.ae-subtitle-clip').first().evaluate(e=>e.getBoundingClientRect().height)===17,'subtitle clip matches ordinary layer bar height');
+  ok(await page.locator('.ae-subtitle-row .track-label').first().evaluate(e=>e.getBoundingClientRect().height)===20,'subtitle track matches 20px AE row height');
+  ok(await page.locator('.ae-subtitle-clip').first().evaluate(e=>e.getBoundingClientRect().height)===16,'subtitle clip matches 16px AE layer bar');
+  ok(await page.locator('#aeEffectsPanel .filter').first().evaluate(e=>getComputedStyle(e).borderRadius==='0px'),'preset categories keep flat folder style');
   ok(await page.locator('.ae-workspaces [data-ae-workspace="graph"]').count()===0,'no top workspace curve entry');
   ok(await page.locator('.ae-track-tools #aeGraphButton').count()===1,'graph button in timeline property toolbar');
   await page.getByRole('button',{name:'预览视图',exact:true}).click();
   ok(await page.locator('#aeEffectsPanel').getAttribute('data-preset-view')==='preview','preset preview mode selected');
   ok(await page.locator('#presetGrid .thumb:visible').count()===12,'preview shows preset thumbnails');
   ok(await page.locator('#presetGrid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length===2),'preview uses two columns');
+  ok(await page.locator('#presetGrid .thumb span').first().evaluate(e=>getComputedStyle(e).animationName==='none'),'preset previews have no decorative hover animation');
   await page.screenshot({path:'fx-animation-editor-ae-presets-preview.png',scale:'css'});
   await page.locator('#presetSearch').fill('波浪');
   ok(await page.locator('#presetGrid .preset').count()===1,'search works in preview mode');
@@ -79,7 +100,7 @@ async page=>{
     await page.setViewportSize({width,height:width===390?844:1000});
     ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no page overflow '+width);
     const dock=await page.locator('#aeGraphButton').boundingBox(),label=await page.locator('.ae-subtitle-row .track-label').first().boundingBox();
-    ok(dock.x>=label.x&&Math.abs(label.x+label.width-dock.x-dock.width)<15,'graph button aligned with property area boundary '+width);
+    ok(dock.x>=label.x&&Math.abs(label.x+label.width-dock.x-dock.width)<=18,'graph button aligned with property area boundary '+width);
   }
   await page.setViewportSize({width:1920,height:1040});await page.reload();await page.screenshot({path:'fx-animation-editor-ae-tracks.png',scale:'css'});
   await clip(0).click();await page.locator('#timelineBody').evaluate(e=>e.scrollTop=0);await page.screenshot({path:'fx-animation-editor-ae-tracks-expanded.png',scale:'css'});
