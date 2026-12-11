@@ -5974,8 +5974,8 @@ TEST_F(ordinary_edit, save_cleans_only_independent_copy_and_keeps_ass_format_pre
     std::ifstream saved(path.string(),std::ios::binary);
     std::string output((std::istreambuf_iterator<char>(saved)),{});
     EXPECT_NE(std::string::npos,output.find(" 中 文 {\\i1} "));
-    // The existing ASS reader trims line-end space; ASS time serialization rounds to centiseconds.
-    EXPECT_EQ(" 中 文 {\\i1}",reopened.Events.front().Text.get());EXPECT_TRUE(reopened.Events.front().Comment);
+    // ASS event text preserves trailing spaces; ASS time serialization rounds to centiseconds.
+    EXPECT_EQ(" 中 文 {\\i1} ",reopened.Events.front().Text.get());EXPECT_TRUE(reopened.Events.front().Comment);
     EXPECT_EQ(1000,reopened.Events.front().Start.GetMilliseconds());EXPECT_EQ(2350,reopened.Events.front().End.GetMilliseconds());
     EXPECT_EQ(1001,LiveRead(*c).Events.front().Start.GetMilliseconds());EXPECT_EQ(2345,LiveRead(*c).Events.front().End.GetMilliseconds());
     ASSERT_EQ(1u,reopened.Extradata.size());EXPECT_EQ("aegisub.enhanced.subtitle-binding",reopened.Extradata.front().key);

@@ -30,17 +30,28 @@
 #include <libaegisub/ass/string_codec.h>
 #include <libaegisub/ass/uuencode.h>
 #include <libaegisub/fs.h>
+#include <boost/algorithm/string/trim.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 
 DEFINE_EXCEPTION(AssParseError, SubtitleFormatParseError);
 
 void AssSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const&, const char *encoding, SubtitleReadOptions const& options) const {
 	int version = !agi::fs::HasExtension(filename, "ssa");
 
-	TextFileReader file(filename, encoding, !options.preserve_whitespace);
+	TextFileReader file(filename, encoding, false);
 	AssParser parser(target, version);
+	bool events=false;
 	while (file.HasMoreLines()) {
 		options.CheckCancelled();
-		parser.AddLine(file.ReadLineFromFile());
+		auto line=file.ReadLineFromFile();
+		if (!options.preserve_whitespace) {
+			boost::trim_left(line);
+			// Event text may end in meaningful spaces. Keep them while retaining
+			// the usual trimming for headers, metadata and attachment data.
+			if (!events || (!line.starts_with("Dialogue:") && !line.starts_with("Comment:"))) boost::trim_right(line);
+			if (!line.empty() && line.front()=='[' && line.back()==']') events=boost::iequals(line,"[events]");
+		}
+		parser.AddLine(line);
 	}
 }
 

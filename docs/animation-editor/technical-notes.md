@@ -1,6 +1,6 @@
 # 字幕动画编辑器：技术附录与实现边界
 
-更新日期：2026-12-12。原始源码调查基线：`codex/compare-tab` / `73f63a4`；原生动画组操作的本轮源码哈希与验收记录见 [group-operation-results.json](s0/group-operation-results.json)。
+更新日期：2026-12-12。原始源码调查基线：`codex/compare-tab` / `73f63a4`；原生组操作证据见 [group-operation-results.json](s0/group-operation-results.json)，基础预设闭环的源码哈希与最新验收见 [basic-fade-results.json](s0/basic-fade-results.json)。
 
 本文是 [UI 设计交接](README.md) 的技术附录，说明参考页结构、原生复用入口、保存格式候选和测试边界。UI 设计者先读主文档，需要接代码或核对实现限制时再查本文。
 
@@ -15,7 +15,7 @@
 | 原生已有能力 | 已有生产代码，边界见第 6 节 | 优先复用，不另造字幕、撤销、音视频和脚本基础设施 |
 | 新窗口 HTML | 已有可交互参考页，AE 风格、按时间重叠自动分轨 | 用于评审布局和交互，不是原生实现 |
 | S0 技术调查 | 完成源码调查、候选格式样本、数据验证及原生存储探针 | 用于设计原生模型；格式尚未冻结，见 S0 报告的原生持久化补验 |
-| 新动画组原生实现 | 已实现 v1 → v2 迁移、禁用恢复和整组身份重映射 | [操作说明](group-operations.md)；完整模板库、生成器、原生窗口和兼容验收仍待开发 |
+| 新动画组原生实现 | 已实现迁移、禁用、复制及一个基础预设的生成 / 重生成 / 重新启用 | [动画组操作](group-operations.md)、[基础预设闭环](basic-fade-preset.md)；完整模板库、原生窗口和兼容验收仍待开发 |
 
 本轮 HTML 设计没有改动原生业务代码。源码基线中已有的切镜时间微调是另一项工作，见[切镜微调说明](../scene-refinement.md)。旧的“按画面切换生成时间轴”“检测画面切换”“吸附到附近的画面切换”入口已经移除，不要因动画窗口开发重新加回；相关底层算法仍可能被其他功能复用。
 
@@ -154,7 +154,7 @@ npx.cmd --offline --package @playwright/cli playwright-cli -s=fx-handoff run-cod
 | --- | --- | --- |
 | 原生动画属性 | [animation_page](../../src/animation_page.cpp)、[animation_tags](../../src/animation_tags.h)、[style_panel](../../src/style_panel.cpp) | 已有局部时间轴、属性写入及选择联动；支持 `\move`、`\fad` / `\fade`、`\org`、位置及首覆盖块 `\t`；不是通用 ASS AST |
 | 写入和撤销 | [subtitle_project_access](../../src/subtitle_project_access.h)、AnimationPage 的 `Write()` / `WriteEffect()` | 复用快照、修订检查、门禁、事务与提交；比较会话期间拒绝不安全修改，禁止绕过访问层获取 live AssFile 可变指针 |
-| ASS 保存 | [ass_file](../../src/ass_file.cpp)、[ass_dialogue](../../src/ass_dialogue.cpp)、[subtitle_format_ass](../../src/subtitle_format_ass.cpp) | 已有附加数据与普通保存路径；需新增动画组所有权、持久 ID 和恢复事务 |
+| ASS 保存 | [ass_file](../../src/ass_file.cpp)、[ass_dialogue](../../src/ass_dialogue.cpp)、[subtitle_format_ass](../../src/subtitle_format_ass.cpp) | 已有附加数据与普通保存路径；动画组已加入所有权、持久身份和恢复事务，继续复用 |
 | 歌词与字词 | [audio_karaoke](../../src/audio_karaoke.cpp)、[audio_timing_karaoke](../../src/audio_timing_karaoke.cpp)、[ass_karaoke](../../src/ass_karaoke.cpp) | 复用音节边界编辑、波形交互及解析，不另造音频时间编辑器 |
 | 自动听写 | [speech_transcribe](../../src/speech_transcribe.cpp)、[transcribe_local](../../src/transcribe_local.cpp)、[speech_lines](../../src/speech_lines.cpp)、[transcribe_models](../../src/transcribe_models.cpp) | 复用模型、时间戳、词结果及音频路径；Whisper 不等于可靠歌曲强制对齐或音素 / 注音推导 |
 | 人声及切镜 | [scene_refine](../../src/scene_refine.cpp)、[dialog_scene_refine](../../src/dialog_scene_refine.cpp) | 可参考局部分析、取消、缓存和陈旧结果拒绝；VAD 不是歌词字边界 |
@@ -192,7 +192,7 @@ npx.cmd --offline --package @playwright/cli playwright-cli -s=fx-handoff run-cod
 
 整组复制必须重映射完整身份和引用。不完整片段保持为普通内容或待修复状态。字体 / 资源缺失时保留已烘焙结果和原数据，阻止不可靠的重生成。
 
-现已有原生 v1 → v2 显式迁移、禁用恢复和整组复制，详见[动画组操作说明](group-operations.md)。v2 增加启用 / 禁用状态及各源行的无关附加数据快照；未来版本拒绝组操作。完整参数 schema 仍未冻结，生成和重新启用尚未实施。
+现已有原生 v1 → v2 显式迁移、禁用恢复和整组复制，详见[动画组操作说明](group-operations.md)。v2 增加启用 / 禁用状态及各源行的无关附加数据快照；未来版本拒绝组操作。[基础淡入淡出预设](basic-fade-preset.md) 已补生成、重生成和重新启用；完整参数 schema 仍未冻结。
 
 数据验证器不测试原生保存：
 
@@ -209,7 +209,7 @@ S0 报告中的工具不可用、PR 查询失败和 PATH 未发现播放器等�
 | 阶段 | 实施内容 | 完成标准 |
 | --- | --- | --- |
 | S0 补齐并冻结 | 已补保存重开、禁用恢复、复制身份及 v1 → v2 迁移验证；后续明确完整 schema 与删主源恢复 | 新组保存重开、禁用恢复、复制身份、删主源、迁移失败有证据；样本通过不等于格式冻结 |
-| S1 原生最小闭环 | 一个结构化基础预设、组模型、生成 / 重生成 / 禁用 / 撤销 | 源文无损恢复，不累积重复输出；一次操作一次撤销；取消 / 失败 / 过期不污染文档 |
+| S1 原生最小闭环 | 已加入结构化淡入淡出预设、组模型、生成 / 重生成 / 禁用 / 重新启用 / 撤销 | 源文无损恢复，不累积重复输出；一次操作一次撤销；取消 / 失败 / 过期不污染文档；见本阶段证据 |
 | S2 窗口与轨道 | 最新布局、真实字幕分轨、选择展开、时间码联动 | 连续 / 重叠 / 同时开始 / 嵌套 / 首尾相接正确；参数不串；UI 轨道与 ASS Layer 分离 |
 | S3 参数与关键帧 | 参数绑定、缓动、关键帧增删拖动、路径、整套偏移 | 拖动 / 输入 / 重开一致；帧吸附用工程时间码；越界动画占用范围有定义和测试 |
 | S4 歌词与段落 | 波形 / 字词复用、对齐建议、注音、锁字 / 句 / 段、跨句模板 | 中日英、长音、快唱和手动修正可保存；重对齐不覆盖锁定字段；低置信可回退人工 |
@@ -235,6 +235,7 @@ S0 报告中的工具不可用、PR 查询失败和 PATH 未发现播放器等�
 | 分轨算法，已含于 78 项 | 相接、嵌套、同时开始、100 组随机样本 | 无同轨时间冲突且轨道数等于最大同时占用数，不含画面碰撞判断 |
 | [S0 数据验证](s0/contract-validation-results.json) | v1 / v2 及禁用样本通过，34 个非法变体拒绝 | 候选版本、状态、快照、引用、所有权、参数类型、时间、资源路径 / 哈希、随机范围和 UTF-8 码点边界；不是完整 schema 或 grapheme 分割 |
 | [原生动画组操作](s0/group-operation-results.json) | 24 项动画测试、89 项相关回归、21 项禁止访问编译检查通过；Windows 链接完成 | 真实迁移 / 禁用 / 复制及重开、撤销、取消、过期、损坏引用、未来版本、命令和普通粘贴；不证明动画生成和主源删除恢复 |
+| [基础淡入淡出闭环](s0/basic-fade-results.json) | 31 项动画测试、136 项相关回归通过；Windows 构建和实际 FFmpeg/libass 渲染通过 | 生成 / 重生成 / 禁用 / 重新启用、身份、撤销、精确毫秒、尾随空格、短行、复制独立性、取消和冲突；外部渲染仅认证所测样本与引擎 |
 | [S0 原生持久化](s0/native-persistence-results.json) | 新增 9 项、相关回归 67 项通过；Windows 程序链接完成 | 动画样本经过真实 SubsController 保存、重开和历史；覆盖未知 JSON 保留、失败 / 门禁、导出及删主源行为。不证明动画生成、禁用恢复、复制重映射或迁移 |
 | [S0 旧路径回归](s0/regression-results.json) | 33 项通过 | 缓存程序验证既有保存 / 历史 / 标签 / Lua 路径，程序可能早于核对 HEAD，不是新动画组测试 |
 
@@ -272,5 +273,5 @@ powershell -ExecutionPolicy Bypass -File build/preview-build.ps1 -Compile
 1. 阅读第 1、2、5 节，确认 **AE 风格 + 无项目栏目 + 按时间重叠共享轨道**。
 2. 打开最新版 HTML，试连续 / 重叠示例，展开、改参数、切曲线，并运行当前检查。
 3. 阅读复用入口和 S0 报告，再设计原生新增模块。
-4. 复用已实现的保存 / 迁移 / 禁用 / 整组复制，下一步在 S1 补一个结构化预设的生成、重生成与启用闭环；不要从大量复杂预设或在线市场起步。
+4. 复用已实现的存储及基础预设闭环，下一阶段接入 S2 原生窗口、真实字幕轨道与选择联动；不要从大量复杂预设或在线市场起步。
 5. 每阶段更新本文的状态、证据、接口决定和未解问题，让下一位不必重翻整段聊天。

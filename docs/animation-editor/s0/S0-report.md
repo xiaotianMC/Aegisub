@@ -38,6 +38,8 @@ python docs/animation-editor/s0/validate_contract.py
 
 在上述持久化补验之后，已实现原生 v1 → v2 显式迁移、禁用恢复、整组复制身份重映射，以及取消 / 过期 / 损坏 / 未来版本的拒绝验证。v2 明确源行无关附加数据快照；禁用后重开可恢复仍与序列化事件匹配的原始毫秒精度。使用方式和剩余边界见[动画组操作说明](../group-operations.md)，当前验收证据见 [group-operation-results.json](group-operation-results.json)。此前段落与 `native-persistence-results.json` 记录的是前一阶段，不应作为当前功能缺失清单。
 
+此后新增了 [builtin.fade 原生最小闭环](../basic-fade-preset.md)：普通 Dialogue 生成独立组、重生成、禁用和重新启用，固定模板快照及真实输入哈希；相应补齐毫秒精度和 ASS 事件尾随空格的保存重开行为。该阶段的测试及实际 FFmpeg/libass 渲染证据见 [basic-fade-results.json](basic-fade-results.json)。
+
 ## Reuse boundaries
 
 | Existing component | Reuse | Missing scope |

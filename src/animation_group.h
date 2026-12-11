@@ -9,7 +9,8 @@ class AssDialogue;
 namespace agi { struct Context; }
 
 namespace animation_group {
-enum class Operation { Migrate, Disable, Duplicate };
+enum class Operation { Migrate, Disable, Duplicate, Generate, Regenerate, Enable };
+struct FadeParameters { int in_ms = 200, out_ms = 200; };
 // A detached, cancellable result. Publication checks the original revision again.
 // Reuses the existing native transaction publisher; no Lua code is executed.
 struct Plan {
@@ -24,10 +25,10 @@ std::string GroupForRow(AssFile const&, AssDialogue const&);
 // file-local animation metadata IDs when pasting it in another document.
 void StripForPlainCopy(AssFile const&, AssDialogue&);
 void Validate(AssFile const&, std::string const& group);
-// Called on a detached loaded ASS: restores precision only when the serialized
-// times still match the disabled snapshot; never rewrites external timing edits.
+// Called on a detached loaded ASS: restores precision for disabled sources and
+// enabled builtin.fade sources only when serialized times match the snapshot.
 void RestoreDisabledTiming(AssFile&);
-Plan Prepare(agi::Context*, Operation, std::set<int> const& rows);
+Plan Prepare(agi::Context*, Operation, std::set<int> const& rows, FadeParameters = {});
 void Publish(agi::Context*, Plan&&);
 void ApplySelected(agi::Context*, Operation);
 }

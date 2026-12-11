@@ -1503,6 +1503,38 @@ struct animation_group_migrate final : public validate_animation_group {
     STR_HELP("Validate and migrate the selected animation groups to storage version 2")
     void operator()(agi::Context* c) override { animation_group::ApplySelected(c,animation_group::Operation::Migrate); }
 };
+struct animation_preset_fade final : public validate_sel_nonempty {
+    CMD_NAME("animation/preset/fade")
+    STR_MENU("Apply Fade Preset")
+    STR_DISP("Apply Fade Preset")
+    STR_HELP("Create an editable fade animation group for each selected Dialogue subtitle")
+    bool Validate(const agi::Context* c) override {
+        if(!validate_sel_nonempty::Validate(c)) return false;
+        auto const& file=c->subtitleAccess->Read();
+        for(auto row:c->selectionController->ReadSelectedSet()) {
+            auto extras=file.GetExtradata(row->ExtradataIds);
+            if(row->Comment || std::any_of(extras.begin(),extras.end(),[](auto const& e) {
+                return e.key=="fx.animation.group" || e.key=="fx.animation.source" || e.key=="fx.animation.output";
+            })) return false;
+        }
+        return true;
+    }
+    void operator()(agi::Context* c) override { animation_group::ApplySelected(c,animation_group::Operation::Generate); }
+};
+struct animation_group_regenerate final : public validate_animation_group {
+    CMD_NAME("animation/group/regenerate")
+    STR_MENU("Regenerate Animation Group")
+    STR_DISP("Regenerate Animation Group")
+    STR_HELP("Regenerate output from a supported pinned builtin animation preset")
+    void operator()(agi::Context* c) override { animation_group::ApplySelected(c,animation_group::Operation::Regenerate); }
+};
+struct animation_group_enable final : public validate_animation_group {
+    CMD_NAME("animation/group/enable")
+    STR_MENU("Enable Animation Group")
+    STR_DISP("Enable Animation Group")
+    STR_HELP("Enable a disabled supported builtin animation group and regenerate its output")
+    void operator()(agi::Context* c) override { animation_group::ApplySelected(c,animation_group::Operation::Enable); }
+};
 
 struct edit_revert final : public Command {
 	CMD_NAME("edit/revert")
@@ -1639,6 +1671,9 @@ namespace cmd {
 		reg(std::make_unique<edit_unbind_subtitles>());
         reg(std::make_unique<animation_group_disable>());
         reg(std::make_unique<animation_group_migrate>());
+        reg(std::make_unique<animation_preset_fade>());
+        reg(std::make_unique<animation_group_regenerate>());
+        reg(std::make_unique<animation_group_enable>());
 		reg(std::make_unique<edit_line_reverse_move>());
 		reg(std::make_unique<edit_insert_original>());
 		reg(std::make_unique<edit_clear>());

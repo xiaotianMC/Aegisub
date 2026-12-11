@@ -1,0 +1,295 @@
+{
+  "date": "2026-12-12",
+  "base_commit": "de6c72bed8d282a8d918b531159a0b0ec7cfacec",
+  "delegation": {
+    "coding_model": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "integration_review_build_and_acceptance": "parent agent"
+  },
+  "implemented": [
+    "builtin.fade revision 1, pinned template and engine builtin.fade/1",
+    "one independent animation group per selected Dialogue",
+    "Generate, Regenerate and Enable native commands using existing atomic publisher",
+    "stable output identity on regeneration and new output identity on re-enable",
+    "real input SHA256 and ready state after generation",
+    "precise millisecond restoration after save/reopen for enabled builtin source rows",
+    "ASS Dialogue and Comment text trailing whitespace preserved"
+  ],
+  "parameters": {
+    "default_in_ms": 200,
+    "default_out_ms": 200,
+    "integer_range_ms": [
+      0,
+      600000
+    ],
+    "short_lines": "proportional reduction to exact native source duration",
+    "regenerate_and_enable": "reuse stored template parameters"
+  },
+  "native_tests": {
+    "tests": 31,
+    "failures": 0,
+    "new_cases": 7,
+    "cases": [
+      {
+        "name": "native_save_reopen_preserves_all_payloads_and_source_output_rows",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "millisecond_source_snapshot_survives_centisecond_event_serialization",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "unknown_json_and_unrelated_metadata_are_preserved_opaquely",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "metadata_edit_undo_redo_and_save_use_real_history",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "comparison_blocks_save_and_metadata_changes",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "failed_save_preserves_filename_dirty_state_and_metadata",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "deleting_primary_source_loses_group_but_keeps_dangling_markers",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "export_keeps_baked_rows_but_drops_authoring_payloads",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "missing_reference_never_resolves_to_next_id_and_reference_order_is_independent",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "explicit_migration_is_atomic_preserves_extensions_and_is_idempotent",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "disabling_restores_source_fields_metadata_and_precise_times_after_reopen",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "complete_copy_remaps_all_identities_but_preserves_template_seed_text_and_original",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "copying_disabled_group_preserves_restoration_and_rejects_partial_selection",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "future_version_is_preserved_and_all_group_operations_refuse_it",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "malformed_migrations_never_change_rows_metadata_or_history",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "abandoned_and_stale_plans_leave_no_partial_results",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "damaged_group_ownership_refuses_restoration_and_copying",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "metadata_conflict_is_not_overwritten_when_disabling",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "native_commands_migrate_duplicate_and_disable_with_one_undo_each",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "plain_paste_never_aliases_original_group_and_comparison_blocks_group_commands",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "externally_changed_disabled_times_are_preserved_on_load",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "duplicate_identity_and_conflicting_output_owner_fail_without_any_write",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "marker_extensions_survive_migration_copy_and_disable",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "local_identity_domains_remap_independently_even_when_strings_overlap",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "builtin_fade_native_lifecycle_persists_regenerates_restores_and_enables",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "builtin_fade_short_lines_replace_existing_fades_and_keep_exact_duration",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "builtin_fade_multiple_sources_are_separate_groups_and_mixed_selections_are_rejected",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "ass_event_text_keeps_trailing_spaces_with_optional_default_indentation",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "builtin_fade_copy_groups_regenerate_and_enable_independently",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "builtin_fade_cancel_stale_parameters_comments_and_comparison_are_atomic",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "builtin_fade_unknown_template_parameters_and_source_edits_never_overwrite_data",
+        "result": "COMPLETED"
+      }
+    ]
+  },
+  "related_regression": {
+    "tests": 136,
+    "failures": 0,
+    "errors": 0,
+    "disabled": 0,
+    "suites": [
+      "ordinary_edit",
+      "script_text",
+      "audio_edit",
+      "visual_edit",
+      "speech_lines",
+      "transcribe_local",
+      "selection_ui",
+      "model_installation",
+      "document_lifecycle",
+      "animation_tags",
+      "workbench_window",
+      "lua_macro",
+      "workbench_storage",
+      "workbench_home",
+      "workbench_release",
+      "animation_persistence"
+    ],
+    "filter": "*save*:*extradata*:*history*:*lua_isolation*:*duplicate*:*paste*:*split*:*animation_persistence*:*compar*:*subtitle*load*:*all_migrated_command_operators*:*animation_tags*",
+    "scope": "real native operations, persistence, comparison, clipboard, history and ASS reading; run in a fresh isolated directory outside sandbox"
+  },
+  "regression_resolution": "Initial broad run: 135/136 passed. The only failure asserted the old trailing-space loss. Updated that assertion to require lossless event text and retained every other save/precision assertion; final fresh run: all 136 passed.",
+  "render": {
+    "result": "passed",
+    "input": "build/basic-fade-tests/native/isolated-3ilrq6fm/builtin-fade-generated.ass",
+    "input_sha256": "ea7cfe6e498c650ef001b40940b87664f306cc1afc485d253e87fd4de81e7790",
+    "engine": "FFmpeg subtitles filter / libass",
+    "ffmpeg_version": "ffmpeg version N-125069-g491e0d1cfb-20260616 Copyright (c) 2000-2026 the FFmpeg developers",
+    "libass_log": [
+      "[Parsed_subtitles_1 @ 000002002a044300] libass API version: 0x1704000",
+      "[Parsed_subtitles_1 @ 000002002a044300] libass source: meson, commit: c425f6d7ec9ca7e5dfa3f8bbed29a6ddbf39a596",
+      "[Parsed_subtitles_1 @ 000002002a044300] Using font provider directwrite (with GDI)",
+      "[Parsed_subtitles_1 @ 000002002c305e80] libass API version: 0x1704000",
+      "[Parsed_subtitles_1 @ 000002002c305e80] libass source: meson, commit: c425f6d7ec9ca7e5dfa3f8bbed29a6ddbf39a596",
+      "[Parsed_subtitles_1 @ 000002002c305e80] Using font provider directwrite (with GDI)",
+      "[Parsed_subtitles_1 @ 000002002c305e80] fontselect: (Arial, 400, 0) -> ArialMT, 0, ArialMT"
+    ],
+    "resolution": [
+      1920,
+      1080
+    ],
+    "fps": 100,
+    "samples": [
+      {
+        "time_ms": 950,
+        "rgb_energy": 0,
+        "relative_to_peak": 0.0
+      },
+      {
+        "time_ms": 1000,
+        "rgb_energy": 0,
+        "relative_to_peak": 0.0
+      },
+      {
+        "time_ms": 1050,
+        "rgb_energy": 735429,
+        "relative_to_peak": 0.2495
+      },
+      {
+        "time_ms": 1100,
+        "rgb_energy": 1477026,
+        "relative_to_peak": 0.501
+      },
+      {
+        "time_ms": 1400,
+        "rgb_energy": 2948016,
+        "relative_to_peak": 1.0
+      },
+      {
+        "time_ms": 2910,
+        "rgb_energy": 1477026,
+        "relative_to_peak": 0.501
+      },
+      {
+        "time_ms": 2960,
+        "rgb_energy": 735429,
+        "relative_to_peak": 0.2495
+      },
+      {
+        "time_ms": 3020,
+        "rgb_energy": 0,
+        "relative_to_peak": 0.0
+      }
+    ],
+    "checks": [
+      "blank before subtitle and at zero-alpha start",
+      "brightness increases during fade-in",
+      "stable visible midpoint",
+      "brightness decreases during fade-out",
+      "blank after subtitle end"
+    ],
+    "scope": "actual native-generated ASS rendered unchanged; first output only is active in sampled interval; not other-player certification"
+  },
+  "contract_validation": {
+    "valid_versions": [
+      1,
+      2
+    ],
+    "disabled_v2_accepted": true,
+    "invalid_samples_rejected": 34
+  },
+  "production_build": {
+    "result": "passed",
+    "executable": "build/preview/aegisub.exe",
+    "sha256": "379e13b53042337b3f774ff0ddb191aaefb494aaeec884108321431932a0cb68",
+    "log": "build/basic-fade-production-build.log",
+    "environment": "MSVC vcvars64 + existing Meson/Ninja graph; Git cmd first and usr/bin in PATH, preview-tools in PYTHONPATH; process-only _CL_=/Z7"
+  },
+  "build_resolution": "Test helper was first linked during a concurrent production rebuild and hit LNK1104 on a shared object. Waited for the production build to finish, then relinked tests sequentially and ran acceptance against the final combined binary.",
+  "source_sha256": {
+    "src/animation_group.cpp": "ce79cb59a151e5e120bae4c3f044d761e343a725bf80f3b3fbb8db38e8d516d2",
+    "src/animation_group.h": "8f9fb121a25e198d504c531c1e9b83e63a3c540deba81f9cea6288e23e25db37",
+    "src/command/edit.cpp": "dc19824efdc8b6d120642e276e243b17177acf2fae7652e5dd0b70ee517cc69a",
+    "src/libresrc/default_menu.json": "59e5fb39adce6f7b532e47a0a2f85b2715fff084fdc799c5f860325a6996825b",
+    "src/subtitle_format_ass.cpp": "878b74963cc5e621b81a2b0410e195905bd3b5235a683e28e15d1d6a3af99523",
+    "tests/tests/animation_persistence.cpp": "c480f0aa6a032f8f5cdb9b2e8775fb1de2140330ece3513d6346cb085e3dc6bf",
+    "tests/tests/ordinary_edit.cpp": "8541f741a552117a8e4dc53556e2dc13ce4d8da136fed1f8bbaf8f5745e0b22b"
+  },
+  "local_evidence": {
+    "regression": "build/basic-fade-tests/final-regression/isolated-yuckghb7/basic-fade-regression.json",
+    "regression_log": "build/basic-fade-final-regression.log",
+    "test_build_log": "build/basic-fade-final-test-build.log",
+    "render_log": "build/basic-fade-tests/render-libass.log"
+  },
+  "limits": [
+    "Only the pinned builtin.fade template can regenerate or re-enable; legacy and arbitrary templates are refused",
+    "Menu uses default parameters; no new parameter editor or complete AE window",
+    "No cross-document editable group package, lost-primary repair or template upgrade UI",
+    "Windows persistence verified; no mobile target added; macOS/Linux not run",
+    "One actual FFmpeg/libass sample; no other-player or whole-episode compatibility/performance certification"
+  ]
+}

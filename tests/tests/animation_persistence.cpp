@@ -13,6 +13,7 @@
 #include "subtitle_format_ass.h"
 #include "subtitle_project_access.h"
 #include "animation_group.h"
+#include "animation_tags.h"
 #include "command/command.h"
 #include "command/edit.h"
 #include <libaegisub/cajun/reader.h>
@@ -81,6 +82,32 @@ protected:
         auto e=std::find_if(entries.begin(),entries.end(),[](auto const& e){return e.key=="fx.animation.group";});
         ASSERT_NE(entries.end(),e); edit.SetExtradataValue(e->id,dump(j));
         edit.Commit("Arrange group contract fixture",AssFile::COMMIT_EXTRADATA);
+    }
+    void ordinary(bool short_line=false) {
+        AssFile file(live()); file.Events.clear_and_dispose([](auto row){delete row;});
+        auto source=new AssDialogue;
+        source->Text=R"({\pos(320,240)\fad(12,34)\bord2}Fade preset)";
+        source->Start=1003; source->End=short_line ? 1104 : 3007;
+        source->Actor="original actor"; source->Layer=3; source->Margin={10,20,30};
+        source->ExtradataIds=std::vector<uint32_t>{file.AddExtradata("another.plugin","source metadata")};
+        file.Events.push_back(*source);
+        auto unrelated=new AssDialogue; unrelated->Text="Unrelated fx line"; unrelated->Effect="fx";
+        unrelated->Start=4000; unrelated->End=5000;
+        unrelated->ExtradataIds=std::vector<uint32_t>{file.AddExtradata("another.plugin","unrelated metadata")};
+        file.Events.push_back(*unrelated);
+        format.WriteFile(&file,"ordinary-fade-input.ass",0,"UTF-8");
+        c->subsController->Load("ordinary-fade-input.ass","UTF-8");
+        // Set precise runtime times through the actual ordinary-edit boundary.
+        auto scope=c->subtitleAccess->TryWrite(); ASSERT_TRUE(scope); auto edit=c->subtitleAccess->Edit(scope->Lease());
+        edit.SetDialogueField(live().Events.front().Id,&AssDialogueBase::Start,agi::Time(1003));
+        edit.SetDialogueField(live().Events.front().Id,&AssDialogueBase::End,agi::Time(short_line ? 1104 : 3007));
+        edit.Commit("Arrange precise source times",AssFile::COMMIT_DIAG_TIME);
+        c->selectionController->SetSelectionAndActiveIDs({live().Events.front().Id},live().Events.front().Id);
+    }
+    void undo_redo(std::vector<std::string> const& before, std::vector<Payloads> const& metadata) {
+        auto after=rows(live()); auto after_metadata=row_payloads(live());
+        c->subsController->Undo(); EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live()));
+        c->subsController->Redo(); EXPECT_EQ(after,rows(live())); EXPECT_EQ(after_metadata,row_payloads(live()));
     }
 };
 
@@ -456,5 +483,211 @@ TEST_F(animation_persistence, local_identity_domains_remap_independently_even_wh
     auto instance=text(field(array(field(copy,"instances"))[0],"instance_uid"));
     EXPECT_NE(unit,instance);
     EXPECT_EQ(unit,text(field(field(array(field(copy,"keyframes"))[0],"time"),"unit_uid")));
+}
+
+TEST_F(animation_persistence, builtin_fade_native_lifecycle_persists_regenerates_restores_and_enables) {
+    ordinary(); auto original=rows(live()); auto metadata=row_payloads(live());
+    auto unrelated=live().Events.back().GetEntryData(); auto unrelated_meta=payloads(live(),live().Events.back());
+    EXPECT_FALSE(cmd::get("animation/group/regenerate")->Validate(c.get()));
+    EXPECT_TRUE(cmd::get("animation/preset/fade")->Validate(c.get()));
+    cmd::call("animation/preset/fade",c.get()); ASSERT_EQ(3u,live().Events.size());
+    auto group=uid(); auto j=group_json(); auto sid=text(field(j,"primary_source_uid"));
+    auto output_id=text(array(field(field(j,"generation"),"output_uids"))[0]);
+    EXPECT_EQ("ready",text(field(field(j,"generation"),"state")));
+    EXPECT_NE(std::string(64,'0'),text(field(field(j,"generation"),"input_sha256")));
+    auto const& output=*std::next(live().Events.begin());
+    EXPECT_TRUE(live().Events.front().Comment); EXPECT_FALSE(output.Comment);
+    auto animation=animation::Read(output.Text,2004); ASSERT_TRUE(animation.fade);
+    EXPECT_EQ(200,animation.fade->t2); EXPECT_EQ(1804,animation.fade->t3);
+    EXPECT_EQ(1003,output.Start.GetMilliseconds()); EXPECT_EQ(3007,output.End.GetMilliseconds());
+    EXPECT_NE(std::string::npos,output.Text.get().find("\\pos(320,240)"));
+    EXPECT_EQ(std::string::npos,output.Text.get().find("\\fad(12,34)"));
+    EXPECT_EQ("source metadata",payloads(live(),output).at("another.plugin"));
+    undo_redo(original,metadata);
+    save("builtin-fade-generated.ass");
+    // A baked ASS used by the independent renderer contains only visible lines.
+    AssFile baked(live());
+    baked.Events.remove_and_dispose_if([](auto const& row){return row.Comment;},[](auto row){delete row;});
+    for(auto& row:baked.Events) animation_group::StripForPlainCopy(baked,row);
+    format.WriteFile(&baked,"builtin-fade-export.ass",0,"UTF-8");
+    c->subsController->Load("builtin-fade-generated.ass","UTF-8");
+    EXPECT_EQ(1003,live().Events.front().Start.GetMilliseconds());
+    auto before=rows(live()); metadata=row_payloads(live());
+    cmd::call("animation/group/regenerate",c.get()); ASSERT_EQ(3u,live().Events.size());
+    j=group_json(); EXPECT_EQ(group,uid()); EXPECT_EQ(sid,text(field(j,"primary_source_uid")));
+    EXPECT_EQ(output_id,text(array(field(field(j,"generation"),"output_uids"))[0]));
+    EXPECT_EQ(2004,std::next(live().Events.begin())->End.GetMilliseconds()-std::next(live().Events.begin())->Start.GetMilliseconds());
+    EXPECT_EQ(1003,std::next(live().Events.begin())->Start.GetMilliseconds()); EXPECT_EQ(3007,std::next(live().Events.begin())->End.GetMilliseconds());
+    undo_redo(before,metadata);
+    before=rows(live()); metadata=row_payloads(live());
+    cmd::call("animation/group/disable",c.get()); ASSERT_EQ(2u,live().Events.size());
+    AssDialogue restored(static_cast<AssDialogueBase const&>(live().Events.front())); animation_group::StripForPlainCopy(live(),restored);
+    EXPECT_EQ(original[0],restored.GetEntryData());
+    EXPECT_FALSE(live().Events.front().Comment); EXPECT_EQ(1003,live().Events.front().Start.GetMilliseconds());
+    EXPECT_EQ(3007,live().Events.front().End.GetMilliseconds());
+    EXPECT_EQ(R"({\pos(320,240)\fad(12,34)\bord2}Fade preset)",live().Events.front().Text.get());
+    EXPECT_EQ(3,live().Events.front().Layer); EXPECT_EQ((std::array<int,3>{10,20,30}),live().Events.front().Margin);
+    EXPECT_EQ("original actor",live().Events.front().Actor.get());
+    undo_redo(before,metadata);
+    save("builtin-fade-disabled.ass"); c->subsController->Load("builtin-fade-disabled.ass","UTF-8");
+    before=rows(live()); metadata=row_payloads(live());
+    EXPECT_THROW(apply(Op::Regenerate),std::exception); EXPECT_EQ(before,rows(live()));
+    cmd::call("animation/group/enable",c.get()); ASSERT_EQ(3u,live().Events.size());
+    j=group_json(); EXPECT_EQ(group,uid()); EXPECT_EQ(sid,text(field(j,"primary_source_uid")));
+    EXPECT_NE(output_id,text(array(field(field(j,"generation"),"output_uids"))[0]));
+    undo_redo(before,metadata);
+    auto enabled=rows(live()); auto enabled_meta=row_payloads(live()); auto history=c->subsController->GetUndoDescription();
+    cmd::call("animation/group/enable",c.get()); EXPECT_EQ(enabled,rows(live())); EXPECT_EQ(enabled_meta,row_payloads(live()));
+    EXPECT_EQ(history,c->subsController->GetUndoDescription());
+    apply(Op::Regenerate); EXPECT_EQ(enabled,rows(live())); EXPECT_EQ(enabled_meta,row_payloads(live()));
+    EXPECT_EQ(unrelated,live().Events.back().GetEntryData()); EXPECT_EQ(unrelated_meta,payloads(live(),live().Events.back()));
+    save("builtin-fade-enabled.ass"); c->subsController->Load("builtin-fade-enabled.ass","UTF-8");
+    apply(Op::Regenerate); animation_group::Validate(live(),group); EXPECT_EQ(3u,live().Events.size());
+}
+
+TEST_F(animation_persistence, builtin_fade_short_lines_replace_existing_fades_and_keep_exact_duration) {
+    ordinary(true); auto plan=animation_group::Prepare(c.get(),Op::Generate,{live().Events.front().Id},{300,100});
+    animation_group::Publish(c.get(),std::move(plan));
+    auto const& output=*std::next(live().Events.begin()); auto parsed=animation::Read(output.Text,101);
+    ASSERT_TRUE(parsed.fade); EXPECT_EQ(75,parsed.fade->t2); EXPECT_EQ(75,parsed.fade->t3); EXPECT_EQ(101,parsed.fade->t4);
+    EXPECT_EQ(1003,output.Start.GetMilliseconds()); EXPECT_EQ(1104,output.End.GetMilliseconds());
+    EXPECT_TRUE(animation::Read(output.Text,101).position.has_value());
+    EXPECT_EQ(std::string::npos,output.Text.get().find("\\fade("));
+    EXPECT_EQ(std::string::npos,output.Text.get().find("\\fad(12,34)"));
+    auto stable=rows(live()); apply(Op::Regenerate); EXPECT_EQ(stable,rows(live()));
+    apply(Op::Disable); EXPECT_EQ(R"({\pos(320,240)\fad(12,34)\bord2}Fade preset)",live().Events.front().Text.get());
+}
+
+TEST_F(animation_persistence, builtin_fade_multiple_sources_are_separate_groups_and_mixed_selections_are_rejected) {
+    ordinary(); auto before=rows(live()); auto metadata=row_payloads(live());
+    auto groups=apply(Op::Generate,all()); ASSERT_EQ(2u,groups.size()); ASSERT_EQ(4u,live().Events.size());
+    for(auto const& group:groups) animation_group::Validate(live(),group);
+    EXPECT_NE(groups[0],groups[1]); undo_redo(before,metadata);
+    c->subsController->Undo(); apply(Op::Generate);
+    before=rows(live()); metadata=row_payloads(live());
+    for(auto op:{Op::Generate,Op::Regenerate,Op::Enable}) EXPECT_THROW(apply(op,all()),std::exception);
+    EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live()));
+    // Existing complex and simple fade tags are both replaced in output only.
+    c->subsController->Undo();
+    std::string original=R"({\fade(255,50,255,0,10,70,100)\bord3}First{\fad(1,2)} second  )";
+    { auto scope=c->subtitleAccess->TryWrite(); ASSERT_TRUE(scope); auto edit=c->subtitleAccess->Edit(scope->Lease());
+      edit.SetDialogueField(live().Events.front().Id,&AssDialogueBase::Text,original); edit.Commit("Existing fade tags",AssFile::COMMIT_DIAG_TEXT); }
+    apply(Op::Generate); auto const& output=*std::next(live().Events.begin());
+    EXPECT_EQ(std::string::npos,output.Text.get().find("\\fade("));
+    auto first=output.Text.get().find("\\fad("); ASSERT_NE(std::string::npos,first);
+    EXPECT_EQ(std::string::npos,output.Text.get().find("\\fad(",first+1));
+    save("builtin-fade-whitespace.ass"); c->subsController->Load("builtin-fade-whitespace.ass","UTF-8");
+    EXPECT_EQ(original,live().Events.front().Text.get()); apply(Op::Regenerate); apply(Op::Disable);
+    EXPECT_EQ(original,live().Events.front().Text.get());
+}
+
+TEST_F(animation_persistence, ass_event_text_keeps_trailing_spaces_with_optional_default_indentation) {
+    {
+        std::ofstream out("event-whitespace.ass",std::ios::binary);
+        out << "[Script Info]  \nScriptType: v4.00+  \nTitle: trimmed metadata  \n[Events]  \n"
+            << "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Dialogue spaces  \n"
+            << "  Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Indented dialogue  \n"
+            << "Comment: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Comment spaces  \n"
+            << "\tComment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,Indented comment  \n";
+    }
+    AssFile file; read(file,"event-whitespace.ass"); ASSERT_EQ(4u,file.Events.size());
+    auto row=file.Events.begin();
+    EXPECT_EQ("Dialogue spaces  ",row->Text.get()); EXPECT_FALSE(row->Comment); ++row;
+    EXPECT_EQ("Indented dialogue  ",row->Text.get()); EXPECT_FALSE(row->Comment); ++row;
+    EXPECT_EQ("Comment spaces  ",row->Text.get()); EXPECT_TRUE(row->Comment); ++row;
+    EXPECT_EQ("Indented comment  ",row->Text.get()); EXPECT_TRUE(row->Comment);
+    EXPECT_EQ("trimmed metadata",file.GetScriptInfo("Title"));
+    // preserve_whitespace retains its previous strict treatment of indentation.
+    { std::ofstream out("event-preserve-whitespace.ass",std::ios::binary);
+      out << "[Script Info]\nScriptType: v4.00+\n[Events]\n"
+          << "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Preserved  \n"
+          << " Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Still ignored  \n"; }
+    AssFile strict; SubtitleReadOptions options; options.preserve_whitespace=true;
+    format.ReadFile(&strict,"event-preserve-whitespace.ass",0,"UTF-8",options);
+    ASSERT_EQ(1u,strict.Events.size()); EXPECT_EQ("Preserved  ",strict.Events.front().Text.get());
+}
+
+TEST_F(animation_persistence, builtin_fade_copy_groups_regenerate_and_enable_independently) {
+    ordinary(); apply(Op::Generate); auto original_group=uid();
+    auto source=live().Events.begin(); auto output=std::next(source);
+    auto copies=apply(Op::Duplicate,{source->Id,output->Id}); ASSERT_EQ(1u,copies.size()); ASSERT_EQ(5u,live().Events.size());
+    auto original_rows=std::vector<std::string>{live().Events.front().GetEntryData(),std::next(live().Events.begin())->GetEntryData()};
+    auto copy_source=std::next(live().Events.begin(),2)->Id;
+    auto before=rows(live()); auto metadata=row_payloads(live()); apply(Op::Regenerate,{copy_source}); undo_redo(before,metadata);
+    before=rows(live()); metadata=row_payloads(live()); apply(Op::Disable,{copy_source}); ASSERT_EQ(4u,live().Events.size()); undo_redo(before,metadata);
+    before=rows(live()); metadata=row_payloads(live()); apply(Op::Enable,{copy_source}); ASSERT_EQ(5u,live().Events.size()); undo_redo(before,metadata);
+    EXPECT_EQ(original_rows[0],live().Events.front().GetEntryData()); EXPECT_EQ(original_rows[1],std::next(live().Events.begin())->GetEntryData());
+    animation_group::Validate(live(),original_group); animation_group::Validate(live(),copies[0]);
+    apply(Op::Disable,{live().Events.front().Id}); EXPECT_EQ(4u,live().Events.size());
+    apply(Op::Regenerate,{copy_source}); EXPECT_EQ(4u,live().Events.size());
+    apply(Op::Disable,{copy_source}); EXPECT_EQ(3u,live().Events.size());
+    // Disabled copies have no output IDs to remap, and can still generate separately.
+    auto copy2=apply(Op::Duplicate,{copy_source}); ASSERT_EQ(1u,copy2.size());
+    auto newest=std::find_if(live().Events.begin(),live().Events.end(),[&](auto const& row){return animation_group::GroupForRow(live(),row)==copy2[0];});
+    ASSERT_NE(live().Events.end(),newest); apply(Op::Enable,{newest->Id});
+    animation_group::Validate(live(),copy2[0]); animation_group::Validate(live(),copies[0]); animation_group::Validate(live(),original_group);
+}
+
+TEST_F(animation_persistence, builtin_fade_cancel_stale_parameters_comments_and_comparison_are_atomic) {
+    ordinary(); auto before=rows(live()); auto metadata=row_payloads(live()); auto history=c->subsController->GetUndoDescription();
+    { auto cancelled=animation_group::Prepare(c.get(),Op::Generate,{live().Events.front().Id}); }
+    EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live())); EXPECT_EQ(history,c->subsController->GetUndoDescription());
+    for(auto parameters:{animation_group::FadeParameters{-1,200},animation_group::FadeParameters{200,600001}})
+        EXPECT_THROW(animation_group::Prepare(c.get(),Op::Generate,{live().Events.front().Id},parameters),std::exception);
+    EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live()));
+    auto comparison=c->subtitleEditGate.TryBeginComparison(); ASSERT_TRUE(comparison);
+    EXPECT_THROW(apply(Op::Generate),LuaSubtitleRejected); EXPECT_EQ(before,rows(live())); comparison.reset();
+    { auto writer=c->subtitleAccess->TryWrite(); ASSERT_TRUE(writer); EXPECT_THROW(apply(Op::Generate),LuaSubtitleRejected); }
+    auto stale=animation_group::Prepare(c.get(),Op::Generate,{live().Events.front().Id});
+    { auto scope=c->subtitleAccess->TryWrite(); ASSERT_TRUE(scope); auto edit=c->subtitleAccess->Edit(scope->Lease());
+      edit.SetDialogueField(live().Events.front().Id,&AssDialogueBase::Comment,true); edit.Commit("Keep comment",AssFile::COMMIT_DIAG_META); }
+    before=rows(live()); history=c->subsController->GetUndoDescription();
+    EXPECT_THROW(animation_group::Publish(c.get(),std::move(stale)),LuaSubtitleRejected);
+    EXPECT_THROW(apply(Op::Generate),std::exception); EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live()));
+    EXPECT_EQ(history,c->subsController->GetUndoDescription()); EXPECT_FALSE(cmd::get("animation/preset/fade")->Validate(c.get()));
+    c->subsController->Undo(); apply(Op::Generate);
+    comparison=c->subtitleEditGate.TryBeginComparison(); ASSERT_TRUE(comparison);
+    for(auto op:{Op::Regenerate,Op::Enable,Op::Disable}) EXPECT_THROW(apply(op),LuaSubtitleRejected);
+}
+
+TEST_F(animation_persistence, builtin_fade_unknown_template_parameters_and_source_edits_never_overwrite_data) {
+    ordinary(); apply(Op::Generate); auto baseline=payloads(live(),live().Events.front()).at("fx.animation.group");
+    std::vector<std::function<void(J&)>> invalid{
+        [](J& j){object(field(j,"template"))["id"]="unknown.preset";},
+        [](J& j){object(field(j,"template"))["revision"]=2;},
+        [](J& j){object(field(j,"generation"))["engine_version"]="future-engine";},
+        [](J& j){auto& p=array(field(array(field(field(field(j,"template"),"base_snapshot"),"nodes"))[0],"properties"))[0]; object(p)["value"]=-1;},
+        [](J& j){auto& p=array(field(array(field(field(field(j,"template"),"base_snapshot"),"nodes"))[0],"properties"))[0]; object(p)["value"]=true;},
+        [](J& j){object(j)["version"]=999;}
+    };
+    for(size_t i=0;i<invalid.size();++i) {
+        SCOPED_TRACE(i); change_group([&](J& j){j=parse(baseline); invalid[i](j);});
+        auto before=rows(live()); auto metadata=row_payloads(live()); auto history=c->subsController->GetUndoDescription();
+        for(auto op:{Op::Regenerate,Op::Enable}) EXPECT_THROW(apply(op),std::exception);
+        EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live())); EXPECT_EQ(history,c->subsController->GetUndoDescription());
+    }
+    change_group([&](J& j){j=parse(baseline);});
+    for(int field_index=0;field_index<4;++field_index) {
+        { auto scope=c->subtitleAccess->TryWrite(); ASSERT_TRUE(scope); auto edit=c->subtitleAccess->Edit(scope->Lease()); auto id=live().Events.front().Id;
+          if(field_index==0) edit.SetDialogueField(id,&AssDialogueBase::Text,std::string("user changed source"));
+          if(field_index==1) edit.SetDialogueField(id,&AssDialogueBase::Style,std::string("user style"));
+          if(field_index==2) edit.SetDialogueField(id,&AssDialogueBase::Start,agi::Time(1500));
+          if(field_index==3) { auto extras=payloads(live(),live().Events.front()); auto entries=live().GetExtradata(live().Events.front().ExtradataIds);
+              for(auto const& e:entries) if(e.key=="another.plugin") edit.SetExtradataValue(e.id,"user metadata"); }
+          edit.Commit("User source edit",AssFile::COMMIT_DIAG_FULL | AssFile::COMMIT_EXTRADATA); }
+        auto before=rows(live()); auto metadata=row_payloads(live()); auto history=c->subsController->GetUndoDescription();
+        for(auto op:{Op::Regenerate,Op::Enable,Op::Disable}) EXPECT_THROW(apply(op),std::exception);
+        EXPECT_EQ(before,rows(live())); EXPECT_EQ(metadata,row_payloads(live())); EXPECT_EQ(history,c->subsController->GetUndoDescription()); c->subsController->Undo();
+    }
+    apply(Op::Disable);
+    { auto scope=c->subtitleAccess->TryWrite(); ASSERT_TRUE(scope); auto edit=c->subtitleAccess->Edit(scope->Lease());
+      edit.SetDialogueField(live().Events.front().Id,&AssDialogueBase::Actor,std::string("disabled edit")); edit.Commit("Disabled user edit",AssFile::COMMIT_DIAG_META); }
+    auto before=rows(live()); EXPECT_THROW(apply(Op::Enable),std::exception); EXPECT_EQ(before,rows(live()));
+    c->subsController->Undo(); apply(Op::Enable);
+    // A real external timing change survives save/load and is still a conflict.
+    { auto scope=c->subtitleAccess->TryWrite(); ASSERT_TRUE(scope); auto edit=c->subtitleAccess->Edit(scope->Lease());
+      edit.SetDialogueField(live().Events.front().Id,&AssDialogueBase::Start,agi::Time(1500)); edit.Commit("External timing",AssFile::COMMIT_DIAG_TIME); }
+    save("builtin-fade-external-edit.ass"); c->subsController->Load("builtin-fade-external-edit.ass","UTF-8");
+    EXPECT_EQ(1500,live().Events.front().Start.GetMilliseconds()); before=rows(live()); EXPECT_THROW(apply(Op::Regenerate),std::exception); EXPECT_EQ(before,rows(live()));
 }
 }

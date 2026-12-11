@@ -1,6 +1,7 @@
 // Copyright (c) 2026, Aegisub contributors
 // SPDX-License-Identifier: ISC
 #include "animation_group.h"
+#include "animation_tags.h"
 #include "ass_attachment.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -12,6 +13,7 @@
 #include "subtitle_project_access.h"
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/cajun/writer.h>
+#include <libaegisub/sha256.h>
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -290,7 +292,107 @@ void Migrate(AssFile& file, Group& g) {
     }
     StoreSources(file,g);
 }
+J FadeTemplate(FadeParameters p) {
+    auto t=Parse(R"({"id":"builtin.fade","revision":1,"engine":"ass-tags-v1","base_snapshot":{"nodes":[{"node_id":"sentence.fade","kind":"sentence","properties":[{"property_id":"fade.in_ms","type":"integer","minimum":0,"maximum":600000,"value":200},{"property_id":"fade.out_ms","type":"integer","minimum":0,"maximum":600000,"value":200}]}]}})");
+    auto& props=Arr(At(Arr(At(At(t,"base_snapshot"),"nodes"))[0],"properties"));
+    Obj(props[0])["value"]=p.in_ms; Obj(props[1])["value"]=p.out_ms;
+    return t;
+}
+void CheckParameters(FadeParameters p) {
+    Require(p.in_ms>=0 && p.in_ms<=600000 && p.out_ms>=0 && p.out_ms<=600000,"fade parameters must be integers from 0 to 600000 ms");
+}
+FadeParameters BuiltinFade(Group const& g) {
+    Require(g.version==2,"migrate this v1 group explicitly before editing");
+    auto const& j=g.json; auto const& t=At(j,"template");
+    Require(Str(t,"id")=="builtin.fade" && Int(At(t,"revision"))==1,"only builtin.fade revision 1 can be generated");
+    auto const& props=Arr(At(Arr(At(At(t,"base_snapshot"),"nodes")).at(0),"properties"));
+    auto in=Int(At(props.at(0),"value")), out=Int(At(props.at(1),"value"));
+    Require(in>=0 && in<=600000 && out>=0 && out<=600000,"invalid builtin fade parameters");
+    FadeParameters p{int(in),int(out)};
+    Require(Dump(t)==Dump(FadeTemplate(p)),"builtin fade template snapshot was changed or is unsupported");
+    Require(Str(At(j,"generation"),"engine_version")=="builtin.fade/1","unsupported builtin fade engine version");
+    Require(g.sources.size()==1 && Arr(At(j,"instances")).size()==1 && Arr(At(j,"layers")).size()==1
+        && Arr(At(j,"units")).empty() && Arr(At(j,"keyframes")).empty() && Arr(At(j,"resources")).empty(),"unsupported builtin fade structure");
+    Require(g.disabled || g.outputs.size()==1,"enabled builtin fade must have one output");
+    auto const& i=Arr(At(j,"instances"))[0]; auto const& l=Arr(At(j,"layers"))[0];
+    Require(Str(i,"source_uid")==Str(j,"primary_source_uid") && Str(i,"template_node_id")=="sentence.fade"
+        && Arr(At(i,"overrides")).empty() && Str(l,"template_node_id")=="sentence.fade"
+        && Str(l,"instance_uid")==Str(i,"instance_uid"),"unsupported builtin fade instance");
+    Require(!static_cast<json::Boolean const&>(At(Arr(At(j,"sources"))[0],"was_comment")),"builtin fade cannot make a comment visible");
+    return p;
+}
+void CheckSources(AssFile const& file, Group const& g) {
+    for(auto const& s:Arr(At(g.json,"sources"))) {
+        auto id=g.sources.at(Str(s,"source_uid"));
+        auto row=std::find_if(file.Events.begin(),file.Events.end(),[&](auto const& r){return r.Id==id;});
+        bool same=row->Text.get()==Str(s,"text") && row->Style.get()==Str(s,"style") && row->Actor.get()==Str(s,"actor")
+            && row->Effect.get()==Str(s,"effect") && row->Start.GetMilliseconds()==Time(At(s,"start_ms"))
+            && row->End.GetMilliseconds()==Time(At(s,"end_ms")) && row->Layer==Int(At(s,"layer"))
+            && row->Comment==(g.disabled ? static_cast<bool>(static_cast<json::Boolean const&>(At(s,"was_comment"))) : true);
+        auto const& margins=Arr(At(s,"margins")); for(size_t i=0;i<3;++i) same= same && row->Margin[i]==Int(margins[i]);
+        Require(same && Extras(file,*row)==SnapshotExtras(s),"source changed since generation; preserve or resolve edits before regenerating or restoring");
+    }
+}
+void Dirty(Group& g) {
+    Obj(At(g.json,"generation"))["state"]="dirty";
+    Obj(At(g.json,"generation"))["input_sha256"]=std::string(64,'0');
+}
+void GenerateFade(AssFile& file, Group& g, std::set<std::string>& used) {
+    auto p=BuiltinFade(g); CheckSources(file,g);
+    auto source=std::find_if(file.Events.begin(),file.Events.end(),[&](auto const& r){return r.Id==g.sources.begin()->second;});
+    auto output=std::make_unique<AssDialogue>(*source);
+    StripForPlainCopy(file,*output); output->Comment=false;
+    auto const& snapshot=Arr(At(g.json,"sources"))[0];
+    output->Start=Time(At(snapshot,"start_ms")); output->End=Time(At(snapshot,"end_ms"));
+    int duration=output->End.GetMilliseconds()-output->Start.GetMilliseconds(), in=p.in_ms, out=p.out_ms;
+    if(in+out>duration) { in=int(int64_t(duration)*in/(in+out)); out=duration-in; }
+    output->Text=animation::WriteFade(source->Text,animation::Fade{255,0,255,0,in,duration-out,duration},duration);
+    std::string oid;
+    if(!g.outputs.empty()) {
+        Require(g.outputs.size()==1,"builtin fade must have one output"); oid=g.outputs.begin()->first;
+        auto old=std::find_if(file.Events.begin(),file.Events.end(),[&](auto const& r){return r.Id==g.outputs.begin()->second;});
+        output->Id=old->Id;
+    }
+    else oid=NewId(used);
+    J marker=O{}; auto& m=Obj(marker);
+    m["version"]=2; m["group_uid"]=Str(g.json,"group_uid"); m["source_uid"]=Str(g.json,"primary_source_uid");
+    m["instance_uid"]=Str(Arr(At(g.json,"instances"))[0],"instance_uid");
+    m["layer_uid"]=Str(Arr(At(g.json,"layers"))[0],"layer_uid"); m["output_uid"]=oid;
+    SetMarker(file,*output,output_key,marker);
+    if(!g.outputs.empty()) {
+        auto old=std::find_if(file.Events.begin(),file.Events.end(),[&](auto const& r){return r.Id==g.outputs.begin()->second;});
+        auto removed=&*old; auto pos=file.Events.erase(old); delete removed; file.Events.insert(pos,*output.release());
+    }
+    else file.Events.insert(std::next(source),*output.release());
+    source->Comment=true; Obj(g.json)["state"]="enabled"; g.disabled=false;
+    A outputs; outputs.emplace_back(oid); Obj(At(g.json,"generation"))["output_uids"]=std::move(outputs);
+    agi::Sha256 hash; hash.Update("builtin.fade/1\n");
+    for(auto key:{"sources","template","instances","layers"}) hash.Update(Dump(At(g.json,key)));
+    Obj(At(g.json,"generation"))["state"]="ready";
+    Obj(At(g.json,"generation"))["input_sha256"]=hash.HexDigest();
+    StoreSources(file,g);
+}
+std::string CreateFade(AssFile& file, AssDialogue& source, FadeParameters p, std::set<std::string>& used) {
+    Require(!source.Comment,"select Dialogue subtitles; comments cannot be animated");
+    Require(source.Start.GetMilliseconds()>=0 && source.End.GetMilliseconds()>source.Start.GetMilliseconds(),"source must have a positive duration");
+    Group g; g.version=2; g.disabled=true;
+    g.json=Parse(R"({"schema":"fx.animation.group","version":2,"state":"disabled","kind":"sentence","sources":[],"instances":[],"layers":[],"units":[],"keyframes":[],"random":{"algorithm":"pcg32-v1","seed":"0","stream":"0"},"resources":[],"generation":{"engine_version":"builtin.fade/1","state":"dirty","input_sha256":"0000000000000000000000000000000000000000000000000000000000000000","output_uids":[]}})");
+    auto uid=NewId(used), sid=NewId(used), iid=NewId(used), lid=NewId(used);
+    auto& j=Obj(g.json); j["group_uid"]=uid; j["primary_source_uid"]=sid; j["template"]=FadeTemplate(p);
+    J s=O{}; auto& snap=Obj(s); snap["source_uid"]=sid; snap["text"]=source.Text.get(); snap["style"]=source.Style.get();
+    snap["actor"]=source.Actor.get(); snap["effect"]=source.Effect.get(); snap["was_comment"]=source.Comment;
+    snap["start_ms"]=source.Start.GetMilliseconds(); snap["end_ms"]=source.End.GetMilliseconds(); snap["layer"]=source.Layer;
+    A margins; for(auto n:source.Margin) margins.emplace_back(n); snap["margins"]=std::move(margins);
+    A extras; for(auto const& [key,value]:Extras(file,source)) { extras.emplace_back(O{}); Obj(extras.back())["key"]=key; Obj(extras.back())["value"]=value; }
+    snap["extradata"]=std::move(extras); Arr(At(g.json,"sources")).push_back(std::move(s)); g.sources.emplace(sid,source.Id);
+    J i=O{}; Obj(i)["instance_uid"]=iid; Obj(i)["source_uid"]=sid; Obj(i)["template_node_id"]="sentence.fade"; Obj(i)["overrides"]=A{};
+    Arr(At(g.json,"instances")).push_back(std::move(i));
+    J l=O{}; Obj(l)["layer_uid"]=lid; Obj(l)["instance_uid"]=iid; Obj(l)["template_node_id"]="sentence.fade";
+    Arr(At(g.json,"layers")).push_back(std::move(l));
+    GenerateFade(file,g,used); return uid;
+}
 void Disable(AssFile& file, Group& g) {
+    if(Str(At(g.json,"template"),"id")=="builtin.fade") { (void)BuiltinFade(g); CheckSources(file,g); }
     for (auto const& s : Arr(At(g.json,"sources"))) {
         auto id=g.sources.at(Str(s,"source_uid"));
         auto row=std::find_if(file.Events.begin(),file.Events.end(),[&](auto const& r){return r.Id==id;});
@@ -304,6 +406,7 @@ void Disable(AssFile& file, Group& g) {
     file.Events.remove_and_dispose_if([&](auto const& row){return output_rows.count(row.Id);},[](auto* row){delete row;});
     Obj(At(g.json,"generation"))["output_uids"]=A{};
     Obj(g.json)["state"]="disabled"; g.disabled=true; g.outputs.clear();
+    Dirty(g);
     StoreSources(file,g);
 }
 using RemapIds=std::map<std::pair<std::string,std::string>,std::string>;
@@ -371,14 +474,14 @@ void StripForPlainCopy(AssFile const& file, AssDialogue& row) {
 }
 void Validate(AssFile const& file, std::string const& group) { (void)Read(file,group); }
 void RestoreDisabledTiming(AssFile& file) {
-    std::vector<std::string> disabled;
+    std::vector<std::string> restore_groups;
     for(auto const& row:file.Events) for(auto const& e:file.GetExtradata(row.ExtradataIds)) if(e.key==group_key) {
         try {
             auto j=Parse(e.value);
-            if(Int(At(j,"version"))==2 && Str(j,"state")=="disabled") disabled.push_back(Str(j,"group_uid"));
+            if(Int(At(j,"version"))==2 && (Str(j,"state")=="disabled" || Str(At(j,"template"),"id")=="builtin.fade")) restore_groups.push_back(Str(j,"group_uid"));
         } catch(std::exception const&) { /* Preserve opaque/broken metadata on load. */ }
     }
-    for(auto const& uid:disabled) {
+    for(auto const& uid:restore_groups) {
         try {
             auto g=Read(file,uid);
             std::vector<std::pair<AssDialogue*,J const*>> restore;
@@ -396,7 +499,7 @@ void RestoreDisabledTiming(AssFile& file) {
     }
 }
 
-Plan Prepare(agi::Context* c, Operation operation, std::set<int> const& selected) {
+Plan Prepare(agi::Context* c, Operation operation, std::set<int> const& selected, FadeParameters parameters) {
     Plan plan{c->subsController->BeginLuaTransaction(),{},{},0,{}};
     auto& work=plan.transaction.Work();
     AssFile candidate(work);
@@ -404,16 +507,28 @@ Plan Prepare(agi::Context* c, Operation operation, std::set<int> const& selected
     for(auto& row:candidate.Events) row.Id=(original++)->Id;
     std::set<std::string> groups,used;
     std::set<int> found;
+    std::vector<AssDialogue*> ordinary;
     for(auto const& row:candidate.Events) {
         auto uid=GroupForRow(candidate,row);
         if(!uid.empty()) used.insert(uid);
-        if(selected.count(row.Id)) { found.insert(row.Id); Require(!uid.empty(),"selection includes ordinary subtitles"); groups.insert(uid); }
+        if(selected.count(row.Id)) {
+            found.insert(row.Id);
+            if(operation==Operation::Generate) Require(uid.empty(),"apply a preset only to ordinary subtitles; use regenerate for existing groups");
+            else { Require(!uid.empty(),"selection includes ordinary subtitles"); groups.insert(uid); }
+        }
     }
-    Require(found==selected && !groups.empty(),"select animation group rows");
+    Require(found==selected && !found.empty(),"select subtitle rows");
     bool changed=false;
+    if(operation==Operation::Generate) {
+        CheckParameters(parameters);
+        for(auto& row:candidate.Events) if(selected.count(row.Id)) ordinary.push_back(&row);
+        for(auto row:ordinary) { auto uid=CreateFade(candidate,*row,parameters,used); plan.groups.push_back(uid); groups.insert(uid); }
+        changed=true;
+    }
     // ponytail: scan per group for these infrequent edits; add an index if
     // measured whole-song batches need it.
     for(auto const& uid:groups) {
+        if(operation==Operation::Generate) continue;
         auto g=Read(candidate,uid);
         if(operation==Operation::Migrate) {
             if(g.version==2) continue;
@@ -424,6 +539,12 @@ Plan Prepare(agi::Context* c, Operation operation, std::set<int> const& selected
             if(operation==Operation::Disable) {
                 if(g.disabled) continue;
                 Disable(candidate,g); plan.groups.push_back(uid); changed=true;
+            }
+            else if(operation==Operation::Regenerate || operation==Operation::Enable) {
+                (void)BuiltinFade(g);
+                if(operation==Operation::Enable && !g.disabled) { CheckSources(candidate,g); continue; }
+                Require(operation!=Operation::Regenerate || !g.disabled,"group is disabled; use Enable Animation Group");
+                GenerateFade(candidate,g,used); plan.groups.push_back(uid); changed=true;
             }
             else {
                 for(auto row:g.rows) Require(selected.count(row),"select every source and output row to copy the complete group");
@@ -443,7 +564,14 @@ Plan Prepare(agi::Context* c, Operation operation, std::set<int> const& selected
     // Only append immutable metadata, as required by the native publisher.
     work.Extradata=std::move(candidate.Extradata); work.next_extradata_id=candidate.next_extradata_id;
     LuaSubtitleResult::Step step;
-    step.description=operation==Operation::Disable ? _("disable animation groups") : operation==Operation::Duplicate ? _("duplicate animation groups") : _("migrate animation groups");
+    switch(operation) {
+        case Operation::Disable: step.description=_("disable animation groups"); break;
+        case Operation::Duplicate: step.description=_("duplicate animation groups"); break;
+        case Operation::Generate: step.description=_("apply fade preset"); break;
+        case Operation::Regenerate: step.description=_("regenerate animation groups"); break;
+        case Operation::Enable: step.description=_("enable animation groups"); break;
+        default: step.description=_("migrate animation groups");
+    }
     step.type=AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL | AssFile::COMMIT_EXTRADATA;
     for(size_t i=0;i<work.Info.size();++i) step.lines.push_back(nullptr);
     for(auto const& s:work.Styles) step.lines.push_back(&s);
@@ -452,7 +580,9 @@ Plan Prepare(agi::Context* c, Operation operation, std::set<int> const& selected
     for(auto const& row:candidate.Events) {
         remaining.insert(row.Id);
         auto old=originals.find(row.Id);
-        if(old!=originals.end() && old->second->GetEntryData()==row.GetEntryData() && old->second->Start==row.Start && old->second->End==row.End) step.lines.push_back(old->second);
+        if(old!=originals.end() && old->second->GetEntryData()==row.GetEntryData()
+            && old->second->Start.GetMilliseconds()==row.Start.GetMilliseconds()
+            && old->second->End.GetMilliseconds()==row.End.GetMilliseconds()) step.lines.push_back(old->second);
         else {
             auto copy=std::make_unique<AssDialogue>(static_cast<AssDialogueBase const&>(row));
             step.lines.push_back(copy.get()); plan.result.pool.push_back(std::move(copy));
