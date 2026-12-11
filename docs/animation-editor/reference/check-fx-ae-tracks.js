@@ -21,6 +21,29 @@ async page=>{
   ok(await page.locator('.ae-subtitle-lane').count()===1,'three sequential subtitles share one track');
   ok(await page.locator('.ae-subtitle-lane .ae-subtitle-clip').count()===3,'all subtitle blocks in shared track');
   ok(await page.locator('.ae-subtitle-clip[aria-expanded="true"]').count()===0,'blocks initially collapsed');
+  ok(await page.locator('.ae-subtitle-row .track-label').first().evaluate(e=>e.getBoundingClientRect().height)===23,'subtitle track uses normal 23px row height');
+  ok(await page.locator('.ae-subtitle-clip').first().evaluate(e=>e.getBoundingClientRect().height)===17,'subtitle clip matches ordinary layer bar height');
+  ok(await page.locator('.ae-workspaces [data-ae-workspace="graph"]').count()===0,'no top workspace curve entry');
+  ok(await page.locator('.ae-track-tools #aeGraphButton').count()===1,'graph button in timeline property toolbar');
+  await page.getByRole('button',{name:'预览视图',exact:true}).click();
+  ok(await page.locator('#aeEffectsPanel').getAttribute('data-preset-view')==='preview','preset preview mode selected');
+  ok(await page.locator('#presetGrid .thumb:visible').count()===12,'preview shows preset thumbnails');
+  ok(await page.locator('#presetGrid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length===2),'preview uses two columns');
+  await page.screenshot({path:'fx-animation-editor-ae-presets-preview.png',scale:'css'});
+  await page.locator('#presetSearch').fill('波浪');
+  ok(await page.locator('#presetGrid .preset').count()===1,'search works in preview mode');
+  await page.getByRole('button',{name:'波浪排列，复杂动画',exact:true}).click();
+  ok(await page.locator('#effectTitle').textContent()==='波浪排列','preset applies from preview mode');
+  await page.locator('#presetSearch').fill('');
+  await page.locator('#aeEffectsPanel [data-category="基础"]').click();
+  ok(await page.locator('#presetGrid .preset').count()===4,'category filtering works in preview mode');
+  await page.locator('#aeEffectsPanel [data-category="全部"]').click();
+  await page.locator('#aeEffectsPanel [data-source="mine"]').click();
+  ok(await page.locator('#aeEffectsPanel').getAttribute('data-preset-view')==='preview','view mode survives source changes');
+  await page.locator('#aeEffectsPanel [data-source="builtin"]').click();
+  await page.getByRole('button',{name:'列表视图',exact:true}).click();
+  ok(await page.locator('#presetGrid .thumb:visible').count()===0&&await page.getByRole('button',{name:'列表视图',exact:true}).getAttribute('aria-pressed')==='true','list mode restores compact preset rows');
+  await page.getByRole('button',{name:'浮光逐字，歌词动画',exact:true}).click();
   await clip(0).click();ok(await page.locator('#aeLaneDetails0 #aeCueEditor').count()===1&&await page.locator('[data-proxy="positionX"]').isVisible(),'click block expands its animation properties');
   await page.locator('[data-proxy="positionX"]').fill('1080');await page.locator('#aeGraphButton').click();
   const h=await page.locator('#aeGraphHandle0').boundingBox(),before=await page.locator('#aeGraphReadout').textContent();
@@ -52,9 +75,11 @@ async page=>{
   await page.evaluate(()=>window.fxReference.seek(45.1));await page.getByRole('button',{name:'播放动画',exact:true}).click();await page.waitForTimeout(350);await page.getByRole('button',{name:'暂停动画',exact:true}).click();
   ok(await clip(1).getAttribute('aria-pressed')==='true'&&await page.locator('#positionX').inputValue()==='820','playback advances selection and loads corresponding parameters');
   ok(await page.locator('.pr-project').count()===0&&!await page.locator('[data-track="source"]').isVisible(),'project column and legacy global subtitle row remain removed');
-  for(const width of [1600,1280,980,760,390]){
+  for(const width of [1600,1280,1164,980,879,760,390]){
     await page.setViewportSize({width,height:width===390?844:1000});
     ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no page overflow '+width);
+    const dock=await page.locator('#aeGraphButton').boundingBox(),label=await page.locator('.ae-subtitle-row .track-label').first().boundingBox();
+    ok(dock.x>=label.x&&Math.abs(label.x+label.width-dock.x-dock.width)<15,'graph button aligned with property area boundary '+width);
   }
   await page.setViewportSize({width:1920,height:1040});await page.reload();await page.screenshot({path:'fx-animation-editor-ae-tracks.png',scale:'css'});
   await clip(0).click();await page.locator('#timelineBody').evaluate(e=>e.scrollTop=0);await page.screenshot({path:'fx-animation-editor-ae-tracks-expanded.png',scale:'css'});

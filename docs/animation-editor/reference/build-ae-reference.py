@@ -165,15 +165,15 @@ cue_css = r'''
 .ae .track-row[data-track="source"]{display:none!important}
 .ae-inspector-context{height:30px;min-height:30px;display:flex;align-items:center;gap:7px;padding:0 9px;border-bottom:1px solid #161616;color:#bdbdbd;font-size:11px}
 .ae-inspector-context span{margin-left:auto;color:#7e7e7e;font-size:9px}
-.ae .ae-subtitle-group{min-width:0}.ae .ae-subtitle-row .track-label,.ae .ae-subtitle-row .track-area{height:43px;background-color:#303030}
+.ae .ae-subtitle-group{min-width:0}.ae .ae-subtitle-row .track-label,.ae .ae-subtitle-row .track-area{height:23px;background-color:#303030}
 .ae .ae-subtitle-row .track-label{position:sticky;left:0;z-index:5;padding:0}
-.ae-subtitle-select{width:100%;height:42px;display:grid;grid-template-columns:15px 25px 15px minmax(0,1fr);gap:5px;padding:0 9px;text-align:left;justify-content:stretch;align-items:center}
+.ae-subtitle-select{width:100%;height:22px;display:grid;grid-template-columns:15px 25px 15px minmax(0,1fr);gap:5px;padding:0 9px;text-align:left;justify-content:stretch;align-items:center}
 .ae-subtitle-arrow{font-size:13px;color:#999}.ae-subtitle-index{font:10px Consolas,monospace;color:#929292;text-align:center}
-.ae-subtitle-kind{font:14px Georgia,serif;color:#c1a1a1}.ae-subtitle-copy{display:block;min-width:0}
-.ae-subtitle-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:400;color:#c2c2c2;line-height:19px}
-.ae-subtitle-copy small{display:block;color:#858585;font:9px Consolas,monospace;line-height:14px}
+.ae-subtitle-kind{font:12px Georgia,serif;color:#c1a1a1}.ae-subtitle-copy{display:flex;align-items:center;gap:9px;min-width:0}
+.ae-subtitle-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:400;color:#c2c2c2;line-height:22px}
+.ae-subtitle-copy small{display:block;color:#858585;font:9px "Segoe UI",sans-serif;white-space:nowrap}
 .ae-subtitle-duration{color:#6f6f6f;margin-left:8px}
-.ae .ae-subtitle-row .ae-subtitle-bar{position:absolute;top:8px;height:27px;border-top:1px solid #c5a9a9;border-bottom:1px solid #161616;background:#9c7e80;color:#211b1c;padding:0 7px;display:flex;align-items:center;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.ae .ae-subtitle-row .ae-subtitle-bar{position:absolute;top:3px;height:17px;border-top:1px solid #c5a9a9;border-bottom:1px solid #161616;background:#9c7e80;color:#211b1c;padding:0 7px;display:flex;align-items:center;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .ae .ae-subtitle-row[data-selected="true"] .track-label{background:#39464f}.ae .ae-subtitle-row[data-selected="true"] .ae-subtitle-copy b{color:#e0e7ed}
 .ae .ae-subtitle-row[data-selected="true"] .ae-subtitle-arrow{color:#62a9de}.ae .ae-subtitle-row[data-selected="true"] .ae-subtitle-bar{background:#bd9696;border-top-color:#e0b9b9}
 .ae .ae-subtitle-details{border-left:2px solid #58788e}.ae .ae-subtitle-details .track-label{border-left:0}
@@ -310,7 +310,7 @@ cue_bridge = r'''
       const row=document.createElement('div');row.className='track-row ae-subtitle-row';row.dataset.laneRow=String(lane);
       const label=document.createElement('div');label.className='track-label';
       const button=document.createElement('button');button.className='ae-subtitle-select';button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','aeLaneDetails'+lane);button.setAttribute('aria-label','展开字幕轨道 '+String(lane+1));
-      button.innerHTML='<span class="ae-subtitle-arrow">›</span><span class="ae-subtitle-index">'+String(lane+1).padStart(2,'0')+'</span><span class="ae-subtitle-kind">T</span><span class="ae-subtitle-copy"><b>字幕轨道 '+String(lane+1).padStart(2,'0')+'</b><small>'+indices.length+' 句 · 重叠自动分轨</small></span>';label.append(button);
+      button.innerHTML='<span class="ae-subtitle-arrow">›</span><span class="ae-subtitle-index">'+String(lane+1).padStart(2,'0')+'</span><span class="ae-subtitle-kind">T</span><span class="ae-subtitle-copy"><b>字幕轨道 '+String(lane+1).padStart(2,'0')+'</b><small>'+indices.length+' 句</small></span>';button.title=indices.length+' 句 · 重叠自动分轨';label.append(button);
       const area=document.createElement('div');area.className='track-area';
       indices.forEach(index=>{
         const cue=cues[index],clip=document.createElement('button');clip.className='ae-subtitle-bar ae-subtitle-clip';clip.dataset.subtitle=String(index);clip.setAttribute('aria-expanded','false');clip.setAttribute('aria-controls','aeLaneDetails'+lane);clip.setAttribute('aria-label','字幕 '+String(index+1).padStart(2,'0')+' · '+cue.jp);clip.title=cue.jp+'\n'+formatTime(cue.start)+' — '+formatTime(cue.end)+'\n点击展开动画属性';
@@ -361,6 +361,81 @@ cue_bridge = r'''
   loadCueEdit(0);cueTimelineReady=true;renderFrame();syncCueTimeline();zoomTimeline();
 '''
 source = source.replace('\n})();\n</script>', '\n'+cue_bridge+'\n})();\n</script>',1)
+
+# Review refinements: normal row density, two preset views, AE timeline graph dock.
+source = source.replace('<button data-ae-workspace="graph">曲线</button>','',1)
+source = source.replace("$('zoomValue').textContent=$('timelineZoom').value+'%';", "document.querySelector('.timeline').style.setProperty('--ae-controls-width',label+'px');$('zoomValue').textContent=$('timelineZoom').value+'%';",1)
+polish_css = r'''
+.ae .timeline-toolbar{padding-left:0;padding-right:9px;gap:9px}
+.ae-track-tools{display:flex;align-items:center;gap:7px;flex:none;width:var(--ae-controls-width,540px);height:30px;padding:0 8px 0 9px;border-right:1px solid #161616}
+.ae .ae-track-tools .pr-sequence-time{min-width:94px;flex:none}
+.ae .ae-track-tools .ae-timeline-search{width:auto;max-width:155px;min-width:45px;flex:1}
+.ae .ae-track-tools #aeGraphButton{margin-left:auto;flex:none;border:1px solid transparent}
+.ae .ae-track-tools #aeGraphButton.active{border-color:#426c8a}
+.ae #aeEffectsPanel>summary{color:#c4c4c4}
+.ae #aeEffectsPanel>summary #importButton{margin-left:auto;color:#aaa;font-size:9px;padding:2px 6px;border:1px solid #444;background:#2c2c2c}
+.ae #aeEffectsPanel>summary:after{display:none}
+.ae #aeEffectsPanel .library-search{padding:5px 8px}
+.ae #aeEffectsPanel .searchbox{height:24px;border:1px solid #404040;border-radius:2px;padding:2px 6px}
+.ae #aeEffectsPanel .searchbox:focus-within{border-color:#5388ad}
+.ae #aeEffectsPanel .pr-source-tabs{height:29px;gap:16px;margin:0 8px;padding:0;border-bottom:1px solid #363636}
+.ae #aeEffectsPanel .pr-source-tabs .tab{font-size:10px;color:#929292}
+.ae #aeEffectsPanel .pr-source-tabs .tab.active{color:#c7dded}
+.ae #aeEffectsPanel .pr-source-tabs .tab.active:after{background:#4b9bd6;bottom:0;height:2px}
+.ae #aeEffectsPanel .filters{display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;margin:8px 8px 4px}
+.ae #aeEffectsPanel .filter{padding:2px 7px;min-height:22px;font-size:9px;border:1px solid transparent;background:none;color:#999;border-radius:2px}
+.ae #aeEffectsPanel .filter:before,.ae #aeEffectsPanel .filter:after{display:none}
+.ae #aeEffectsPanel .filter:hover{background:#333;color:#c4c4c4}
+.ae #aeEffectsPanel .filter.active{background:#334654;border-color:#4a667a;color:#cee1ee}
+.ae #aeEffectsPanel .library-meta{height:29px;padding:0 8px;display:flex;align-items:center;gap:4px}
+.ae #aeEffectsPanel #presetCount{font-size:9px;color:#898989;white-space:nowrap}
+.ae-preset-views{display:flex;align-items:center;gap:1px;margin-left:auto;border:1px solid #414141;background:#1c1c1c;border-radius:2px;padding:1px}
+.ae-preset-views button{height:21px;gap:3px;padding:0 5px;font-size:9px;color:#929292}
+.ae-preset-views button svg{width:12px;height:12px}
+.ae-preset-views button[aria-pressed="true"]{background:#3d4d59;color:#cce1ef}
+.ae #aeEffectsPanel .preset-grid{padding:3px 8px 6px;max-height:204px;scrollbar-gutter:stable;gap:1px}
+.ae #aeEffectsPanel .preset{height:25px;min-height:25px;padding:0 6px;border:1px solid transparent;box-shadow:none}
+.ae #aeEffectsPanel .preset:before{margin-right:7px;flex:none}
+.ae #aeEffectsPanel .preset-info{padding:0;flex:1;min-width:0}
+.ae #aeEffectsPanel .preset-info b{font-size:10px;line-height:23px;min-width:0}
+.ae #aeEffectsPanel .preset-info small{display:block;font-size:8px;color:#7e7e7e}
+.ae #aeEffectsPanel .preset.selected{background:#344552;border-color:#4e6a7e}
+.ae #aeEffectsPanel .preset.selected .preset-info b{color:#d2e3ee}
+.ae #aeEffectsPanel .preset-check{display:none}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:248px;padding:4px 8px 8px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset{display:block;height:91px;min-height:91px;padding:0;background:#282c31;border:1px solid #41474d;border-radius:2px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset:before{display:none}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset .thumb{display:flex;height:62px;width:100%;border-bottom:1px solid #373d44}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset .thumb>span{font-size:20px;letter-spacing:2px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset .thumb.small-text>span{font-size:15px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset .thumb:before{font-size:13px;letter-spacing:2px;left:4px;top:4px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset-info{display:flex;padding:0 5px;height:27px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset-info b{font-size:9px;line-height:25px}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset-info small{display:none}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset.selected{border-color:#6399c0;background:#344552}
+.ae #aeEffectsPanel[data-preset-view="preview"] .preset:hover{border-color:#7893a6}
+@media(max-width:1100px){.ae .ae-track-tools{gap:5px;padding-left:7px;padding-right:6px}.ae .ae-track-tools .pr-sequence-time{font-size:12px;min-width:94px}.ae .ae-track-tools .ae-timeline-search{min-width:35px}.ae .ae-track-tools .iconbtn{width:21px}}
+@media(max-width:620px){.ae .timeline-toolbar{gap:5px;padding-right:5px}.ae .ae-track-tools{gap:4px;padding-left:7px;padding-right:5px}.ae .ae-track-tools .pr-sequence-time{font-size:11px;min-width:91px}.ae .ae-track-tools .ae-timeline-search{display:none}.ae .ae-track-tools .iconbtn{width:19px}}
+@media(prefers-reduced-motion:reduce){.ae #aeEffectsPanel .preset .thumb span{animation:none!important}}
+'''
+source = source.replace('</style>',polish_css+'\n</style>',1)
+polish_bridge = r'''
+  const aeTrackTools=document.createElement('div');aeTrackTools.className='ae-track-tools';aeTrackTools.setAttribute('aria-label','时间轴属性区工具');
+  aeTrackTools.append($('sequenceTimecode'),aeSearch,$('snapButton'),$('timelineAdd'),$('aeGraphButton'));aeToolbar.prepend(aeTrackTools);
+  $('aeGraphButton').title='图表编辑器 (Shift+F3)';zoomTimeline();
+  const effectPanel=$('aeEffectsPanel'),effectSummary=effectPanel.querySelector('summary');
+  effectSummary.append($('importButton'));$('importButton').textContent='导入';$('importButton').setAttribute('aria-label','导入模板');$('importButton').addEventListener('click',e=>e.stopPropagation());
+  effectPanel.insertBefore($('importFile'),effectSummary.nextSibling);effectPanel.querySelector('.ae-template-import').remove();
+  effectPanel.querySelectorAll('[data-category]').forEach(button=>button.textContent=({'全部':'全部','基础':'基础','歌词':'歌词','复杂':'特效'})[button.dataset.category]);
+  const presetViews=document.createElement('div');presetViews.className='ae-preset-views';presetViews.setAttribute('role','group');presetViews.setAttribute('aria-label','预设显示方式');
+  presetViews.innerHTML='<button data-preset-view="list" aria-label="列表视图" aria-pressed="true" title="列表视图"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M5 4h9M5 8h9M5 12h9M1 4h1M1 8h1M1 12h1"/></svg>列表</button><button data-preset-view="preview" aria-label="预览视图" aria-pressed="false" title="预览视图"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg>预览</button>';
+  effectPanel.querySelector('.library-meta').lastElementChild.replaceWith(presetViews);effectPanel.dataset.presetView='list';
+  presetViews.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{
+    effectPanel.dataset.presetView=button.dataset.presetView;
+    presetViews.querySelectorAll('button').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+  }));
+'''
+source = source.replace('\n})();\n</script>', '\n'+polish_bridge+'\n})();\n</script>',1)
 (root / 'fx-animation-editor-ae.html').write_text(source,encoding='utf-8')
 runtime=source.split('<script>',1)[1].split('</script>',1)[0]
 (root / 'fx-ae-runtime.js').write_text(runtime,encoding='utf-8')

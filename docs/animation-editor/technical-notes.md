@@ -84,7 +84,7 @@ UI 展示轨道、ASS 的 `Layer`、模板内部效果层是不同概念。自�
 | [reference/build-pr-reference.py](reference/build-pr-reference.py) | 复用基础参考页构造中间输入 |
 | [reference/fx-animation-editor.html](reference/fx-animation-editor.html) | 基础参考页，含共享预览、控件和弹窗逻辑 |
 | [reference/check-fx-ae-tracks.js](reference/check-fx-ae-tracks.js) | 最新共享轨道版浏览器检查 |
-| [reference/qa-ae-tracks-results.json](reference/qa-ae-tracks-results.json) | 最新已记录的 31 项检查结果 |
+| [reference/qa-ae-tracks-results.json](reference/qa-ae-tracks-results.json) | 最新已记录的 52 项检查结果 |
 
 生成链：
 
@@ -229,8 +229,8 @@ S0 报告中的工具不可用、PR 查询失败和 PATH 未发现播放器等�
 
 | 证据 | 记录结果 | 能证明什么 / 不能证明什么 |
 | --- | --- | --- |
-| [最新 HTML 检查](reference/qa-ae-tracks-results.json) | 31 项通过，脚本错误 0 | 分轨、同轨逐句编辑、重叠选中、曲线 / 关键帧、播放、筛选，及 1600 / 1280 / 980 / 760 / 390 宽度无横向溢出；不是原生验收 |
-| 分轨算法，已含于 31 项 | 相接、嵌套、同时开始、100 组随机样本 | 无同轨时间冲突且轨道数等于最大同时占用数，不含画面碰撞判断 |
+| [最新 HTML 检查](reference/qa-ae-tracks-results.json) | 52 项通过，脚本错误 0 | 分轨、逐句编辑、重叠选择、曲线 / 关键帧、预设列表 / 预览与筛选应用、23px 轨道行高及图表按钮位置；1600 / 1280 / 1164 / 980 / 879 / 760 / 390 宽度无横向溢出；不是原生验收 |
+| 分轨算法，已含于 52 项 | 相接、嵌套、同时开始、100 组随机样本 | 无同轨时间冲突且轨道数等于最大同时占用数，不含画面碰撞判断 |
 | [S0 数据验证](s0/contract-validation-results.json) | 有效样本通过，14 个非法变体拒绝 | 候选引用、所有权、时间、随机范围和 UTF-8 码点边界；不是完整 grapheme 分割或真实保存 |
 | [S0 旧路径回归](s0/regression-results.json) | 33 项通过 | 缓存程序验证既有保存 / 历史 / 标签 / Lua 路径，程序可能早于核对 HEAD，不是新动画组测试 |
 
