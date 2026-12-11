@@ -1,0 +1,178 @@
+{
+  "date": "2026-12-12",
+  "base_commit": "8baa4837a62bb69cf711a63a25285d6540b5e9c6",
+  "platform": "Windows x64 / MSVC 19.51",
+  "implemented": [
+    "explicit v1 to v2 detached migration with validation",
+    "disable restores original fields and metadata with owned-output deletion",
+    "complete group duplication with separate identity domains and explicit reference remapping",
+    "ordinary text paste strips animation ownership",
+    "disabled source precision recovery on editor load without overwriting external timing edits"
+  ],
+  "native_tests": {
+    "tests": 24,
+    "failures": 0,
+    "cases": [
+      {
+        "name": "native_save_reopen_preserves_all_payloads_and_source_output_rows",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "millisecond_source_snapshot_survives_centisecond_event_serialization",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "unknown_json_and_unrelated_metadata_are_preserved_opaquely",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "metadata_edit_undo_redo_and_save_use_real_history",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "comparison_blocks_save_and_metadata_changes",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "failed_save_preserves_filename_dirty_state_and_metadata",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "deleting_primary_source_loses_group_but_keeps_dangling_markers",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "export_keeps_baked_rows_but_drops_authoring_payloads",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "missing_reference_never_resolves_to_next_id_and_reference_order_is_independent",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "explicit_migration_is_atomic_preserves_extensions_and_is_idempotent",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "disabling_restores_source_fields_metadata_and_precise_times_after_reopen",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "complete_copy_remaps_all_identities_but_preserves_template_seed_text_and_original",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "copying_disabled_group_preserves_restoration_and_rejects_partial_selection",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "future_version_is_preserved_and_all_group_operations_refuse_it",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "malformed_migrations_never_change_rows_metadata_or_history",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "abandoned_and_stale_plans_leave_no_partial_results",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "damaged_group_ownership_refuses_restoration_and_copying",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "metadata_conflict_is_not_overwritten_when_disabling",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "native_commands_migrate_duplicate_and_disable_with_one_undo_each",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "plain_paste_never_aliases_original_group_and_comparison_blocks_group_commands",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "externally_changed_disabled_times_are_preserved_on_load",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "duplicate_identity_and_conflicting_output_owner_fail_without_any_write",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "marker_extensions_survive_migration_copy_and_disable",
+        "result": "COMPLETED"
+      },
+      {
+        "name": "local_identity_domains_remap_independently_even_when_strings_overlap",
+        "result": "COMPLETED"
+      }
+    ]
+  },
+  "related_regression": {
+    "tests": 89,
+    "failures": 0,
+    "errors": 0,
+    "disabled": 0,
+    "suites": [
+      "ordinary_edit",
+      "script_text",
+      "audio_edit",
+      "visual_edit",
+      "speech_lines",
+      "transcribe_local",
+      "model_installation",
+      "document_lifecycle",
+      "workbench_window",
+      "lua_macro",
+      "workbench_storage",
+      "workbench_home",
+      "animation_persistence"
+    ],
+    "filter": "*save*:*extradata*:*history*:*lua_isolation*:*duplicate*:*paste*:*split*:*animation_persistence*:*all_migrated_command_operators*",
+    "permission": "fresh isolated directory outside sandbox to avoid known canonical directory restrictions"
+  },
+  "contract": {
+    "valid_versions": [
+      1,
+      2
+    ],
+    "disabled_v2_accepted": true,
+    "invalid_samples_rejected": 34
+  },
+  "owner_access": {
+    "api_scan": "clean",
+    "forbidden_snippets_rejected": 21,
+    "result": "passed"
+  },
+  "production_build": {
+    "result": "passed",
+    "executable": "build/preview/aegisub.exe",
+    "log": "build/animation-group-production-final.log",
+    "environment": "existing Meson/Ninja graph and cached dependencies, MSVC vcvars64, Git cmd first and Git usr/bin in PATH, preview-tools in PYTHONPATH, process-only _CL_=/Z7"
+  },
+  "source_sha256": {
+    "src/animation_group.cpp": "bd935470406d61b80648131676bf6b380ec7d0a1449756c6efff8f562c50fffc",
+    "src/animation_group.h": "f5d1a372d49a05c99c8a04e56621e4182d6d85fd7678a74994a4da3b1127a607",
+    "src/command/edit.cpp": "d28f24d7dbb8769eefc3837baab6af5f258331ec5db33a5b77248c95574fee7e",
+    "src/subs_controller.cpp": "594b5ce93f017eca510fa1514fb045f7e5976c6c8337b849e8cf50f72ae5bc1c",
+    "src/libresrc/default_menu.json": "adf6e982745e48074b55118cbb6140d74929afabf073d7db3134edfcc75f90ae",
+    "tests/tests/animation_persistence.cpp": "a8728bb9ebc7570737d51366a3adf1864db72aeceffc90cd23edaf86e65a8865"
+  },
+  "local_evidence": {
+    "regression": "build/animation-group-tests/final-regression/isolated-2c5f8nme/animation-group-regression.json",
+    "regression_log": "build/animation-group-final-regression.log",
+    "owner_check_log": "build/animation-group-owner-check.log",
+    "test_build_log": "build/animation-group-build-final.log"
+  },
+  "limits": [
+    "No generation or re-enable operation yet",
+    "No editable group package transfer through ordinary text clipboard",
+    "Missing primary source is rejected, not automatically repaired",
+    "Only documented storage migration v1 to v2; template content upgrades not implemented",
+    "Windows persistence verified; macOS and Linux not run; no mobile target added",
+    "Full schema, whole-song performance and player rendering compatibility not certified"
+  ]
+}

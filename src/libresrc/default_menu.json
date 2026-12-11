@@ -4,6 +4,8 @@
         { "command" : "edit/line/reverse_move" },
         { "command" : "subtitle/bind" },
         { "command" : "subtitle/unbind" },
+        { "command" : "animation/group/migrate" },
+        { "command" : "animation/group/disable" },
         {},
         { "command" : "subtitle/insert/before", "text" : "&Insert (before)" },
         { "command" : "subtitle/insert/after", "text" : "Insert (after)" },

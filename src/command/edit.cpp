@@ -54,6 +54,7 @@
 #include "../subs_controller.h"
 #include "../subs_edit_box.h"
 #include "../subtitle_binding.h"
+#include "../animation_group.h"
 #include "../subs_edit_ctrl.h"
 #include "../text_selection_controller.h"
 #include "../utils.h"
@@ -193,6 +194,7 @@ void paste_lines(agi::Context *c, SubtitleRowListEdit& staged, bool paste_over, 
 			ids.erase(kept, ids.end());
 			line->ExtradataIds = ids;
 		}
+		animation_group::StripForPlainCopy(c->subtitleAccess->Read(), *line);
 		AssDialogue *inserted = paste_line(std::move(line));
 		if (!inserted)
 			break;
@@ -670,7 +672,11 @@ struct edit_find_replace final : public Command {
 
 static void copy_lines(agi::Context *c) {
 	SetClipboard(join(c->selectionController->ReadSortedSelection()
-		| transformed(static_cast<std::string(*)(AssDialogue const*)>([](AssDialogue const*d) { return d->GetEntryData(); })),
+		| transformed([&](AssDialogue const* d) {
+            AssDialogue plain(static_cast<AssDialogueBase const&>(*d));
+            animation_group::StripForPlainCopy(c->subtitleAccess->Read(), plain);
+            return plain.GetEntryData();
+        }),
 		"\r\n"));
 }
 
@@ -777,6 +783,9 @@ struct edit_line_delete final : public validate_sel_nonempty {
 };
 
 static void duplicate_lines(agi::Context *c, int shift) {
+    for(auto row:c->selectionController->ReadSelectedSet())
+        if(!animation_group::GroupForRow(c->subtitleAccess->Read(),*row).empty())
+            throw std::runtime_error("Animation group rows cannot be split. Copy the restored text as ordinary subtitles first.");
     SubtitleRowListEdit staged(c);
 	auto const& sel = staged.selection;
     std::set<AssDialogue const*> readonly_selection(sel.begin(), sel.end());
@@ -851,6 +860,11 @@ struct edit_line_duplicate final : public validate_sel_nonempty {
 	STR_HELP("Duplicate the selected lines")
 
 	void operator()(agi::Context *c) override {
+        auto const& file=c->subtitleAccess->Read();
+        for(auto row:c->selectionController->ReadSelectedSet()) if(!animation_group::GroupForRow(file,*row).empty()) {
+            animation_group::ApplySelected(c,animation_group::Operation::Duplicate);
+            return;
+        }
         auto edit_scope = c->subtitleAccess->TryWrite();
         if (!edit_scope) return;
 		duplicate_lines(c, 0);
@@ -965,7 +979,9 @@ static bool try_paste_lines(agi::Context *c) {
 	for (auto curdata : boost::tokenizer<boost::char_separator<char>>(data, sep)) {
 		boost::trim(curdata);
 		try {
-			parsed.push_back(*new AssDialogue(curdata));
+            auto line=std::make_unique<AssDialogue>(curdata);
+            animation_group::StripForPlainCopy(c->subtitleAccess->Read(),*line);
+            parsed.push_back(*line.release());
 		}
 		catch (...) {
 			parsed.clear_and_dispose([](AssDialogue *e) { delete e; });
@@ -1460,6 +1476,34 @@ struct edit_unbind_subtitles final : public Command {
         if (!edit_scope) return; UnbindSelectedSubtitles(c); }
 };
 
+struct validate_animation_group : public validate_sel_nonempty {
+    bool Validate(const agi::Context* c) override {
+        auto const& selected=c->selectionController->ReadSelectedSet();
+        if(selected.empty()) return false;
+        for(auto row:selected) {
+            auto extras=c->subtitleAccess->Read().GetExtradata(row->ExtradataIds);
+            if(std::none_of(extras.begin(),extras.end(),[](auto const& e) {
+                return e.key=="fx.animation.group" || e.key=="fx.animation.source" || e.key=="fx.animation.output";
+            })) return false;
+        }
+        return true;
+    }
+};
+struct animation_group_disable final : public validate_animation_group {
+    CMD_NAME("animation/group/disable")
+    STR_MENU("Disable Animation Group")
+    STR_DISP("Disable Animation Group")
+    STR_HELP("Restore the group's original subtitles and remove only its generated output")
+    void operator()(agi::Context* c) override { animation_group::ApplySelected(c,animation_group::Operation::Disable); }
+};
+struct animation_group_migrate final : public validate_animation_group {
+    CMD_NAME("animation/group/migrate")
+    STR_MENU("Migrate Animation Group")
+    STR_DISP("Migrate Animation Group")
+    STR_HELP("Validate and migrate the selected animation groups to storage version 2")
+    void operator()(agi::Context* c) override { animation_group::ApplySelected(c,animation_group::Operation::Migrate); }
+};
+
 struct edit_revert final : public Command {
 	CMD_NAME("edit/revert")
 	STR_DISP("Revert")
@@ -1593,6 +1637,8 @@ namespace cmd {
 		reg(std::make_unique<edit_revert>());
 		reg(std::make_unique<edit_bind_subtitles>());
 		reg(std::make_unique<edit_unbind_subtitles>());
+        reg(std::make_unique<animation_group_disable>());
+        reg(std::make_unique<animation_group_migrate>());
 		reg(std::make_unique<edit_line_reverse_move>());
 		reg(std::make_unique<edit_insert_original>());
 		reg(std::make_unique<edit_clear>());

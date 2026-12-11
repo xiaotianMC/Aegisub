@@ -1,6 +1,11 @@
 {
   "valid_sample_accepted": true,
-  "invalid_samples_rejected": 29,
+  "valid_versions": [
+    1,
+    2
+  ],
+  "disabled_v2_accepted": true,
+  "invalid_samples_rejected": 34,
   "cases": [
     {
       "case": "unknown_schema",
@@ -146,7 +151,32 @@
       "case": "fractional_offset",
       "rejected": true,
       "reason": "bad time offset"
+    },
+    {
+      "case": "v2_unknown_state",
+      "rejected": true,
+      "reason": "invalid group state"
+    },
+    {
+      "case": "v2_missing_source_snapshot",
+      "rejected": true,
+      "reason": "'extradata'"
+    },
+    {
+      "case": "v2_reserved_snapshot_key",
+      "rejected": true,
+      "reason": "invalid source extradata snapshot"
+    },
+    {
+      "case": "v2_disabled_has_outputs",
+      "rejected": true,
+      "reason": "disabled group declares output"
+    },
+    {
+      "case": "v2_mixed_owner_version",
+      "rejected": true,
+      "reason": "unsupported owner version"
     }
   ],
-  "scope": "data-only candidate contract, not app roundtrip"
+  "scope": "data-only contract checks; native operations have separate integration evidence"
 }

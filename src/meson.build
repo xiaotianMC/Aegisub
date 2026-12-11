@@ -21,6 +21,7 @@ aegisub_src = files(
     'subtitle_format_registry.cpp',
     'animation_page.cpp',
     'animation_tags.cpp',
+    'animation_group.cpp',
     'async_video_provider.cpp',
     'audio_box.cpp',
     'audio_levels.cpp',

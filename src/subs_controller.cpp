@@ -19,6 +19,7 @@
 #include "ass_attachment.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "animation_group.h"
 #include "subtitle_project_access.h"
 #include "subtitle_model_candidate.h"
 #include "subtitle_apply.h"
@@ -435,6 +436,7 @@ ProjectProperties SubsController::Load(agi::fs::path const& filename, const char
     auto candidate=[&] {
         AssFile temp;
         SubtitleFormat::GetReader(filename, charset)->ReadFile(&temp, filename, context->project->Timecodes(), charset);
+        animation_group::RestoreDisabledTiming(temp);
         return SubtitleModelCandidate(temp);
     }(); // Release the parser's independent copy before publication/notification.
     auto props=candidate.Read().Properties;

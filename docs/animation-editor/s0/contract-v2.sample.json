@@ -1,0 +1,233 @@
+{
+  "extension": "keep this",
+  "generation": {
+    "engine_version": "probe-1",
+    "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "output_uids": [
+      "da405629-ab76-454c-ad27-aea9d0468184",
+      "7a37fd80-1667-4a3f-9428-12f6d0742198"
+    ],
+    "state": "dirty"
+  },
+  "group_uid": "a4215753-6434-47bd-9405-c34f93aa2f23",
+  "instances": [
+    {
+      "instance_uid": "i1",
+      "overrides": [
+        {
+          "node_id": "sentence.fade",
+          "property_id": "fade.in_ms",
+          "value": 200
+        }
+      ],
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+      "template_node_id": "sentence.fade"
+    },
+    {
+      "instance_uid": "i2",
+      "overrides": [],
+      "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd",
+      "template_node_id": "sentence.fade"
+    }
+  ],
+  "keyframes": [
+    {
+      "easing": "linear",
+      "layer_uid": "l1",
+      "node_id": "paragraph.handoff",
+      "property_id": "handoff.opacity",
+      "time": {
+        "anchor": "source.start",
+        "offset_ms": -100,
+        "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd"
+      },
+      "value": 1
+    },
+    {
+      "easing": "linear",
+      "layer_uid": "l1",
+      "node_id": "paragraph.handoff",
+      "property_id": "handoff.opacity",
+      "time": {
+        "anchor": "source.start",
+        "offset_ms": 100,
+        "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd"
+      },
+      "value": 0
+    }
+  ],
+  "kind": "paragraph",
+  "layers": [
+    {
+      "instance_uid": "i1",
+      "layer_uid": "l1",
+      "template_node_id": "layer.foreground"
+    },
+    {
+      "instance_uid": "i2",
+      "layer_uid": "l2",
+      "template_node_id": "layer.foreground"
+    }
+  ],
+  "primary_source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+  "random": {
+    "algorithm": "pcg32-v1",
+    "seed": "8745029181103472640",
+    "stream": "54"
+  },
+  "resources": [
+    {
+      "kind": "font",
+      "license": "OFL-1.1",
+      "logical_name": "Noto Sans CJK JP",
+      "relative_path": "fonts/NotoSansCJKjp-Regular.otf",
+      "required": true,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "schema": "fx.animation.group",
+  "sources": [
+    {
+      "actor": "",
+      "effect": "",
+      "end_ms": 3007,
+      "extradata": [],
+      "layer": 0,
+      "margins": [
+        0,
+        0,
+        0
+      ],
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+      "start_ms": 1003,
+      "style": "Default",
+      "text": "未来へ",
+      "was_comment": false
+    },
+    {
+      "actor": "",
+      "effect": "",
+      "end_ms": 5203,
+      "extradata": [],
+      "layer": 0,
+      "margins": [
+        0,
+        0,
+        0
+      ],
+      "source_uid": "9d4cf20b-c27a-4769-b018-bcd21935b5fd",
+      "start_ms": 3107,
+      "style": "Default",
+      "text": "光の中で",
+      "was_comment": false
+    }
+  ],
+  "state": "enabled",
+  "template": {
+    "base_snapshot": {
+      "nodes": [
+        {
+          "kind": "paragraph",
+          "node_id": "paragraph.handoff",
+          "properties": [
+            {
+              "property_id": "handoff.overlap_ms",
+              "type": "integer",
+              "value": 100
+            },
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "property_id": "handoff.opacity",
+              "type": "number",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "kind": "sentence",
+          "node_id": "sentence.fade",
+          "properties": [
+            {
+              "property_id": "fade.in_ms",
+              "type": "integer",
+              "value": 150
+            }
+          ]
+        },
+        {
+          "kind": "layer",
+          "node_id": "layer.foreground",
+          "properties": [
+            {
+              "property_id": "ass.layer",
+              "type": "integer",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "structure": {
+        "mode": "fixed",
+        "repeatable": {
+          "max_repeats": null,
+          "min_repeats": 1,
+          "unit_sentence_count": 2
+        },
+        "sentence_count": 2
+      }
+    },
+    "engine": "ass-tags-v1",
+    "id": "builtin.two-line-handoff",
+    "revision": 1,
+    "upgrade": {
+      "conflicts": [],
+      "state": "pinned",
+      "target_revision": null
+    }
+  },
+  "units": [
+    {
+      "end_ms": 2300,
+      "kind": "word",
+      "locks": [
+        "text",
+        "timing"
+      ],
+      "provenance": "manual",
+      "reading": "みらい",
+      "reading_spans": [
+        {
+          "span_utf8": [
+            0,
+            6
+          ],
+          "text": "みらい"
+        }
+      ],
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+      "span_utf8": [
+        0,
+        6
+      ],
+      "start_ms": 1003,
+      "uid": "u1"
+    },
+    {
+      "end_ms": 3007,
+      "kind": "grapheme",
+      "locks": [],
+      "provenance": "manual",
+      "reading": "",
+      "reading_spans": [],
+      "source_uid": "4df4b725-aec9-42a5-a899-0d29f4337d61",
+      "span_utf8": [
+        6,
+        9
+      ],
+      "start_ms": 2300,
+      "uid": "u2"
+    }
+  ],
+  "version": 2
+}

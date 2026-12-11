@@ -34,6 +34,10 @@ python docs/animation-editor/s0/validate_contract.py
 
 本轮是 S0 的真实存储补验及底层修复，**不冻结 v1**。后续仍需明确 schema、源行无关附加数据的快照结构，并在原生组操作中验证禁用恢复、完整复制重映射、删主源恢复和失败迁移。项目为桌面 C++ 应用；本轮未新增移动端存储，也未验证其他操作系统。
 
+## 后续原生动画组操作
+
+在上述持久化补验之后，已实现原生 v1 → v2 显式迁移、禁用恢复、整组复制身份重映射，以及取消 / 过期 / 损坏 / 未来版本的拒绝验证。v2 明确源行无关附加数据快照；禁用后重开可恢复仍与序列化事件匹配的原始毫秒精度。使用方式和剩余边界见[动画组操作说明](../group-operations.md)，当前验收证据见 [group-operation-results.json](group-operation-results.json)。此前段落与 `native-persistence-results.json` 记录的是前一阶段，不应作为当前功能缺失清单。
+
 ## Reuse boundaries
 
 | Existing component | Reuse | Missing scope |

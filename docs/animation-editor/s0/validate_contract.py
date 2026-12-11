@@ -22,7 +22,10 @@ def validate(g, owners):
             for x in v: walk(x)
     walk(g)
     require(g['schema'] == 'fx.animation.group', 'unknown schema')
-    require(type(g['version']) is int and g['version'] == 1, 'unsupported group version')
+    require(type(g['version']) is int and g['version'] in (1, 2), 'unsupported group version')
+    if g['version'] == 2:
+        require(g['state'] in ('enabled', 'disabled'), 'invalid group state')
+        require(g['state'] != 'disabled' or not g['generation']['output_uids'], 'disabled group declares output')
     def unique(rows, key):
         ids = [r[key] for r in rows]
         require(all(isinstance(x, str) and x for x in ids), 'empty identity')
@@ -37,6 +40,10 @@ def validate(g, owners):
         require(all(isinstance(s[k], str) for k in ('text', 'style', 'actor', 'effect')), 'invalid source text field')
         require(type(s['was_comment']) is bool and type(s['layer']) is int, 'invalid source metadata')
         require(len(s['margins']) == 3 and all(type(x) is int and x >= 0 for x in s['margins']), 'invalid source margins')
+        if g['version'] == 2:
+            extras = unique(s['extradata'], 'key')
+            require(all(k not in ('fx.animation.group', 'fx.animation.source', 'fx.animation.output')
+                        and isinstance(v['value'], str) for k, v in extras.items()), 'invalid source extradata snapshot')
     instances = unique(g['instances'], 'instance_uid')
     layers = unique(g['layers'], 'layer_uid')
     units = unique(g['units'], 'uid')
@@ -89,7 +96,7 @@ def validate(g, owners):
     for x in out: uuid.UUID(x)
     require(len(owners) == len(out) and {o['output_uid'] for o in owners} == set(out), 'incomplete ownership')
     for o in owners:
-        require(type(o['version']) is int and o['version'] == 1, 'unsupported owner version')
+        require(type(o['version']) is int and o['version'] == g['version'], 'unsupported owner version')
         require(o['group_uid'] == g['group_uid'] and o['source_uid'] in sources and o['instance_uid'] in instances and o['layer_uid'] in layers, 'bad output owner')
         require(layers[o['layer_uid']]['instance_uid'] == o['instance_uid'] and instances[o['instance_uid']]['source_uid'] == o['source_uid'], 'inconsistent output owner')
 
@@ -102,9 +109,17 @@ if __name__ == '__main__':
             raw=line.split(',fx.animation.output,e',1)[1]
             owners.append(json.loads(re.sub(r'#([0-9A-Fa-f]{2})',lambda m:chr(int(m[1],16)),raw)))
     validate(g,owners)
+    v2 = json.loads((ROOT/'contract-v2.sample.json').read_text(encoding='utf-8'))
+    v2_owners = copy.deepcopy(owners)
+    for owner in v2_owners: owner['version'] = 2
+    validate(v2, v2_owners)
+    disabled = copy.deepcopy(v2)
+    disabled['state'] = 'disabled'
+    disabled['generation']['output_uids'] = []
+    validate(disabled, [])
     mutations={
         'unknown_schema': lambda d,o:d.update(schema='another.plugin'),
-        'future_version': lambda d,o:d.update(version=2),
+        'future_version': lambda d,o:d.update(version=999),
         'boolean_version': lambda d,o:d.update(version=True),
         'owner_version': lambda d,o:o[0].update(version=2),
         'empty_source_time': lambda d,o:d['sources'][0].update(end_ms=d['sources'][0]['start_ms']),
@@ -139,6 +154,18 @@ if __name__ == '__main__':
         try: validate(d,o)
         except (ValueError,KeyError,TypeError) as e: results.append({'case':name,'rejected':True,'reason':str(e)})
         else: raise AssertionError('accepted invalid fixture: '+name)
-    result={'valid_sample_accepted':True,'invalid_samples_rejected':len(results),'cases':results,'scope':'data-only candidate contract, not app roundtrip'}
+    v2_mutations = {
+        'v2_unknown_state': lambda d,o:d.update(state='unknown'),
+        'v2_missing_source_snapshot': lambda d,o:d['sources'][0].pop('extradata'),
+        'v2_reserved_snapshot_key': lambda d,o:d['sources'][0].update(extradata=[{'key':'fx.animation.group','value':'unsafe'}]),
+        'v2_disabled_has_outputs': lambda d,o:d.update(state='disabled'),
+        'v2_mixed_owner_version': lambda d,o:o[0].update(version=1),
+    }
+    for name, mutate in v2_mutations.items():
+        d,o=copy.deepcopy(v2),copy.deepcopy(v2_owners);mutate(d,o)
+        try: validate(d,o)
+        except (ValueError,KeyError,TypeError) as e: results.append({'case':name,'rejected':True,'reason':str(e)})
+        else: raise AssertionError('accepted invalid fixture: '+name)
+    result={'valid_sample_accepted':True,'valid_versions':[1,2],'disabled_v2_accepted':True,'invalid_samples_rejected':len(results),'cases':results,'scope':'data-only contract checks; native operations have separate integration evidence'}
     (ROOT/'contract-validation-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in result.items() if k!='cases'}))
