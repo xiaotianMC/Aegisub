@@ -709,6 +709,7 @@ if get_option('tests')
         'tests/tests/lua_isolation.cpp', 'tests/tests/workbench.cpp',
         'tests/tests/scene_refine.cpp',
         'tests/tests/animation_persistence.cpp',
+        'tests/tests/animation_editor.cpp',
         objects: ordinary_objects,
         include_directories: [libaegisub_inc, libresrc_inc, version_inc, include_directories('src')],
         dependencies: [tests_deps, deps, sqlite_dep], link_with: [libresrc, workbench_store, libaegisub],

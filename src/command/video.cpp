@@ -35,6 +35,7 @@
 #include "../async_video_provider.h"
 #include "../compat.h"
 #include "../dialog_detached_video.h"
+#include "../dialog_animation_editor.h"
 #include "../dialog_manager.h"
 #include "../dialogs.h"
 #include "../format.h"
@@ -244,12 +245,16 @@ struct video_detach final : public validator_video_loaded {
 	STR_DISP("Detach Video")
 	STR_HELP("Detach the video display from the main window, displaying it in a separate Window")
 	CMD_TYPE(COMMAND_VALIDATE | COMMAND_TOGGLE)
+	bool Validate(const agi::Context *c) override {
+		return validator_video_loaded::Validate(c) && !c->dialog->Get<DialogAnimationEditor>();
+	}
 
 	bool IsActive(const agi::Context *c) override {
 		return !!c->dialog->Get<DialogDetachedVideo>();
 	}
 
 	void operator()(agi::Context *c) override {
+		if(c->dialog->Get<DialogAnimationEditor>()) return;
 		if (DialogDetachedVideo *d = c->dialog->Get<DialogDetachedVideo>())
 			d->Close();
 		else

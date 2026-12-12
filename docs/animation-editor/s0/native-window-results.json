@@ -1,0 +1,149 @@
+{
+  "date": "2026-12-12",
+  "base_commit": "81e197fd0c2333831bf9a6d07cd312babdc4e786",
+  "delegation": {
+    "coding_model": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "integration_review_build_and_acceptance": "parent agent"
+  },
+  "implemented": [
+    "native modal animation/editor command in subtitle/context menus",
+    "value-only model, source/output ownership mapping, first-free half-open interval tracks",
+    "source selection, single expansion, real VideoBox preview and frame-time seek",
+    "Generate, Regenerate, Disable and Enable using existing atomic group publisher",
+    "history/reload observers with controlled model rebind acknowledgements",
+    "preview lease restoration, busy/detached-video refusal, modal parent-close ordering"
+  ],
+  "native_validation": {
+    "tests": 149,
+    "passed": 148,
+    "failures": 0,
+    "skipped": 1,
+    "duration": "36.257s",
+    "existing_regression_cases": 136,
+    "new_automatic_cases": 12,
+    "new_cases": [
+      {
+        "suite": "animation_tracks",
+        "name": "adjacent_overlap_equal_start_nested_and_invalid_intervals",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_tracks",
+        "name": "one_hundred_random_sets_match_maximum_concurrency",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_tracks",
+        "name": "model_keeps_input_order_and_ass_layer_unchanged",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_tracks",
+        "name": "empty_document_and_corrupt_metadata_have_explicit_diagnostics",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "selection_expand_and_real_video_seek_then_restore_pointers",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "generate_has_no_duplicate_blocks_and_history_preserves_source_selection",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "switching_sentences_restores_their_own_saved_parameters",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "no_video_and_compare_or_active_writer_refuse_generation",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "delete_and_reload_do_not_keep_retired_nodes_or_selection",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "modal_manager_close_restores_context_before_unregistering_window",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "opening_during_comparison_or_writer_keeps_original_preview",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "parent_close_unwinds_modal_manager_before_replaying_close",
+        "result": "COMPLETED"
+      },
+      {
+        "suite": "animation_editor",
+        "name": "preview_host",
+        "result": "SKIPPED"
+      }
+    ]
+  },
+  "desktop_preview": {
+    "tests": 1,
+    "failures": 0,
+    "media": "synthetic 25 fps 1280x720 video, isolated ASS project",
+    "window_pixels": [
+      1426,
+      893
+    ],
+    "observed": [
+      "rendered video and subtitle visible",
+      "next source selection seeks to 3000 ms",
+      "per-sentence fade parameters displayed from stored data",
+      "Generate/Disable/Enable update real states and button availability",
+      "source count 4 and track count 2 remain stable",
+      "final initial timeline pane approximately 343 px high",
+      "Close exits normally"
+    ],
+    "screenshot": "../reference/native-window-windows.jpg"
+  },
+  "other_checks": {
+    "production_windows_link": "passed",
+    "test_program_link": "passed",
+    "owner_access_api_scan": "clean",
+    "owner_access_compile_failure_cases": 21,
+    "contract_valid_versions": [
+      1,
+      2
+    ],
+    "contract_invalid_variants_rejected": 34
+  },
+  "persistence": "No new storage format or mobile target. Existing 31 animation persistence/lifecycle cases passed in the final regression; editor operations reuse ASS transactions and save/reopen.",
+  "limitations": [
+    "Parameters are read only; no S3 keyframe/curve/path editing.",
+    "Tracks use source intervals, not visual bounds or animation tails.",
+    "No track visibility switches or large-document performance claim.",
+    "macOS/Linux not built or exercised on this Windows machine.",
+    "Forced parent Destroy bypassing normal Close not specifically tested."
+  ],
+  "initial_run_note": "The first GUI test process exited -1 after dummy video initialization without a diagnostic. It did not recur in fresh isolated single/full runs or final acceptance; no GL code was changed for it.",
+  "source_sha256": {
+    "src/animation_group.h": "322c9290484cb2bd0ac347bce1abc3ba56de7e48d6e4bbbdaf2d0f286269e879",
+    "src/animation_group.cpp": "6f8fc13a629dc7de9b7763c4ad94ac712bb1f96a46383697b9eb9d4db412bb2c",
+    "src/animation_timeline.h": "1f930177854d8839e67af727187bf15a0de0df49ee64b5ddb5a4cf15b701d97d",
+    "src/animation_timeline.cpp": "9a0b0a57b17346450244223af542c39497227ef363c9781202cb3e5698899b06",
+    "src/dialog_animation_editor.h": "fd3e49391575cf986e2739bd7e272fc5fc10b1402e3754cc0fe409b863562b6d",
+    "src/dialog_animation_editor.cpp": "bbf878cd755cc0daf686c8d9ff6f5d240b540ad2bf32fce7720b3103b67339e3",
+    "src/command/edit.cpp": "eae196e8fdffec71d7a51ae49023d5ff0a8ee34b90db491ae4a442cccde8466f",
+    "src/command/video.cpp": "3f51c52bb7941438609b002b3c64c64b02032caeac27357614b19f75644391fa",
+    "tests/tests/animation_editor.cpp": "0bb223d0cd3b687e6605168ad84d66711658e726113b0d2d04dc0cbceb595a6f",
+    "meson.build": "6955eb4b03434e85583e124423ca1cdb409030f546667391110c093cf5d6e424",
+    "src/meson.build": "75f776bc4dec0d566ee71212c810efebf592490d2db3b6e60ca267f3e772db5c",
+    "src/libresrc/default_menu.json": "6f483e6fc25302f1ca066a1302ac137bc735949346972d27460d11d82d16a8c2",
+    "src/libresrc/default_menu_platform.json": "88521b6f439dd3388cb9703dd20280a0aa09d963af2ed4676e9114bfdbbbabbb",
+    "src/libresrc/osx/default_menu.json": "feb0a703276e36819de30312225b45304c2a8de45fd88c26c7841ca57aa74fe8"
+  },
+  "production_executable_sha256": "d8f008dc860945369a96c38d1804fa0655e176ae504072ac7772346498338101"
+}

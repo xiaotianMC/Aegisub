@@ -3,6 +3,8 @@
 #pragma once
 #include "subtitle_lua_transaction.h"
 #include <string>
+#include <map>
+#include <optional>
 
 class AssFile;
 class AssDialogue;
@@ -11,6 +13,18 @@ namespace agi { struct Context; }
 namespace animation_group {
 enum class Operation { Migrate, Disable, Duplicate, Generate, Regenerate, Enable };
 struct FadeParameters { int in_ms = 200, out_ms = 200; };
+// Value-only view for the editor. Unsupported presets remain readable, never
+// silently replaced by builtin.fade. Invalid groups throw without changing data.
+struct View {
+    bool disabled = false;
+    int version = 0;
+    std::string preset;
+    std::map<std::string, int> sources;
+    std::map<int, int> output_sources;
+    std::optional<FadeParameters> fade;
+    std::string unsupported;
+};
+View Inspect(AssFile const&, std::string const& group);
 // A detached, cancellable result. Publication checks the original revision again.
 // Reuses the existing native transaction publisher; no Lua code is executed.
 struct Plan {

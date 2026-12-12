@@ -473,6 +473,20 @@ void StripForPlainCopy(AssFile const& file, AssDialogue& row) {
     row.ExtradataIds=std::move(ids);
 }
 void Validate(AssFile const& file, std::string const& group) { (void)Read(file,group); }
+View Inspect(AssFile const& file, std::string const& uid) {
+    auto g=Read(file,uid);
+    View view;
+    view.disabled=g.disabled; view.version=g.version;
+    view.preset=Str(At(g.json,"template"),"id"); view.sources=g.sources;
+    for(auto const& row:file.Events) for(auto const& e:file.GetExtradata(row.ExtradataIds)) if(e.key==output_key) {
+        auto marker=Parse(e.value);
+        if(Str(marker,"group_uid")==uid)
+            view.output_sources.emplace(row.Id,g.sources.at(Str(marker,"source_uid")));
+    }
+    try { view.fade=BuiltinFade(g); }
+    catch(std::exception const& e) { view.unsupported=e.what(); }
+    return view;
+}
 void RestoreDisabledTiming(AssFile& file) {
     std::vector<std::string> restore_groups;
     for(auto const& row:file.Events) for(auto const& e:file.GetExtradata(row.ExtradataIds)) if(e.key==group_key) {

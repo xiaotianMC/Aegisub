@@ -48,6 +48,7 @@
         { "command" : "edit/find_replace" }
     ],
     "main/subtitle" : [
+        { "command" : "animation/editor" },
         { "command" : "tool/style/manager" },
         { "command" : "tool/translation_assistant" },
         { "command" : "tool/resampleres" },

@@ -1,5 +1,6 @@
 {
     "grid_context" : [
+        { "command" : "animation/editor" },
         { "command" : "edit/line/rectangle" },
         { "command" : "edit/line/reverse_move" },
         { "command" : "subtitle/bind" },

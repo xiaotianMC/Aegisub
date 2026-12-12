@@ -55,6 +55,9 @@
 #include "../subs_edit_box.h"
 #include "../subtitle_binding.h"
 #include "../animation_group.h"
+#include "../dialog_animation_editor.h"
+#include "../dialog_detached_video.h"
+#include "../dialog_manager.h"
 #include "../subs_edit_ctrl.h"
 #include "../text_selection_controller.h"
 #include "../utils.h"
@@ -78,6 +81,7 @@
 
 #include <wx/clipbrd.h>
 #include <wx/fontdlg.h>
+#include <wx/msgdlg.h>
 #include <wx/textentry.h>
 
 namespace {
@@ -1476,6 +1480,22 @@ struct edit_unbind_subtitles final : public Command {
         if (!edit_scope) return; UnbindSelectedSubtitles(c); }
 };
 
+struct animation_editor final : public Command {
+    CMD_NAME("animation/editor")
+    STR_MENU("Subtitle Animation Editor...")
+    STR_DISP("Subtitle Animation Editor")
+    STR_HELP("Open the shared subtitle tracks, real video preview and basic fade controls")
+    void operator()(agi::Context* c) override {
+        if(c->dialog->Get<DialogDetachedVideo>()) {
+            wxMessageBox("Close the detached video window before opening the animation editor.","Subtitle Animation Editor",wxOK|wxICON_INFORMATION,c->parent);
+            return;
+        }
+        try { c->dialog->ShowModal<DialogAnimationEditor>(c); }
+        catch(std::exception const& e) {
+            wxMessageBox(wxString::FromUTF8(e.what()),"Subtitle Animation Editor",wxOK|wxICON_INFORMATION,c->parent);
+        }
+    }
+};
 struct validate_animation_group : public validate_sel_nonempty {
     bool Validate(const agi::Context* c) override {
         auto const& selected=c->selectionController->ReadSelectedSet();
@@ -1670,6 +1690,7 @@ namespace cmd {
 		reg(std::make_unique<edit_bind_subtitles>());
 		reg(std::make_unique<edit_unbind_subtitles>());
         reg(std::make_unique<animation_group_disable>());
+        reg(std::make_unique<animation_editor>());
         reg(std::make_unique<animation_group_migrate>());
         reg(std::make_unique<animation_preset_fade>());
         reg(std::make_unique<animation_group_regenerate>());
